@@ -394,9 +394,14 @@ export async function POST(req: NextRequest) {
     }
 
     if (!vendorNo) {
+      let friendlyError = lastError;
+      if (lastError.includes('Grupo registro proveedor') && lastError.includes('NAC')) {
+        friendlyError = `Error en plantilla interna de Business Central (${ctx.companyName}): La plantilla de proveedores en Business Central tiene guardado "NAC", pero en esta empresa solo existe "${vendorPostingGroup || 'ACREEDOR'}". Solución rápida en BC: busca "Plantillas de proveedor" (o "API Setup") y cambia "NAC" por "${vendorPostingGroup || 'ACREEDOR'}", o en "Grupos registro proveedor" da de alta el código "NAC".`;
+      }
+
       return NextResponse.json({
         ok: false,
-        error: `No se pudo crear el proveedor en ${ctx.companyName}: ${lastError}`,
+        error: `No se pudo crear el proveedor en ${ctx.companyName}: ${friendlyError}`,
       }, { status: 400 });
     }
 
