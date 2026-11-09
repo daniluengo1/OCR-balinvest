@@ -288,24 +288,35 @@ export async function createInvoiceFromReceiptsBC(
 ) {
   // 1. En Business Central AL, las acciones en páginas API están enlazadas a una entidad (bound action).
   // Obtenemos el ID de cualquier registro existente en receiptInvoiceActions (Purchase Header) para invocar la acción.
-  let actionUrl = `${apiBaseUrl}/receiptInvoiceActions/Microsoft.NAV.CreateFromReceipts`;
+  let actionUrl = '';
   try {
-    const listRes = await fetch(`${apiBaseUrl}/receiptInvoiceActions?$top=1&$select=id`, {
+    const listRes = await fetch(`${apiBaseUrl}/receiptInvoiceActions?$top=1`, {
       headers: {
         Authorization: `Bearer ${token}`,
-        Accept: 'application/json',
+        Accept: 'application/json;odata.metadata=full',
       },
       cache: 'no-store',
     });
     if (listRes.ok) {
       const listData = await listRes.json();
-      const firstId = listData.value?.[0]?.id;
-      if (firstId) {
-        actionUrl = `${apiBaseUrl}/receiptInvoiceActions(${firstId})/Microsoft.NAV.CreateFromReceipts`;
+      const firstItem = listData.value?.[0];
+      if (firstItem) {
+        console.log('receiptInvoiceActions firstItem @odata.id:', firstItem['@odata.id'], 'editLink:', firstItem['@odata.editLink']);
+        const entityUri = firstItem['@odata.editLink'] || firstItem['@odata.id'];
+        if (entityUri) {
+          const cleanUri = String(entityUri).split('?')[0];
+          actionUrl = cleanUri.startsWith('http')
+            ? `${cleanUri}/Microsoft.NAV.CreateFromReceipts`
+            : `${apiBaseUrl}/${cleanUri.replace(/^\//, '')}/Microsoft.NAV.CreateFromReceipts`;
+        }
       }
     }
   } catch (err: any) {
-    console.warn('Aviso obteniendo entityId de receiptInvoiceActions:', err.message);
+    console.warn('Aviso obteniendo entityUri de receiptInvoiceActions:', err.message);
+  }
+
+  if (!actionUrl) {
+    actionUrl = `${apiBaseUrl}/receiptInvoiceActions/Microsoft.NAV.CreateFromReceipts`;
   }
 
   const body = {
