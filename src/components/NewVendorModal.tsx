@@ -231,9 +231,9 @@ export function NewVendorModal({
   };
 
   const inputStyle =
-    'w-full text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-colors bg-white';
+    'w-full text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 h-8 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-colors bg-white';
   const selectStyle =
-    'w-full text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-colors bg-white font-medium text-gray-900 cursor-pointer';
+    'w-full text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 h-8 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-colors bg-white font-medium text-gray-900 cursor-pointer';
   const labelStyle = 'block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1';
 
   return (
@@ -326,26 +326,28 @@ export function NewVendorModal({
               </div>
               <div>
                 <label className={labelStyle}>3. País (Código ISO)</label>
-                <div className="flex gap-2">
+                <div className="flex items-center gap-2 h-8">
                   <input
                     type="text"
                     value={country}
                     maxLength={10}
                     onChange={e => handleCountryChange(e.target.value.toUpperCase())}
                     placeholder="ES"
-                    className={`${inputStyle} w-24 font-mono font-bold uppercase`}
+                    className="w-16 h-8 text-xs border border-gray-300 rounded-lg font-mono font-bold uppercase text-center focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white"
                   />
-                  <div className="flex-1 text-[11px] text-gray-500 flex items-center">
-                    {country.toUpperCase() === companyCountry.toUpperCase() ? (
-                      <span className="text-emerald-700 bg-emerald-50 px-2 py-1 rounded font-medium border border-emerald-200">
-                        Nacional (mismo país que la empresa)
-                      </span>
-                    ) : (
-                      <span className="text-blue-700 bg-blue-50 px-2 py-1 rounded font-medium border border-blue-200">
-                        {EU_COUNTRIES.has(country.toUpperCase()) ? 'Intracomunitario (UE)' : 'Extracomunitario'}
-                      </span>
-                    )}
-                  </div>
+                  <span className={`inline-flex items-center px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap border shrink-0 ${
+                    country.toUpperCase() === companyCountry.toUpperCase()
+                      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                      : EU_COUNTRIES.has(country.toUpperCase())
+                      ? 'text-blue-700 bg-blue-50 border-blue-200'
+                      : 'text-amber-700 bg-amber-50 border-amber-200'
+                  }`}>
+                    {country.toUpperCase() === companyCountry.toUpperCase()
+                      ? '🇪🇸 Nacional'
+                      : EU_COUNTRIES.has(country.toUpperCase())
+                      ? '🇪🇺 Intracomunitario (UE)'
+                      : '🌐 Extracomunitario'}
+                  </span>
                 </div>
               </div>
               <div>
