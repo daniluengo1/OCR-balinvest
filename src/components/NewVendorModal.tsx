@@ -66,7 +66,7 @@ export function NewVendorModal({
   const [paymentTermsCode, setPaymentTermsCode] = useState('30 DIAS');
   const [genBusPostingGroup, setGenBusPostingGroup] = useState('NAC');
   const [vatBusPostingGroup, setVatBusPostingGroup] = useState('NAC');
-  const [vendorPostingGroup, setVendorPostingGroup] = useState('NAC');
+  const [vendorPostingGroup, setVendorPostingGroup] = useState('');
 
   // Modos de entrada manual alternativa
   const [manualPm, setManualPm] = useState(false);
@@ -145,11 +145,12 @@ export function NewVendorModal({
       setManualVatBus(false);
       setManualVendPost(false);
 
+      setVendorPostingGroup('');
       applyPostingGroupDefaults(initialCountry, companyCountry);
     }
   }, [isOpen, initialData, companyCountry]);
 
-  // Actualizar grupos contables por defecto según país
+  // Actualizar grupos contables por defecto según país (Grupo Registro Prov. se deja vacío para que lo seleccione el usuario)
   const applyPostingGroupDefaults = (c: string, compC: string) => {
     const cNorm = c.trim().toUpperCase();
     const compNorm = compC.trim().toUpperCase();
@@ -158,17 +159,14 @@ export function NewVendorModal({
       // Mismo país que la empresa -> Por defecto "NAC"
       setGenBusPostingGroup('NAC');
       setVatBusPostingGroup('NAC');
-      setVendorPostingGroup('NAC');
     } else if (EU_COUNTRIES.has(cNorm)) {
       // Intracomunitario
       setGenBusPostingGroup('UE');
       setVatBusPostingGroup('UE');
-      setVendorPostingGroup('UE');
     } else {
       // Extracomunitario
       setGenBusPostingGroup('EXTRAC');
       setVatBusPostingGroup('EXTRAC');
-      setVendorPostingGroup('EXTR');
     }
   };
 
@@ -183,6 +181,10 @@ export function NewVendorModal({
     if (e && e.preventDefault) e.preventDefault();
     if (!name.trim()) {
       setError('Por favor, introduce el nombre o razón social del proveedor.');
+      return;
+    }
+    if (!vendorPostingGroup.trim()) {
+      setError('Por favor, selecciona o introduce el Grupo Registro Proveedor en el desplegable (ej. ACREEDOR).');
       return;
     }
 
@@ -539,7 +541,7 @@ export function NewVendorModal({
                 Grupos Contables en Business Central
               </h3>
               <span className="text-[10px] font-medium text-gray-500 bg-white px-2 py-0.5 rounded border border-gray-200">
-                Ajustado automáticamente a "{country === companyCountry ? 'NAC' : EU_COUNTRIES.has(country) ? 'UE' : 'EXTRAC'}"
+                {country === companyCountry ? 'Grupos Neg. e IVA: "NAC"' : `Grupos Neg. e IVA: "${genBusPostingGroup}"`}
               </span>
             </div>
 
@@ -631,8 +633,9 @@ export function NewVendorModal({
               {/* 12. Grupo Registro Proveedor */}
               <div>
                 <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
-                    12. Grupo Registro Prov.
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1">
+                    <span>12. Grupo Registro Prov.</span>
+                    <span className="text-red-500 font-bold">*</span>
                   </label>
                   <button
                     type="button"
@@ -647,16 +650,18 @@ export function NewVendorModal({
                   <input
                     type="text"
                     required
+                    placeholder="ej. ACREEDOR"
                     value={vendorPostingGroup}
                     onChange={e => setVendorPostingGroup(e.target.value.toUpperCase())}
-                    className={`${inputStyle} font-mono font-bold bg-white uppercase`}
+                    className={`${inputStyle} font-mono font-bold bg-white uppercase ${!vendorPostingGroup ? 'border-amber-400 bg-amber-50/20' : ''}`}
                   />
                 ) : (
                   <select
                     value={vendorPostingGroup}
                     onChange={e => setVendorPostingGroup(e.target.value)}
-                    className={`${selectStyle} font-mono font-bold uppercase`}
+                    className={`${selectStyle} font-mono font-bold uppercase ${!vendorPostingGroup ? 'border-amber-400 bg-amber-50/20 text-gray-500' : ''}`}
                   >
+                    <option value="">-- Seleccionar Grupo Registro Prov. --</option>
                     {vendorPostingGroup && !vendorPostingGroupOptions.some(o => o.code === vendorPostingGroup) && (
                       <option value={vendorPostingGroup}>{vendorPostingGroup}</option>
                     )}
@@ -667,7 +672,7 @@ export function NewVendorModal({
                     ))}
                   </select>
                 )}
-                <span className="text-[10px] text-gray-400 mt-0.5 block">Vendor Posting Group</span>
+                <span className="text-[10px] text-gray-400 mt-0.5 block">Vendor Posting Group (seleccionar p. ej. ACREEDOR)</span>
               </div>
             </div>
           </div>

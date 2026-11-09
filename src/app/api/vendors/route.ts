@@ -153,21 +153,22 @@ export async function GET(req: NextRequest) {
         }
       } catch {}
 
-      // 6. Valores predeterminados estándar de fallback
-      const defaultGen = ['NAC', 'UE', 'EXTRAC', 'GENERAL', 'EXPORT'];
-      for (const d of defaultGen) if (!genBusMap.has(d)) genBusMap.set(d, d);
-
-      const defaultVat = ['NAC', 'UE', 'EXTRAC', 'EXENTO', 'EXPORT'];
-      for (const d of defaultVat) if (!vatBusMap.has(d)) vatBusMap.set(d, d);
-
-      const defaultVendorPost = ['NAC', 'ACREEDOR', 'UE', 'EXTR', 'PROV'];
-      for (const d of defaultVendorPost) if (!vendorPostMap.has(d)) vendorPostMap.set(d, d);
-
-      const defaultPm = ['TRANSF', 'GP BBVA', 'BANCO', 'RECIBO', 'PAGARE', 'CONFIRMING', 'TARJETA', 'EFECTIVO'];
-      for (const d of defaultPm) if (!pmMap.has(d)) pmMap.set(d, d);
-
-      const defaultPt = ['CONTADO', '15', '15D', '30 DIAS', '30D', '60 DIAS', '60D', 'CON'];
-      for (const d of defaultPt) if (!ptMap.has(d)) ptMap.set(d, d);
+      // 6. Valores predeterminados estándar de fallback SOLO si la empresa no devolvió ninguna opción
+      if (genBusMap.size === 0) {
+        ['NAC', 'UE', 'EXTRAC', 'GENERAL', 'EXPORT'].forEach(d => genBusMap.set(d, d));
+      }
+      if (vatBusMap.size === 0) {
+        ['NAC', 'UE', 'EXTRAC', 'EXENTO', 'EXPORT'].forEach(d => vatBusMap.set(d, d));
+      }
+      if (vendorPostMap.size === 0) {
+        ['ACREEDOR', 'NAC', 'UE', 'EXTR', 'PROV'].forEach(d => vendorPostMap.set(d, d));
+      }
+      if (pmMap.size === 0) {
+        ['TRANSF', 'GP BBVA', 'BANCO', 'RECIBO', 'PAGARE', 'CONFIRMING', 'TARJETA', 'EFECTIVO'].forEach(d => pmMap.set(d, d));
+      }
+      if (ptMap.size === 0) {
+        ['CONTADO', '15', '15D', '30 DIAS', '30D', '60 DIAS', '60D', 'CON'].forEach(d => ptMap.set(d, d));
+      }
 
       return {
         companyCountry,
@@ -244,63 +245,173 @@ export async function POST(req: NextRequest) {
       }
     } catch {}
 
-    // 2. Crear el proveedor en Business Central con reintentos automáticos si alguna relación falla
-    const basePayload: any = {
-      displayName: name.trim().substring(0, 100),
-      ...(address?.trim() ? { addressLine1: address.trim().substring(0, 100) } : {}),
-      ...(city?.trim() ? { city: city.trim().substring(0, 30) } : {}),
-      ...(postalCode?.trim() ? { postalCode: postalCode.trim().substring(0, 20) } : {}),
-      ...(phone?.trim() ? { phoneNumber: phone.trim().substring(0, 30) } : {}),
-    };
-
+    // 2. Crear el proveedor en Business Central
+    // PRIORIDAD 1: Creación directa por OData (Table 23 / Page 26 Vendor Card / Page 27 Vendor List)
+    // Esto es fundamental porque OData acepta 'Vendor_Posting_Group' (ej. ACREEDOR) directamente en la inserción,
+    // evitando que Business Central ejecute plantillas v2.0 que intenten asignar grupos inexistentes como 'NAC'.
     let created: any = null;
+    let vendorNo = '';
+    let vendorId = '';
     let lastError = '';
 
-    // Intento A: Con todos los datos, relaciones de pago y país validados
-    try {
-      const payloadA = {
-        ...basePayload,
-        ...(validCountry ? { country: validCountry } : {}),
-        ...(vat?.trim() ? { taxRegistrationNumber: vat.trim().toUpperCase().substring(0, 20) } : {}),
-        ...(paymentMethodId ? { paymentMethodId } : {}),
-        ...(paymentTermsId ? { paymentTermsId } : {}),
-      };
-      created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadA);
-    } catch (eA: any) {
-      lastError = eA.message;
-      console.warn('Aviso: Intento A de creación de proveedor falló:', eA.message);
+    const odataEndpoints = [
+      `${ctx.odataCompanyBase}/Vendors`,
+      `${ctx.odataCompanyBase}/VendorCard`,
+      `${ctx.odataCompanyBase}/Vendor_Card`,
+    ];
 
-      // Intento B: Si falló por relación de tabla (ej. Country/Region o Tax ID), reintentar sin país ni IDs
+    // Intento OData A: Completo con todos los datos, relaciones de pago, país y grupos contables
+    const odataPayloadA: any = {
+      Name: name.trim().substring(0, 100),
+      ...(address?.trim() ? { Address: address.trim().substring(0, 100) } : {}),
+      ...(city?.trim() ? { City: city.trim().substring(0, 30) } : {}),
+      ...(postalCode?.trim() ? { Post_Code: postalCode.trim().substring(0, 20) } : {}),
+      ...(phone?.trim() ? { Phone_No: phone.trim().substring(0, 30) } : {}),
+      ...(vat?.trim() ? { VAT_Registration_No: vat.trim().toUpperCase().substring(0, 20) } : {}),
+      ...(validCountry ? { Country_Region_Code: validCountry } : {}),
+      ...(genBusPostingGroup?.trim() ? { Gen_Bus_Posting_Group: genBusPostingGroup.trim() } : {}),
+      ...(vatBusPostingGroup?.trim() ? { VAT_Bus_Posting_Group: vatBusPostingGroup.trim() } : {}),
+      ...(vendorPostingGroup?.trim() ? { Vendor_Posting_Group: vendorPostingGroup.trim() } : {}),
+      ...(paymentMethodCode?.trim() ? { Payment_Method_Code: paymentMethodCode.trim() } : {}),
+      ...(paymentTermsCode?.trim() ? { Payment_Terms_Code: paymentTermsCode.trim() } : {}),
+    };
+
+    for (const ep of odataEndpoints) {
       try {
-        const payloadB = {
-          ...basePayload,
-          ...(vat?.trim() ? { taxRegistrationNumber: vat.trim().toUpperCase().substring(0, 20) } : {}),
-        };
-        created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadB);
-      } catch (eB: any) {
-        lastError = eB.message;
-        console.warn('Aviso: Intento B de creación de proveedor falló:', eB.message);
+        created = await bcRequest('POST', ep, ctx.token, odataPayloadA);
+        const no = created?.No || created?.no || created?.Number || created?.number;
+        if (no) {
+          vendorNo = String(no);
+          vendorId = created?.SystemId || created?.Id || created?.id || '';
+          break;
+        }
+      } catch (err: any) {
+        lastError = err.message;
+        console.warn(`Aviso: fallo en POST OData A (${ep}):`, err.message);
+      }
+    }
 
-        // Intento C: Solo con el nombre y dirección básica (máxima compatibilidad)
+    // Intento OData B: Si falló por campos opcionales (ej. Country_Region_Code o Payment_Method_Code), enviar solo datos básicos y grupos contables
+    if (!vendorNo) {
+      const odataPayloadB: any = {
+        Name: name.trim().substring(0, 100),
+        ...(address?.trim() ? { Address: address.trim().substring(0, 100) } : {}),
+        ...(city?.trim() ? { City: city.trim().substring(0, 30) } : {}),
+        ...(postalCode?.trim() ? { Post_Code: postalCode.trim().substring(0, 20) } : {}),
+        ...(vat?.trim() ? { VAT_Registration_No: vat.trim().toUpperCase().substring(0, 20) } : {}),
+        ...(genBusPostingGroup?.trim() ? { Gen_Bus_Posting_Group: genBusPostingGroup.trim() } : {}),
+        ...(vatBusPostingGroup?.trim() ? { VAT_Bus_Posting_Group: vatBusPostingGroup.trim() } : {}),
+        ...(vendorPostingGroup?.trim() ? { Vendor_Posting_Group: vendorPostingGroup.trim() } : {}),
+      };
+
+      for (const ep of odataEndpoints) {
         try {
-          const payloadC = { displayName: basePayload.displayName };
-          created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadC);
-        } catch (eC: any) {
-          lastError = eC.message;
-          console.warn('Aviso: Intento C de creación de proveedor falló:', eC.message);
+          created = await bcRequest('POST', ep, ctx.token, odataPayloadB);
+          const no = created?.No || created?.no || created?.Number || created?.number;
+          if (no) {
+            vendorNo = String(no);
+            vendorId = created?.SystemId || created?.Id || created?.id || '';
+            break;
+          }
+        } catch (err: any) {
+          lastError = err.message;
+          console.warn(`Aviso: fallo en POST OData B (${ep}):`, err.message);
         }
       }
     }
 
-    if (!created?.number) {
+    // Intento OData C: Mínimo con Nombre y Grupo Registro Proveedor
+    if (!vendorNo && vendorPostingGroup?.trim()) {
+      const odataPayloadC: any = {
+        Name: name.trim().substring(0, 100),
+        Vendor_Posting_Group: vendorPostingGroup.trim(),
+      };
+
+      for (const ep of odataEndpoints) {
+        try {
+          created = await bcRequest('POST', ep, ctx.token, odataPayloadC);
+          const no = created?.No || created?.no || created?.Number || created?.number;
+          if (no) {
+            vendorNo = String(no);
+            vendorId = created?.SystemId || created?.Id || created?.id || '';
+            break;
+          }
+        } catch (err: any) {
+          lastError = err.message;
+          console.warn(`Aviso: fallo en POST OData C (${ep}):`, err.message);
+        }
+      }
+    }
+
+    // PRIORIDAD 2: Si los endpoints OData no estuvieran disponibles, intentar API v2.0
+    if (!vendorNo) {
+      const basePayload: any = {
+        displayName: name.trim().substring(0, 100),
+        ...(address?.trim() ? { addressLine1: address.trim().substring(0, 100) } : {}),
+        ...(city?.trim() ? { city: city.trim().substring(0, 30) } : {}),
+        ...(postalCode?.trim() ? { postalCode: postalCode.trim().substring(0, 20) } : {}),
+        ...(phone?.trim() ? { phoneNumber: phone.trim().substring(0, 30) } : {}),
+      };
+
+      try {
+        const payloadV2A = {
+          ...basePayload,
+          ...(validCountry ? { country: validCountry } : {}),
+          ...(vat?.trim() ? { taxRegistrationNumber: vat.trim().toUpperCase().substring(0, 20) } : {}),
+          ...(paymentMethodId ? { paymentMethodId } : {}),
+          ...(paymentTermsId ? { paymentTermsId } : {}),
+        };
+        created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadV2A);
+        vendorNo = created?.number || '';
+        vendorId = created?.id || '';
+      } catch (eV2A: any) {
+        lastError = eV2A.message;
+        console.warn('Aviso: Fallo en API v2.0 A:', eV2A.message);
+
+        try {
+          const payloadV2B = {
+            ...basePayload,
+            ...(vat?.trim() ? { taxRegistrationNumber: vat.trim().toUpperCase().substring(0, 20) } : {}),
+          };
+          created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadV2B);
+          vendorNo = created?.number || '';
+          vendorId = created?.id || '';
+        } catch (eV2B: any) {
+          lastError = eV2B.message;
+          console.warn('Aviso: Fallo en API v2.0 B:', eV2B.message);
+
+          try {
+            const payloadV2C = { displayName: basePayload.displayName };
+            created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadV2C);
+            vendorNo = created?.number || '';
+            vendorId = created?.id || '';
+          } catch (eV2C: any) {
+            lastError = eV2C.message;
+            console.warn('Aviso: Fallo en API v2.0 C:', eV2C.message);
+          }
+        }
+      }
+    }
+
+    if (!vendorNo) {
       return NextResponse.json({
         ok: false,
         error: `No se pudo crear el proveedor en ${ctx.companyName}: ${lastError}`,
       }, { status: 400 });
     }
 
-    const vendorNo: string = created.number;
-    const vendorId: string = created.id;
+    // Si tenemos vendorNo pero no vendorId (porque se creó vía OData), buscar el vendorId en la API v2.0 para operaciones de banco/adjuntos
+    if (!vendorId && vendorNo) {
+      try {
+        const vList = await bcFetchAll(
+          odataUrl(`${ctx.apiBase}/vendors`, { $filter: `number eq '${encodeURIComponent(vendorNo)}'`, $select: 'id,number' }),
+          ctx.token
+        );
+        if (vList[0]?.id) {
+          vendorId = vList[0].id;
+        }
+      } catch {}
+    }
     const warnings: string[] = [];
 
     // 3. Dar de alta la cuenta bancaria del proveedor con Código "01" e IBAN
@@ -388,10 +499,12 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    // 5. Limpiar caché de proveedores para que la nueva alta se reconozca de inmediato
+    // 5. Limpiar caché de proveedores y listas de opciones para que la nueva alta se reconozca de inmediato
     try {
-      const cacheKey = `cache:ocr:vendors:${ctx.companyName}`;
-      await prisma.apiConfig.delete({ where: { key: cacheKey } }).catch(() => {});
+      await Promise.all([
+        prisma.apiConfig.delete({ where: { key: `cache:ocr:vendors:${ctx.companyName}` } }).catch(() => {}),
+        prisma.apiConfig.delete({ where: { key: `cache:ocr:vendor-dropdowns:${ctx.companyName}` } }).catch(() => {}),
+      ]);
     } catch {}
 
     const successMessage = bankCreated
@@ -402,9 +515,9 @@ export async function POST(req: NextRequest) {
       ok: true,
       vendor: {
         number: vendorNo,
-        name: created.displayName || name.trim(),
-        vat: created.taxRegistrationNumber || vat?.trim() || '',
-        currency: created.currencyCode || 'EUR',
+        name: created?.Name || created?.displayName || name.trim(),
+        vat: created?.VAT_Registration_No || created?.taxRegistrationNumber || vat?.trim() || '',
+        currency: created?.Currency_Code || created?.currencyCode || 'EUR',
         score: 5,
         reasons: ['creado en esta sesión'],
         invoices: 0,
