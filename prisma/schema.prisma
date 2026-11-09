@@ -7,25 +7,6 @@ datasource db {
   url      = "file:./dev.db"
 }
 
-model User {
-  id             String    @id @default(uuid())
-  email          String    @unique
-  name           String
-  passwordHash   String
-  role           String    @default("USER") // "ADMIN" o "USER"
-  isActive       Boolean   @default(true)
-
-  // Configuración de Business Central específica por usuario / cliente
-  bcTenantId     String?
-  bcClientId     String?
-  bcClientSecret String?
-  bcEnvironment  String?
-  bcCompanyId    String?
-
-  createdAt      DateTime  @default(now())
-  updatedAt      DateTime  @updatedAt
-}
-
 model BusinessCentralConfig {
   id           Int      @id @default(1)
   tenantId     String   @default("e9cf8bf3-1d78-4f23-94f9-9a494d01dc4e")
