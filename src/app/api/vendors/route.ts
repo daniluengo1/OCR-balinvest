@@ -432,18 +432,31 @@ export async function POST(req: NextRequest) {
 
       const bankEndpoints = [
         `${ctx.odataCompanyBase}/VendorBankAccounts`,
+        `${ctx.odataCompanyBase}/VendorBankAccount`,
         `${ctx.odataCompanyBase}/Vendor_Bank_Account_Card`,
         `${ctx.odataCompanyBase}/Vendor_Bank_Accounts`,
         `${ctx.odataCompanyBase}/Vendor_Bank_Account`,
         `${ctx.odataCompanyBase}/vendorBankAccounts`,
+        `${ctx.odataCompanyBase}/Ficha_banco_proveedor`,
+        `${ctx.odataCompanyBase}/Bancos_proveedor`,
+        `${ctx.odataCompanyBase}/Cuentas_bancarias_proveedor`,
+      ];
+
+      const bankPayloadVariants = [
+        { Vendor_No: vendorNo, Code: '01', IBAN: cleanIban },
+        { Vendor_No: vendorNo, Code: '01', Name: name.trim().substring(0, 50), IBAN: cleanIban },
+        { Vendor_No: vendorNo, Code: '01', Bank_Account_No: cleanIban, IBAN: cleanIban },
       ];
 
       for (const ep of bankEndpoints) {
-        try {
-          await bcRequest('POST', ep, ctx.token, bankPayload);
-          bankCreated = true;
-          break;
-        } catch (e: any) {}
+        for (const bp of bankPayloadVariants) {
+          try {
+            await bcRequest('POST', ep, ctx.token, bp);
+            bankCreated = true;
+            break;
+          } catch (e: any) {}
+        }
+        if (bankCreated) break;
       }
 
       // Si no funcionó por OData, probar por API v2.0 estándar
