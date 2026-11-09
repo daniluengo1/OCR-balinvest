@@ -179,8 +179,8 @@ export function NewVendorModal({
 
   if (!isOpen) return null;
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmit = async (e?: React.FormEvent) => {
+    if (e && e.preventDefault) e.preventDefault();
     if (!name.trim()) {
       setError('Por favor, introduce el nombre o razón social del proveedor.');
       return;
@@ -190,6 +190,7 @@ export function NewVendorModal({
     setError(null);
 
     try {
+      console.log('Enviando alta de nuevo proveedor:', { name, company, country, vat, iban });
       const res = await fetch('/api/vendors', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -212,6 +213,7 @@ export function NewVendorModal({
       });
 
       const data = await res.json();
+      console.log('Respuesta alta proveedor:', data);
       if (!res.ok || !data.ok) {
         throw new Error(data.error || 'Error al dar de alta el proveedor en Business Central.');
       }
@@ -219,6 +221,7 @@ export function NewVendorModal({
       onCreated(data.vendor);
       onClose();
     } catch (err: any) {
+      console.error('Error al crear proveedor en BC:', err);
       setError(err.message);
     } finally {
       setLoading(false);
@@ -242,7 +245,14 @@ export function NewVendorModal({
               <Building2 size={18} />
             </div>
             <div>
-              <h2 className="text-sm font-bold text-gray-900">Alta de Nuevo Proveedor en Business Central</h2>
+              <h2 className="text-sm font-bold text-gray-900 flex items-center gap-1.5 flex-wrap">
+                <span>Alta de Nuevo Proveedor en Business Central</span>
+                {company && (
+                  <span className="text-[11px] font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-md">
+                    {company}
+                  </span>
+                )}
+              </h2>
               <p className="text-xs text-gray-500">Crea la ficha del proveedor en BC con cuenta bancaria preferida y grupos contables.</p>
             </div>
           </div>
@@ -662,6 +672,23 @@ export function NewVendorModal({
             </div>
           </div>
         </form>
+
+        {/* Error visible sobre los botones */}
+        {error && (
+          <div className="px-6 py-2.5 bg-red-50 border-t border-red-200 text-red-800 text-xs flex items-center justify-between gap-2 shrink-0 animate-in fade-in">
+            <div className="flex items-center gap-2">
+              <AlertCircle size={15} className="shrink-0 text-red-600" />
+              <span className="font-semibold">{error}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setError(null)}
+              className="text-red-500 hover:text-red-700 text-xs font-bold px-1.5 py-0.5 rounded hover:bg-red-100"
+            >
+              ✕
+            </button>
+          </div>
+        )}
 
         {/* Pie de la modal con botones */}
         <div className="px-6 py-3.5 bg-gray-50 border-t border-gray-200 flex items-center justify-between shrink-0">

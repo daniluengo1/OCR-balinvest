@@ -168,13 +168,26 @@ export async function getBcContext(companyName?: string): Promise<BcContext> {
     throw new Error('No se encontraron empresas en este entorno de Business Central.');
   }
 
+  const norm = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
+  const searchNorm = companyName ? norm(companyName) : '';
+
   let company = companyName
-    ? companies.find((c: any) => c.name.toLowerCase() === companyName.toLowerCase() || c.displayName?.toLowerCase() === companyName.toLowerCase())
+    ? companies.find((c: any) => {
+        const cNameNorm = norm(c.name);
+        const cDispNorm = norm(c.displayName || '');
+        return c.name.toLowerCase() === companyName.toLowerCase() ||
+          c.displayName?.toLowerCase() === companyName.toLowerCase() ||
+          cNameNorm === searchNorm ||
+          cDispNorm === searchNorm ||
+          (searchNorm.length > 3 && (cNameNorm.includes(searchNorm) || searchNorm.includes(cNameNorm))) ||
+          (searchNorm.length > 3 && (cDispNorm.includes(searchNorm) || searchNorm.includes(cDispNorm)));
+      })
     : null;
 
   // Si no se especifica o no coincide, usar la guardada en config o la primera disponible
   if (!company) {
-    company = companies.find((c: any) => c.name.toLowerCase() === (config.companyId || '').toLowerCase()) || companies[0];
+    const configNorm = norm(config.companyId || '');
+    company = companies.find((c: any) => norm(c.name) === configNorm || norm(c.displayName || '') === configNorm) || companies[0];
   }
 
   const escapedName = company.name.replace(/'/g, "''");

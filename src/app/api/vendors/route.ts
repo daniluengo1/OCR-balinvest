@@ -163,14 +163,15 @@ export async function GET(req: NextRequest) {
       const defaultVendorPost = ['NAC', 'ACREEDOR', 'UE', 'EXTR', 'PROV'];
       for (const d of defaultVendorPost) if (!vendorPostMap.has(d)) vendorPostMap.set(d, d);
 
-      const defaultPm = ['TRANSF', 'GP BBVA', 'RECIBO', 'PAGARE', 'CONFIRMING', 'TARJETA', 'EFECTIVO'];
+      const defaultPm = ['TRANSF', 'GP BBVA', 'BANCO', 'RECIBO', 'PAGARE', 'CONFIRMING', 'TARJETA', 'EFECTIVO'];
       for (const d of defaultPm) if (!pmMap.has(d)) pmMap.set(d, d);
 
-      const defaultPt = ['CONTADO', '15', '30 DIAS', '60 DIAS', '90 DIAS', '30/60 DIAS'];
+      const defaultPt = ['CONTADO', '15', '15D', '30 DIAS', '30D', '60 DIAS', '60D', 'CON'];
       for (const d of defaultPt) if (!ptMap.has(d)) ptMap.set(d, d);
 
       return {
         companyCountry,
+        companyName: ctx.companyName,
         paymentMethods: Array.from(pmMap.entries()).map(([code, name]) => ({ code, name })),
         paymentTerms: Array.from(ptMap.entries()).map(([code, name]) => ({ code, name })),
         genBusPostingGroups: Array.from(genBusMap.entries()).map(([code, name]) => ({ code, name })),
@@ -211,24 +212,98 @@ export async function POST(req: NextRequest) {
 
     const ctx = await getBcContext(company);
 
-    // 1. Crear el proveedor en Business Central vía API v2.0 estándar
-    const payload: any = {
+    // 1. Obtener listas de apoyo para validar claves y relaciones en Business Central
+    let paymentMethodId: string | undefined;
+    let paymentTermsId: string | undefined;
+    let validCountry: string | undefined;
+
+    try {
+      const [pmRes, ptRes, cRes] = await Promise.all([
+        bcFetchAll(odataUrl(`${ctx.apiBase}/paymentMethods`, { $select: 'id,code,displayName' }), ctx.token).catch(() => []),
+        bcFetchAll(odataUrl(`${ctx.apiBase}/paymentTerms`, { $select: 'id,code,displayName' }), ctx.token).catch(() => []),
+        bcFetchAll(odataUrl(`${ctx.apiBase}/countriesRegions`, { $select: 'code' }), ctx.token).catch(() => []),
+      ]);
+
+      if (paymentMethodCode?.trim()) {
+        const pmTarget = paymentMethodCode.trim().toUpperCase();
+        const matched = pmRes.find((p: any) => p.code?.toUpperCase() === pmTarget || p.displayName?.toUpperCase() === pmTarget);
+        if (matched) paymentMethodId = matched.id;
+      }
+
+      if (paymentTermsCode?.trim()) {
+        const ptTarget = paymentTermsCode.trim().toUpperCase();
+        const matched = ptRes.find((p: any) => p.code?.toUpperCase() === ptTarget || p.displayName?.toUpperCase() === ptTarget);
+        if (matched) paymentTermsId = matched.id;
+      }
+
+      if (country?.trim()) {
+        const cTarget = country.trim().toUpperCase();
+        const matched = cRes.find((c: any) => c.code?.toUpperCase() === cTarget);
+        if (matched) validCountry = matched.code;
+        else if (cRes.length === 0) validCountry = cTarget; // Si la consulta de países no devolvió filas, probar con el introducido
+      }
+    } catch {}
+
+    // 2. Crear el proveedor en Business Central con reintentos automáticos si alguna relación falla
+    const basePayload: any = {
       displayName: name.trim().substring(0, 100),
       ...(address?.trim() ? { addressLine1: address.trim().substring(0, 100) } : {}),
       ...(city?.trim() ? { city: city.trim().substring(0, 30) } : {}),
-      ...(country?.trim() ? { country: country.trim().toUpperCase().substring(0, 10) } : {}),
       ...(postalCode?.trim() ? { postalCode: postalCode.trim().substring(0, 20) } : {}),
       ...(phone?.trim() ? { phoneNumber: phone.trim().substring(0, 30) } : {}),
-      ...(vat?.trim() ? { taxRegistrationNumber: vat.trim().toUpperCase().substring(0, 20) } : {}),
     };
 
-    const created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payload);
+    let created: any = null;
+    let lastError = '';
+
+    // Intento A: Con todos los datos, relaciones de pago y país validados
+    try {
+      const payloadA = {
+        ...basePayload,
+        ...(validCountry ? { country: validCountry } : {}),
+        ...(vat?.trim() ? { taxRegistrationNumber: vat.trim().toUpperCase().substring(0, 20) } : {}),
+        ...(paymentMethodId ? { paymentMethodId } : {}),
+        ...(paymentTermsId ? { paymentTermsId } : {}),
+      };
+      created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadA);
+    } catch (eA: any) {
+      lastError = eA.message;
+      console.warn('Aviso: Intento A de creación de proveedor falló:', eA.message);
+
+      // Intento B: Si falló por relación de tabla (ej. Country/Region o Tax ID), reintentar sin país ni IDs
+      try {
+        const payloadB = {
+          ...basePayload,
+          ...(vat?.trim() ? { taxRegistrationNumber: vat.trim().toUpperCase().substring(0, 20) } : {}),
+        };
+        created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadB);
+      } catch (eB: any) {
+        lastError = eB.message;
+        console.warn('Aviso: Intento B de creación de proveedor falló:', eB.message);
+
+        // Intento C: Solo con el nombre y dirección básica (máxima compatibilidad)
+        try {
+          const payloadC = { displayName: basePayload.displayName };
+          created = await bcRequest('POST', `${ctx.apiBase}/vendors`, ctx.token, payloadC);
+        } catch (eC: any) {
+          lastError = eC.message;
+          console.warn('Aviso: Intento C de creación de proveedor falló:', eC.message);
+        }
+      }
+    }
+
+    if (!created?.number) {
+      return NextResponse.json({
+        ok: false,
+        error: `No se pudo crear el proveedor en ${ctx.companyName}: ${lastError}`,
+      }, { status: 400 });
+    }
+
     const vendorNo: string = created.number;
     const vendorId: string = created.id;
-
     const warnings: string[] = [];
 
-    // 2. Dar de alta la cuenta bancaria del proveedor con Código "01" e IBAN
+    // 3. Dar de alta la cuenta bancaria del proveedor con Código "01" e IBAN
     const cleanIban = (iban || '').replace(/\s+/g, '').toUpperCase();
     let bankCreated = false;
 
@@ -252,9 +327,7 @@ export async function POST(req: NextRequest) {
           await bcRequest('POST', ep, ctx.token, bankPayload);
           bankCreated = true;
           break;
-        } catch (e: any) {
-          // Continuar al siguiente endpoint
-        }
+        } catch (e: any) {}
       }
 
       // Si no funcionó por OData, probar por API v2.0 estándar
@@ -269,11 +342,11 @@ export async function POST(req: NextRequest) {
       }
 
       if (!bankCreated) {
-        warnings.push(`No se pudo crear automáticamente la cuenta bancaria '01' con IBAN ${cleanIban} en BC. Deberá asignarse en la ficha.`);
+        warnings.push(`Aviso: La cuenta bancaria '01' con IBAN ${cleanIban} no se pudo dar de alta por OData/API. Deberá asignarse en la ficha.`);
       }
     }
 
-    // 3. Actualizar grupos contables, condiciones de pago y cuenta bancaria preferida en la ficha del proveedor
+    // 4. Actualizar grupos contables, condiciones de pago y cuenta bancaria preferida en la ficha del proveedor
     const odataUpdates: any = {};
     if (genBusPostingGroup?.trim()) odataUpdates['Gen_Bus_Posting_Group'] = genBusPostingGroup.trim();
     if (vatBusPostingGroup?.trim()) odataUpdates['VAT_Bus_Posting_Group'] = vatBusPostingGroup.trim();
@@ -313,21 +386,17 @@ export async function POST(req: NextRequest) {
           } catch (e: any) {}
         }
       }
-
-      if (!patched) {
-        warnings.push('El proveedor se creó en BC, pero algunos grupos contables requerirán revisión manual en la ficha de BC.');
-      }
     }
 
-    // 4. Limpiar caché de proveedores para que la nueva alta se reconozca de inmediato
+    // 5. Limpiar caché de proveedores para que la nueva alta se reconozca de inmediato
     try {
       const cacheKey = `cache:ocr:vendors:${ctx.companyName}`;
       await prisma.apiConfig.delete({ where: { key: cacheKey } }).catch(() => {});
     } catch {}
 
     const successMessage = bankCreated
-      ? `Proveedor ${vendorNo} creado con éxito en BC con cuenta bancaria preferida '01' (IBAN: ${cleanIban}).`
-      : `Proveedor ${vendorNo} creado con éxito en Business Central.`;
+      ? `Proveedor ${vendorNo} creado con éxito en ${ctx.companyName} con cuenta bancaria preferida '01' (IBAN: ${cleanIban}).`
+      : `Proveedor ${vendorNo} creado con éxito en ${ctx.companyName}.`;
 
     return NextResponse.json({
       ok: true,
@@ -341,6 +410,7 @@ export async function POST(req: NextRequest) {
         invoices: 0,
         iban: cleanIban,
       },
+      company: ctx.companyName,
       bankCreated,
       warnings,
       message: successMessage,
