@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { Truck, CheckCircle2, AlertTriangle, RefreshCw, ChevronDown, ChevronRight, Package, FileCheck, Layers, ShoppingBag } from 'lucide-react';
 import type { PendingReceiptLine, ReceiptMatchResult } from '@/lib/receiptMatcher';
 
@@ -53,6 +53,7 @@ export default function ReceiptsMatchingSection({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selectedReceipts, setSelectedReceipts] = useState<string[]>([]);
+  const lastStatusRef = useRef<string>('');
 
   const loadReceipts = async () => {
     if (!vendorNo) return;
@@ -79,44 +80,30 @@ export default function ReceiptsMatchingSection({
     loadReceipts();
   }, [vendorNo, expectedNetAmount]);
 
+  // Variables calculadas (seguras incluso si data es null)
+  const matchedLines = data?.validation?.matchedReceiptLines || [];
+  const rawIsMatch = data?.validation?.isMatch;
+  const receiptsTotal = data?.validation?.receiptsTotalNet || 0;
+  const diff = data?.validation?.difference || 0;
+  const matchedVia = data?.validation?.matchedVia || 'NONE';
+  const isMatch = Boolean(rawIsMatch || (expectedNetAmount <= 0 && receiptsTotal > 0));
 
-
-  if (loading && !data) {
-    return (
-      <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500 flex items-center gap-2">
-        <RefreshCw size={14} className="animate-spin text-cyan-600" />
-        <span>Buscando albaranes o pedidos de compra en Business Central...</span>
-      </div>
-    );
-  }
-
-  // Si no hay albaranes/pedidos detectados ni en la factura ni en BC
-  if (!data || (!data.detectedNumbers?.length && !data.detectedOrders?.length && !data.allPendingReceipts?.length)) {
-    return null;
-  }
-
-  const { detectedNumbers = [], detectedOrders = [], alreadyInvoicedReceipts = [], validation, allPendingReceipts = [] } = data;
-  const matchedLines = validation?.matchedReceiptLines || [];
-  const rawIsMatch = validation?.isMatch;
-  const receiptsTotal = validation?.receiptsTotalNet || 0;
-  const diff = validation?.difference || 0;
-  const matchedVia = validation?.matchedVia || 'NONE';
-
-  // Si no se detectó neto en la factura (0 €), pero se encontraron albaranes de BC que cuadran, considerarlo válido
-  const isMatch = rawIsMatch || (expectedNetAmount <= 0 && receiptsTotal > 0);
-
-  // Lista de albaranes únicos vinculados
   const distinctReceiptNumbers = Array.from(
     new Set(matchedLines.map((l) => l.receiptNo).filter((x): x is string => Boolean(x)))
   );
-  // Lista de pedidos de compra involucrados
   const ordersInvolved = Array.from(
     new Set(matchedLines.map((l) => l.orderNo).filter((x): x is string => Boolean(x)))
   );
 
+  // Hook unconditional para notificar al padre
   useEffect(() => {
     if (!onMatchStatusChange) return;
-    if (data && matchedLines.length > 0 && isMatch) {
+    const isNowMatched = Boolean(data && matchedLines.length > 0 && isMatch);
+    const key = `${isNowMatched}-${receiptsTotal}-${distinctReceiptNumbers.join(',')}-${ordersInvolved[0] || ''}`;
+    if (lastStatusRef.current === key) return;
+    lastStatusRef.current = key;
+
+    if (isNowMatched) {
       onMatchStatusChange({
         isMatched: true,
         receiptsCount: distinctReceiptNumbers.length,
@@ -134,6 +121,21 @@ export default function ReceiptsMatchingSection({
     }
   }, [data, isMatch, receiptsTotal, distinctReceiptNumbers.length, ordersInvolved.length]);
 
+  // Early returns SOLO despues de todos los hooks
+  if (loading && !data) {
+    return (
+      <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500 flex items-center gap-2">
+        <RefreshCw size={14} className="animate-spin text-cyan-600" />
+        <span>Buscando albaranes o pedidos de compra en Business Central...</span>
+      </div>
+    );
+  }
+
+  if (!data || (!data.detectedNumbers?.length && !data.detectedOrders?.length && !data.allPendingReceipts?.length)) {
+    return null;
+  }
+
+  const { detectedNumbers = [], detectedOrders = [], alreadyInvoicedReceipts = [], validation, allPendingReceipts = [] } = data;
   const receiptNumbersToInvoice = selectedReceipts.length > 0 ? selectedReceipts : distinctReceiptNumbers;
 
   const toggleReceipt = (rNo: string) => {
