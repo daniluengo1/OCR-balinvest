@@ -3,7 +3,7 @@ import { bcFetchAll, BcContext, odataUrl } from '@/lib/bcClient';
 import { attachFile, bcRequest } from '@/lib/bcWrite';
 import { cached, readSetting, writeSetting, HOUR } from '@/lib/cache';
 import { determinePostingDate } from '@/lib/bcPostingPeriod';
-import { extractDeliveryNoteReferences } from '@/lib/receiptMatcher';
+import { extractDeliveryNoteReferences, extractOrderReferences } from '@/lib/receiptMatcher';
 
 // OCR de facturas de compra: del PDF de un proveedor a una Purchase Invoice sin registrar en BC.
 // 1. Texto del PDF con unpdf (un escaneo sin texto no se puede leer).
@@ -98,6 +98,7 @@ export type OcrResult = {
   recipientMismatch?: RecipientMismatch;
   suggestedVendor?: SuggestedVendor;
   detectedDeliveryNotes?: string[];
+  detectedOrders?: string[];
   rawText?: string;
 };
 
@@ -1338,7 +1339,23 @@ export function propose(
 
   const model = history[0];
   let lines: OcrLine[] = [];
-  if (model && model.lines.length) {
+
+  // Comprobar si el modelo histórico contiene referencias a albaranes antiguos
+  const hasHistoricalReceiptLines = Boolean(
+    model?.lines?.some(l => /albar[áa]n|n[ºo]\.?\s*alb|entrega/i.test(l.description || ''))
+  );
+
+  // Comprobar si los artículos específicos del modelo histórico aparecen en el texto del PDF actual
+  const modelItemLines = (model?.lines || []).filter(l => l.lineType === 'Item' && l.number);
+  const itemsInCurrentText = modelItemLines.filter(l => {
+    const num = l.number.trim().toUpperCase();
+    return num.length >= 3 && t.toUpperCase().includes(num);
+  });
+  // Si el modelo tenía múltiples artículos y ninguno aparece en el documento actual,
+  // se trataba de un albarán/pedido anterior con artículos diferentes
+  const isDifferentItemsDoc = modelItemLines.length > 0 && itemsInCurrentText.length === 0;
+
+  if (model && model.lines.length && !hasHistoricalReceiptLines && !isDifferentItemsDoc) {
     lines = model.lines.map(l => ({
       ...l,
       taxCode: l.taxCode && !l.taxCode.startsWith('472') ? l.taxCode : defaultTaxCode,
@@ -1361,11 +1378,16 @@ export function propose(
       }
     }
   } else {
-    // Si no hay histórico, sugerimos una línea genérica con el neto detectado
+    // Si no hay histórico, o si el histórico era de un albarán anterior con artículos diferentes:
+    // Sugerimos una línea limpia de compra/gasto (usando la cuenta contable 600... del histórico si existía)
+    const histAccount = model?.lines?.find(l => l.lineType === 'Account' && l.number && !/albar[áa]n/i.test(l.description || ''));
+    const defaultAccNumber = histAccount?.number || '';
+    const defaultAccDesc = histAccount?.description || 'Gasto / compra según factura';
+
     lines = [{
       lineType: 'Account',
-      number: '',
-      description: 'Gasto según factura',
+      number: defaultAccNumber,
+      description: defaultAccDesc,
       description2: '',
       quantity: 1,
       unitCost: effectiveNet || 0,
@@ -1646,6 +1668,7 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
   }
 
   const detectedDeliveryNotes = extractDeliveryNoteReferences(text);
+  const detectedOrders = extractOrderReferences(text);
 
   return {
     file,
@@ -1661,6 +1684,7 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
     recipientMismatch: parties.recipient,
     suggestedVendor: parties.vendor,
     detectedDeliveryNotes,
+    detectedOrders,
     rawText: text,
   };
 }

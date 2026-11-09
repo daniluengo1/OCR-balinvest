@@ -930,6 +930,24 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             </label>
           </div>
 
+          {/* Casación de Albaranes / Pedidos de Compra con Business Central (Prioridad alta antes de las líneas manuales) */}
+          {d.vendor && !isCredit && (
+            <ReceiptsMatchingSection
+              vendorNo={d.vendor.number}
+              vendorName={d.vendor.name}
+              invoiceNo={f.invoiceNo}
+              postingDate={f.postingDate}
+              documentDate={f.invoiceDate}
+              expectedNetAmount={s?.net ?? sumNet}
+              rawText={d.rawText}
+              pdfFile={fileObj}
+              disabled={st.saving}
+              onInvoiced={(createdInvoiceNo) => {
+                onRemove();
+              }}
+            />
+          )}
+
           {/* Tabla de líneas con scroll horizontal para evitar desbordamientos y recortes */}
           <div className="overflow-x-auto w-full border border-gray-200 rounded-lg bg-white shadow-2xs">
             <table className="w-full text-xs min-w-[830px] divide-y divide-gray-200">
@@ -1144,23 +1162,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
           </div>
         )}
 
-        {/* Casación de Albaranes de Compra con Business Central */}
-        {d.vendor && !isCredit && (
-          <ReceiptsMatchingSection
-            vendorNo={d.vendor.number}
-            vendorName={d.vendor.name}
-            invoiceNo={f.invoiceNo}
-            postingDate={f.postingDate}
-            documentDate={f.invoiceDate}
-            expectedNetAmount={sumNet}
-            rawText={d.rawText}
-            pdfFile={fileObj}
-            disabled={st.saving}
-            onInvoiced={(createdInvoiceNo) => {
-              onRemove();
-            }}
-          />
-        )}
+
 
         {st.warnings?.map(w => <p key={w} className="text-xs text-amber-800 flex items-center gap-1"><AlertCircle size={13} /> {w}</p>)}
         {st.error && <p className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{st.error}</p>}
