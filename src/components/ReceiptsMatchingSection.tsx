@@ -15,6 +15,13 @@ interface ReceiptsMatchingSectionProps {
   pdfFile?: File;
   onInvoiced: (invoiceNo: string) => void;
   disabled?: boolean;
+  onMatchStatusChange?: (status: {
+    isMatched: boolean;
+    receiptsCount: number;
+    receiptsTotal: number;
+    orderNo?: string;
+    receiptNumbers: string[];
+  }) => void;
 }
 
 export default function ReceiptsMatchingSection({
@@ -28,6 +35,7 @@ export default function ReceiptsMatchingSection({
   pdfFile,
   onInvoiced,
   disabled = false,
+  onMatchStatusChange,
 }: ReceiptsMatchingSectionProps) {
   const [loading, setLoading] = useState(false);
   const [data, setData] = useState<{
@@ -71,6 +79,8 @@ export default function ReceiptsMatchingSection({
     loadReceipts();
   }, [vendorNo, expectedNetAmount]);
 
+
+
   if (loading && !data) {
     return (
       <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500 flex items-center gap-2">
@@ -103,6 +113,26 @@ export default function ReceiptsMatchingSection({
   const ordersInvolved = Array.from(
     new Set(matchedLines.map((l) => l.orderNo).filter((x): x is string => Boolean(x)))
   );
+
+  useEffect(() => {
+    if (!onMatchStatusChange) return;
+    if (data && matchedLines.length > 0 && isMatch) {
+      onMatchStatusChange({
+        isMatched: true,
+        receiptsCount: distinctReceiptNumbers.length,
+        receiptsTotal,
+        orderNo: ordersInvolved[0],
+        receiptNumbers: distinctReceiptNumbers,
+      });
+    } else {
+      onMatchStatusChange({
+        isMatched: false,
+        receiptsCount: 0,
+        receiptsTotal: 0,
+        receiptNumbers: [],
+      });
+    }
+  }, [data, isMatch, receiptsTotal, distinctReceiptNumbers.length, ordersInvolved.length]);
 
   const receiptNumbersToInvoice = selectedReceipts.length > 0 ? selectedReceipts : distinctReceiptNumbers;
 
@@ -297,7 +327,7 @@ export default function ReceiptsMatchingSection({
                   <div className="text-[11px] opacity-90 mt-0.5">
                     Albaranes en BC ({receiptNumbersToInvoice.join(', ')}): <span className="font-bold">{receiptsTotal.toFixed(2)} €</span>
                     {expectedNetAmount > 0 && (
-                      <> | Factura: <span className="font-bold">{expectedNetAmount.toFixed(2)} €</span></>
+                      <> | Factura OCR: <span className="font-bold">{expectedNetAmount.toFixed(2)} €</span></>
                     )}
                   </div>
                   {ordersInvolved.length > 0 && (

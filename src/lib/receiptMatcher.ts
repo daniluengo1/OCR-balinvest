@@ -301,13 +301,23 @@ export async function createInvoiceFromReceiptsBC(
       const listData = await listRes.json();
       const firstItem = listData.value?.[0];
       if (firstItem) {
-        console.log('receiptInvoiceActions firstItem @odata.id:', firstItem['@odata.id'], 'editLink:', firstItem['@odata.editLink']);
-        const entityUri = firstItem['@odata.editLink'] || firstItem['@odata.id'];
-        if (entityUri) {
-          const cleanUri = String(entityUri).split('?')[0];
-          actionUrl = cleanUri.startsWith('http')
-            ? `${cleanUri}/Microsoft.NAV.CreateFromReceipts`
-            : `${apiBaseUrl}/${cleanUri.replace(/^\//, '')}/Microsoft.NAV.CreateFromReceipts`;
+        // Prioridad 1: target directo retornado por Business Central OData
+        const navAction =
+          firstItem['#Microsoft.NAV.createFromReceipts'] ||
+          firstItem['#Microsoft.NAV.CreateFromReceipts'];
+        if (navAction?.target) {
+          actionUrl = navAction.target;
+        } else {
+          // Prioridad 2: extraer la clave canónica receiptInvoiceActions(...)
+          const entityUri = String(firstItem['@odata.id'] || firstItem['@odata.editLink'] || '');
+          const match = entityUri.match(/receiptInvoiceActions\([^)]+\)/);
+          if (match) {
+            actionUrl = `${apiBaseUrl}/${match[0]}/Microsoft.NAV.createFromReceipts`;
+          } else if (firstItem.documentType && firstItem.invoiceNo) {
+            const encType = encodeURIComponent(firstItem.documentType);
+            const encNo = encodeURIComponent(firstItem.invoiceNo);
+            actionUrl = `${apiBaseUrl}/receiptInvoiceActions(documentType='${encType}',invoiceNo='${encNo}')/Microsoft.NAV.createFromReceipts`;
+          }
         }
       }
     }
@@ -316,18 +326,20 @@ export async function createInvoiceFromReceiptsBC(
   }
 
   if (!actionUrl) {
-    actionUrl = `${apiBaseUrl}/receiptInvoiceActions/Microsoft.NAV.CreateFromReceipts`;
+    actionUrl = `${apiBaseUrl}/receiptInvoiceActions/Microsoft.NAV.createFromReceipts`;
   }
 
+  // En Business Central AL [ServiceEnabled], los parámetros OData v4 se serializan en camelCase
+  // y cada número de albarán (Code[20]) no debe exceder 20 caracteres.
   const body = {
-    VendorNo: payload.vendorNo,
-    VendorInvoiceNo: payload.vendorInvoiceNo,
-    PostingDate: payload.postingDate,
-    DocumentDate: payload.documentDate || payload.postingDate,
-    ReceiptNumbersCsv: payload.receiptNumbers.join(','),
-    ExpectedNetAmount: payload.expectedNetAmount,
-    Tolerance: payload.tolerance ?? 0.05,
-    AutoPost: !!payload.autoPost,
+    vendorNo: payload.vendorNo,
+    vendorInvoiceNo: payload.vendorInvoiceNo,
+    postingDate: payload.postingDate,
+    documentDate: payload.documentDate || payload.postingDate,
+    receiptNumbersCsv: payload.receiptNumbers.map((r) => r.trim().substring(0, 20)).join(','),
+    expectedNetAmount: payload.expectedNetAmount,
+    tolerance: payload.tolerance ?? 0.05,
+    autoPost: !!payload.autoPost,
   };
 
   const res = await fetch(actionUrl, {

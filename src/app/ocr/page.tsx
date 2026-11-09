@@ -2,7 +2,7 @@
 
 import { Fragment, useState, useEffect } from 'react';
 import Link from 'next/link';
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Trash2, TrendingUp, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Trash2, TrendingUp, Upload, X } from 'lucide-react';
 import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
@@ -680,6 +680,17 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   const s = d.suggestion;
   const isCredit = f?.documentType === 'credit_note';
 
+  // Estado de casación automática de albaranes / pedidos con BC
+  const [receiptMatch, setReceiptMatch] = useState<{
+    isMatched: boolean;
+    receiptsCount: number;
+    receiptsTotal: number;
+    orderNo?: string;
+    receiptNumbers: string[];
+  } | null>(null);
+  const [allowManualLines, setAllowManualLines] = useState(false);
+  const isReceiptsLocked = Boolean(receiptMatch?.isMatched && !allowManualLines);
+
   const head = (
     <div className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3 border-b transition-colors ${
       isCredit ? 'bg-emerald-100/70 border-emerald-300' : 'bg-white border-gray-200'
@@ -938,7 +949,8 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
               invoiceNo={f.invoiceNo}
               postingDate={f.postingDate}
               documentDate={f.invoiceDate}
-              expectedNetAmount={s?.net ?? sumNet}
+              expectedNetAmount={(s?.net && s.net > 0) ? s.net : (s?.total && s.total > 0) ? s.total : sumNet}
+              onMatchStatusChange={setReceiptMatch}
               rawText={d.rawText}
               pdfFile={fileObj}
               disabled={st.saving}
@@ -948,8 +960,48 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             />
           )}
 
+          {/* Aviso cuando las líneas están gestionadas y vinculadas a Albaranes de Pedido */}
+          {isReceiptsLocked && (
+            <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2 shadow-xs">
+              <div className="flex items-center gap-2">
+                <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+                <div>
+                  <span className="font-bold text-emerald-900">
+                    Líneas vinculadas automáticamente al Pedido de Compra {receiptMatch?.orderNo ? `(${receiptMatch.orderNo})` : ''}
+                  </span>
+                  <p className="text-[11px] text-emerald-800 mt-0.5">
+                    El importe de los albaranes en BC (<b>{fmt(receiptMatch?.receiptsTotal ?? 0)} EUR</b>) coincide con la factura leída por el OCR.
+                    Al facturar, Business Central creará y liquidará automáticamente las líneas de albarán correspondientes.
+                    La tabla de líneas manuales inferior queda deshabilitada.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAllowManualLines(true)}
+                className="text-[11px] text-emerald-800 hover:text-emerald-950 underline font-semibold cursor-pointer shrink-0 ml-auto"
+              >
+                Habilitar líneas manuales
+              </button>
+            </div>
+          )}
+          {allowManualLines && receiptMatch?.isMatched && (
+            <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center justify-between">
+              <span>⚠️ Edición manual habilitada. Para liquidar los albaranes de BC, utiliza el botón superior "Facturar Albaranes".</span>
+              <button
+                type="button"
+                onClick={() => setAllowManualLines(false)}
+                className="text-[11px] text-amber-800 hover:text-amber-950 underline font-semibold cursor-pointer shrink-0"
+              >
+                Volver a deshabilitar líneas
+              </button>
+            </div>
+          )}
+
           {/* Tabla de líneas con scroll horizontal para evitar desbordamientos y recortes */}
-          <div className="overflow-x-auto w-full border border-gray-200 rounded-lg bg-white shadow-2xs">
+          <div className={`overflow-x-auto w-full border border-gray-200 rounded-lg bg-white shadow-2xs transition-opacity ${
+            isReceiptsLocked ? 'opacity-35 pointer-events-none select-none grayscale-[40%]' : ''
+          }`}>
             <table className="w-full text-xs min-w-[830px] divide-y divide-gray-200">
               <thead className="text-[11px] uppercase tracking-wider text-gray-500 bg-gray-50">
                 <tr>
@@ -1080,37 +1132,52 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             </table>
           </div>
 
-        <div className={`flex flex-wrap items-center justify-between gap-4 p-3 rounded-lg text-xs border ${
-          isCredit
-            ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
-            : 'bg-indigo-50/50 border-indigo-100 text-gray-700'
-        }`}>
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
-            <span>Neto líneas: <b className="font-mono text-gray-900">{fmt(sumNet)}</b></span>
-            <span>+ {taxLabel} líneas: <b className={`font-mono ${isCredit ? 'text-emerald-700' : 'text-indigo-700'}`}>{fmt(sumVat)}</b></span>
-            <span className="text-sm font-bold text-gray-900">
-              = Total {isCredit ? 'Abono' : 'Factura'}: <b className="font-mono text-base text-gray-900">{fmt(sumTotal)}</b> {s?.currency || d.currency || d.vendor?.currency || 'EUR'}
-            </span>
-            {s?.isReverseCharge && (
-              <span className="inline-flex items-center gap-1 text-indigo-800 bg-indigo-100/70 border border-indigo-200 px-2 py-0.5 rounded font-medium text-[11px]">
-                Operación intracomunitaria · Inversión de sujeto pasivo (0% IVA en factura)
+        {isReceiptsLocked ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 p-3 rounded-lg text-xs border bg-emerald-50/80 border-emerald-300 text-emerald-950">
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+              <span>Albaranes en BC ({receiptMatch?.receiptNumbers?.join(', ') || 'Pedido'}): <b className="font-mono text-emerald-950 font-bold">{fmt(receiptMatch?.receiptsTotal ?? 0)} EUR</b></span>
+              <span>Factura leída por OCR: <b className="font-mono text-emerald-950 font-bold">{fmt((s?.net && s.net > 0) ? s.net : (s?.total && s.total > 0) ? s.total : sumNet)} EUR</b></span>
+              <span className="inline-flex items-center gap-1 text-emerald-800 bg-emerald-100 border border-emerald-300 px-2 py-0.5 rounded font-bold text-xs">
+                <CheckCircle2 size={13} /> Coincidencia exacta por Pedido
               </span>
-            )}
+            </div>
+            <div className="text-[11px] text-emerald-900 font-semibold">
+              ✓ Utiliza el botón superior "Facturar Albaranes" para completar la operación
+            </div>
           </div>
-          {s?.total != null && (
-            <div className="flex items-center gap-2">
-              {Math.abs(diffTotal ?? 0) < 0.02 ? (
-                <span className="inline-flex items-center gap-1 text-emerald-700 font-medium bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
-                  <CheckCircle2 size={13} /> Coincide con total PDF ({fmt(s.total)} {s.currency || d.currency || 'EUR'})
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1 text-amber-800 font-medium bg-amber-50 px-2 py-1 rounded border border-amber-200" title={`Líneas: ${fmt(sumTotal)}, PDF: ${fmt(s.total)}`}>
-                  <AlertCircle size={13} /> Diferencia con total PDF ({fmt(s.total)} {s.currency || d.currency || 'EUR'}): {diffTotal! > 0 ? `+${fmt(diffTotal)}` : fmt(diffTotal)}
+        ) : (
+          <div className={`flex flex-wrap items-center justify-between gap-4 p-3 rounded-lg text-xs border ${
+            isCredit
+              ? 'bg-emerald-50/70 border-emerald-200 text-emerald-950'
+              : 'bg-indigo-50/50 border-indigo-100 text-gray-700'
+          }`}>
+            <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+              <span>Neto líneas: <b className="font-mono text-gray-900">{fmt(sumNet)}</b></span>
+              <span>+ {taxLabel} líneas: <b className={`font-mono ${isCredit ? 'text-emerald-700' : 'text-indigo-700'}`}>{fmt(sumVat)}</b></span>
+              <span className="text-sm font-bold text-gray-900">
+                = Total {isCredit ? 'Abono' : 'Factura'}: <b className="font-mono text-base text-gray-900">{fmt(sumTotal)}</b> {s?.currency || d.currency || d.vendor?.currency || 'EUR'}
+              </span>
+              {s?.isReverseCharge && (
+                <span className="inline-flex items-center gap-1 text-indigo-800 bg-indigo-100/70 border border-indigo-200 px-2 py-0.5 rounded font-medium text-[11px]">
+                  Operación intracomunitaria · Inversión de sujeto pasivo (0% IVA en factura)
                 </span>
               )}
             </div>
-          )}
-        </div>
+            {s?.total != null && (
+              <div className="flex items-center gap-2">
+                {Math.abs(diffTotal ?? 0) < 0.02 ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 font-medium bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
+                    <CheckCircle2 size={13} /> Coincide con total PDF ({fmt(s.total)} {s.currency || d.currency || 'EUR'})
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-amber-800 font-medium bg-amber-50 px-2 py-1 rounded border border-amber-200" title={`Líneas: ${fmt(sumTotal)}, PDF: ${fmt(s.total)}`}>
+                    <AlertCircle size={13} /> Diferencia con total PDF ({fmt(s.total)} {s.currency || d.currency || 'EUR'}): {diffTotal! > 0 ? `+${fmt(diffTotal)}` : fmt(diffTotal)}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {attachments.length > 0 && (
           <div className="flex flex-wrap items-center gap-1.5 text-xs text-gray-600">
             <Paperclip size={13} /> Adjuntos:
@@ -1172,6 +1239,15 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
               <CheckCircle2 size={16} /> {isCredit ? 'Purchase Credit Memo' : 'Purchase Invoice'} {st.created.no} creada · neto {fmt(st.created.net)} {st.created.currency}
               <DocPdfLink documentNo={st.created.no} kind={isCredit ? 'purchCrMemo' : 'purchInv'} />
             </span>
+          ) : isReceiptsLocked ? (
+            <button
+              disabled
+              title="Las líneas se liquidan mediante el botón 'Facturar Albaranes' superior"
+              className="inline-flex items-center gap-2 text-slate-400 bg-slate-100 border border-slate-300 text-sm font-semibold px-4 py-2 rounded-lg cursor-not-allowed"
+            >
+              <Lock size={15} />
+              <span>Líneas gestionadas por Albaranes de Pedido</span>
+            </button>
           ) : (
             <button onClick={onCreate} disabled={st.saving || !d.vendor}
               className={`inline-flex items-center gap-2 text-white text-sm font-semibold px-4 py-2 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed ${
