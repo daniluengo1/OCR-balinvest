@@ -7,6 +7,7 @@ import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
 import { NewVendorModal } from '@/components/NewVendorModal';
+import ReceiptsMatchingSection from '@/components/ReceiptsMatchingSection';
 import type { VendorCandidate } from '@/lib/ocr';
 import type { BcItem } from '@/app/api/items/route';
 import { useCompany } from '@/contexts/CompanyContext';
@@ -36,6 +37,8 @@ type Doc = {
     companyName: string;
     companyVat?: string;
   };
+  detectedDeliveryNotes?: string[];
+  rawText?: string;
   suggestedVendor?: {
     name?: string;
     vat?: string;
@@ -1139,6 +1142,24 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
               </table>
             )}
           </div>
+        )}
+
+        {/* Casación de Albaranes de Compra con Business Central */}
+        {d.vendor && !isCredit && (
+          <ReceiptsMatchingSection
+            vendorNo={d.vendor.number}
+            vendorName={d.vendor.name}
+            invoiceNo={f.invoiceNo}
+            postingDate={f.postingDate}
+            documentDate={f.invoiceDate}
+            expectedNetAmount={sumNet}
+            rawText={d.rawText}
+            pdfFile={fileObj}
+            disabled={st.saving}
+            onInvoiced={(createdInvoiceNo) => {
+              onRemove();
+            }}
+          />
         )}
 
         {st.warnings?.map(w => <p key={w} className="text-xs text-amber-800 flex items-center gap-1"><AlertCircle size={13} /> {w}</p>)}

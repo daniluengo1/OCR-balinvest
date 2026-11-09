@@ -3,6 +3,7 @@ import { bcFetchAll, BcContext, odataUrl } from '@/lib/bcClient';
 import { attachFile, bcRequest } from '@/lib/bcWrite';
 import { cached, readSetting, writeSetting, HOUR } from '@/lib/cache';
 import { determinePostingDate } from '@/lib/bcPostingPeriod';
+import { extractDeliveryNoteReferences } from '@/lib/receiptMatcher';
 
 // OCR de facturas de compra: del PDF de un proveedor a una Purchase Invoice sin registrar en BC.
 // 1. Texto del PDF con unpdf (un escaneo sin texto no se puede leer).
@@ -96,6 +97,8 @@ export type OcrResult = {
   warnings: string[];
   recipientMismatch?: RecipientMismatch;
   suggestedVendor?: SuggestedVendor;
+  detectedDeliveryNotes?: string[];
+  rawText?: string;
 };
 
 export function companyCurrency(company: string): string {
@@ -1642,6 +1645,8 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
     }
   }
 
+  const detectedDeliveryNotes = extractDeliveryNoteReferences(text);
+
   return {
     file,
     scanned,
@@ -1655,6 +1660,8 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
     warnings,
     recipientMismatch: parties.recipient,
     suggestedVendor: parties.vendor,
+    detectedDeliveryNotes,
+    rawText: text,
   };
 }
 

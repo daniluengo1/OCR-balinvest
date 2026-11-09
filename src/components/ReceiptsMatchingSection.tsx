@@ -1,0 +1,332 @@
+'use client';
+
+import { useState, useEffect } from 'react';
+import { Truck, CheckCircle2, AlertTriangle, RefreshCw, ChevronDown, ChevronRight, Package, FileCheck, Layers } from 'lucide-react';
+import type { PendingReceiptLine, ReceiptMatchResult } from '@/lib/receiptMatcher';
+
+interface ReceiptsMatchingSectionProps {
+  vendorNo: string;
+  vendorName: string;
+  invoiceNo: string;
+  postingDate: string;
+  documentDate: string;
+  expectedNetAmount: number;
+  rawText?: string;
+  pdfFile?: File;
+  onInvoiced: (invoiceNo: string) => void;
+  disabled?: boolean;
+}
+
+export default function ReceiptsMatchingSection({
+  vendorNo,
+  vendorName,
+  invoiceNo,
+  postingDate,
+  documentDate,
+  expectedNetAmount,
+  rawText = '',
+  pdfFile,
+  onInvoiced,
+  disabled = false,
+}: ReceiptsMatchingSectionProps) {
+  const [loading, setLoading] = useState(false);
+  const [data, setData] = useState<{
+    ok: boolean;
+    extensionInstalled: boolean;
+    detectedNumbers: string[];
+    allPendingReceipts: PendingReceiptLine[];
+    validation: ReceiptMatchResult;
+  } | null>(null);
+
+  const [expanded, setExpanded] = useState(true);
+  const [showDetails, setShowDetails] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const loadReceipts = async () => {
+    if (!vendorNo) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const url = `/api/ocr/receipts?vendorNo=${encodeURIComponent(vendorNo)}&invoiceNet=${expectedNetAmount}&text=${encodeURIComponent(rawText)}`;
+      const res = await fetch(url);
+      const json = await res.json();
+      if (res.ok && json.ok) {
+        setData(json);
+      }
+    } catch (err: any) {
+      console.warn('Aviso cargando albaranes de BC:', err.message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadReceipts();
+  }, [vendorNo, expectedNetAmount]);
+
+  if (loading && !data) {
+    return (
+      <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-500 flex items-center gap-2">
+        <RefreshCw size={14} className="animate-spin text-cyan-600" />
+        <span>Buscando albaranes de compra asociados en Business Central...</span>
+      </div>
+    );
+  }
+
+  // Si no hay albaranes detectados ni en la factura ni en BC
+  if (!data || (!data.detectedNumbers?.length && !data.allPendingReceipts?.length)) {
+    return null;
+  }
+
+  const { detectedNumbers = [], validation, allPendingReceipts = [] } = data;
+  const matchedLines = validation?.matchedReceiptLines || [];
+  const isMatch = validation?.isMatch;
+  const receiptsTotal = validation?.receiptsTotalNet || 0;
+  const diff = validation?.difference || 0;
+
+  // Lista de albaranes únicos vinculados
+  const receiptNumbersToInvoice = Array.from(new Set(matchedLines.map((l) => l.receiptNo).filter(Boolean)));
+
+  const handleInvoiceReceipts = async () => {
+    if (!receiptNumbersToInvoice.length) {
+      setError('No hay albaranes identificados para facturar.');
+      return;
+    }
+
+    if (!confirm(`¿Confirmas la creación de la factura ${invoiceNo} en Business Central vinculada a los albaranes: ${receiptNumbersToInvoice.join(', ')}?`)) {
+      return;
+    }
+
+    setSubmitting(true);
+    setError(null);
+
+    try {
+      const form = new FormData();
+      form.append('vendorNo', vendorNo);
+      form.append('vendorInvoiceNo', invoiceNo.trim());
+      form.append('postingDate', postingDate);
+      form.append('documentDate', documentDate || postingDate);
+      form.append('expectedNetAmount', String(expectedNetAmount));
+      form.append('tolerance', '0.05');
+      form.append('receiptNumbers', JSON.stringify(receiptNumbersToInvoice));
+      if (pdfFile) {
+        form.append('pdf', pdfFile);
+      }
+
+      const res = await fetch('/api/ocr/receipts', {
+        method: 'POST',
+        body: form,
+      });
+
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        throw new Error(json.error || 'Error al facturar albaranes en Business Central');
+      }
+
+      onInvoiced(json.invoiceNo || invoiceNo);
+    } catch (err: any) {
+      setError(err.message || 'Error al facturar albaranes');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className={`rounded-xl border transition-all ${
+      isMatch
+        ? 'bg-emerald-50/40 border-emerald-200'
+        : matchedLines.length > 0
+        ? 'bg-amber-50/40 border-amber-200'
+        : 'bg-slate-50 border-slate-200'
+    } p-3.5 space-y-3`}>
+      {/* Cabecera */}
+      <div className="flex items-center justify-between">
+        <div className="flex items-center gap-2">
+          <div className={`p-1.5 rounded-lg ${isMatch ? 'bg-emerald-100 text-emerald-800' : 'bg-indigo-100 text-indigo-800'}`}>
+            <Truck size={16} />
+          </div>
+          <div>
+            <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+              <span>Casación de Albaranes de Compra</span>
+              {detectedNumbers.length > 0 && (
+                <span className="px-1.5 py-0.2 bg-white border border-slate-200 text-slate-700 text-[10px] font-semibold rounded">
+                  {detectedNumbers.length} ref. detectadas en PDF
+                </span>
+              )}
+            </h4>
+            <p className="text-[11px] text-slate-500">
+              {vendorName} ({vendorNo})
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={loadReceipts}
+            title="Refrescar albaranes de BC"
+            className="p-1 text-slate-400 hover:text-slate-600 rounded transition-colors"
+          >
+            <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setExpanded(!expanded)}
+            className="text-slate-500 hover:text-slate-700 p-1"
+          >
+            {expanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
+          </button>
+        </div>
+      </div>
+
+      {expanded && (
+        <div className="space-y-3 pt-1">
+          {/* Números de albarán detectados en la factura */}
+          {detectedNumbers.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-slate-600">Albaranes leídos en la factura:</span>
+              {detectedNumbers.map((num) => {
+                const foundInLines = matchedLines.some(
+                  (l) => l.receiptNo === num || l.vendorShipmentNo === num || (l.vendorShipmentNo && l.vendorShipmentNo.includes(num))
+                );
+                return (
+                  <span
+                    key={num}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-semibold ${
+                      foundInLines
+                        ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                        : 'bg-slate-200/70 text-slate-700 border border-slate-300'
+                    }`}
+                  >
+                    {foundInLines ? <CheckCircle2 size={11} className="text-emerald-600" /> : <Package size={11} />}
+                    {num}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Comparación de Importes y Coincidencia */}
+          {matchedLines.length > 0 ? (
+            <div className={`p-2.5 rounded-lg border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 ${
+              isMatch
+                ? 'bg-emerald-100/70 border-emerald-300 text-emerald-900'
+                : 'bg-amber-100/70 border-amber-300 text-amber-900'
+            }`}>
+              <div className="flex items-center gap-2">
+                {isMatch ? (
+                  <CheckCircle2 size={18} className="text-emerald-600 shrink-0" />
+                ) : (
+                  <AlertTriangle size={18} className="text-amber-600 shrink-0" />
+                )}
+                <div>
+                  <div className="font-bold">
+                    {isMatch
+                      ? 'Coincidencia exacta: Los importes coinciden'
+                      : `Diferencia de importes: ${diff.toFixed(2)} €`}
+                  </div>
+                  <div className="text-[11px] opacity-90">
+                    Total albaranes: <span className="font-semibold">{receiptsTotal.toFixed(2)} €</span> | Factura: <span className="font-semibold">{expectedNetAmount.toFixed(2)} €</span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Botón Facturar Albaranes */}
+              <button
+                type="button"
+                onClick={handleInvoiceReceipts}
+                disabled={submitting || disabled}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg font-bold text-xs text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 shadow-sm active:scale-[0.99] disabled:opacity-50 cursor-pointer shrink-0"
+              >
+                {submitting ? (
+                  <>
+                    <RefreshCw size={13} className="animate-spin" />
+                    <span>Facturando en BC...</span>
+                  </>
+                ) : (
+                  <>
+                    <FileCheck size={14} />
+                    <span>Facturar Albaranes en BC</span>
+                  </>
+                )}
+              </button>
+            </div>
+          ) : (
+            <div className="p-2.5 bg-slate-100/80 rounded-lg text-xs text-slate-600 flex items-center justify-between">
+              <span>
+                {detectedNumbers.length > 0
+                  ? `Se detectaron ${detectedNumbers.length} números de albarán pero no se encontraron líneas pendientes en BC.`
+                  : `Hay ${allPendingReceipts.length} líneas de albarán pendientes de facturar para este proveedor en BC.`}
+              </span>
+              {allPendingReceipts.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowDetails(!showDetails)}
+                  className="text-cyan-700 font-semibold hover:underline text-[11px]"
+                >
+                  {showDetails ? 'Ocultar líneas' : `Ver ${allPendingReceipts.length} líneas`}
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Error si lo hay */}
+          {error && (
+            <div className="p-2 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg">
+              {error}
+            </div>
+          )}
+
+          {/* Detalle desplegable de las líneas de albarán */}
+          {matchedLines.length > 0 && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowDetails(!showDetails)}
+                className="text-[11px] font-semibold text-slate-600 hover:text-slate-900 flex items-center gap-1"
+              >
+                {showDetails ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <span>{showDetails ? 'Ocultar desglose de líneas' : `Ver desglose de ${matchedLines.length} líneas de albarán`}</span>
+              </button>
+
+              {showDetails && (
+                <div className="mt-2 border border-slate-200 rounded-lg overflow-x-auto bg-white">
+                  <table className="w-full text-left text-[11px]">
+                    <thead className="bg-slate-50 text-slate-500 uppercase font-semibold text-[10px] border-b border-slate-200">
+                      <tr>
+                        <th className="p-1.5">Albarán BC</th>
+                        <th className="p-1.5">Albarán Prov.</th>
+                        <th className="p-1.5">Descripción / Artículo</th>
+                        <th className="p-1.5 text-right">Cant. Pdte.</th>
+                        <th className="p-1.5 text-right">Coste Unit.</th>
+                        <th className="p-1.5 text-right">Importe</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {matchedLines.map((l, idx) => (
+                        <tr key={`${l.id}-${idx}`} className="hover:bg-slate-50">
+                          <td className="p-1.5 font-mono font-semibold">{l.receiptNo}</td>
+                          <td className="p-1.5 font-mono text-slate-500">{l.vendorShipmentNo || '—'}</td>
+                          <td className="p-1.5">
+                            <span className="font-medium text-slate-900">{l.description}</span>
+                            {l.itemNo && <span className="text-slate-400 ml-1">({l.itemNo})</span>}
+                          </td>
+                          <td className="p-1.5 text-right font-mono">{l.qtyPendingInvoice}</td>
+                          <td className="p-1.5 text-right font-mono">{l.directUnitCost.toFixed(2)} €</td>
+                          <td className="p-1.5 text-right font-mono font-bold text-slate-900">
+                            {(l.linePendingAmount || l.qtyPendingInvoice * l.directUnitCost).toFixed(2)} €
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
