@@ -547,17 +547,17 @@ export function NewVendorModal({
               </span>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">
               {/* 10. Grupo Contable Neg. Gen. */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                <div className="flex items-center justify-between mb-1 h-5">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider truncate" title="10. Grupo Contable Negocio General">
                     10. Grupo Neg. Gen.
                   </label>
                   <button
                     type="button"
                     onClick={() => setManualGenBus(!manualGenBus)}
-                    className="text-[9px] text-indigo-600 hover:text-indigo-800"
+                    className="text-[9px] text-indigo-600 hover:text-indigo-800 shrink-0 ml-1 font-medium"
                   >
                     {manualGenBus ? 'Lista' : 'Manual'}
                   </button>
@@ -587,19 +587,19 @@ export function NewVendorModal({
                     ))}
                   </select>
                 )}
-                <span className="text-[10px] text-gray-400 mt-0.5 block">Gen. Bus. Posting Group</span>
+                <span className="text-[10px] text-gray-400 mt-0.5 block truncate">Gen. Bus. Posting Group</span>
               </div>
 
               {/* 11. Grupo Contable IVA Negocio */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
-                    11. Grupo IVA Negocio
+                <div className="flex items-center justify-between mb-1 h-5">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider truncate" title="11. Grupo Contable IVA Negocio">
+                    11. Grupo IVA Neg.
                   </label>
                   <button
                     type="button"
                     onClick={() => setManualVatBus(!manualVatBus)}
-                    className="text-[9px] text-indigo-600 hover:text-indigo-800"
+                    className="text-[9px] text-indigo-600 hover:text-indigo-800 shrink-0 ml-1 font-medium"
                   >
                     {manualVatBus ? 'Lista' : 'Manual'}
                   </button>
@@ -629,20 +629,20 @@ export function NewVendorModal({
                     ))}
                   </select>
                 )}
-                <span className="text-[10px] text-gray-400 mt-0.5 block">VAT Bus. Posting Group</span>
+                <span className="text-[10px] text-gray-400 mt-0.5 block truncate">VAT Bus. Posting Group</span>
               </div>
 
               {/* 12. Grupo Registro Proveedor */}
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider flex items-center gap-1">
-                    <span>12. Grupo Registro Prov.</span>
+                <div className="flex items-center justify-between mb-1 h-5">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider flex items-center gap-0.5 truncate" title="12. Grupo Registro Proveedor">
+                    <span>12. Grupo Reg. Prov.</span>
                     <span className="text-red-500 font-bold">*</span>
                   </label>
                   <button
                     type="button"
                     onClick={() => setManualVendPost(!manualVendPost)}
-                    className="text-[9px] text-indigo-600 hover:text-indigo-800"
+                    className="text-[9px] text-indigo-600 hover:text-indigo-800 shrink-0 ml-1 font-medium"
                   >
                     {manualVendPost ? 'Lista' : 'Manual'}
                   </button>
@@ -663,7 +663,7 @@ export function NewVendorModal({
                     onChange={e => setVendorPostingGroup(e.target.value)}
                     className={`${selectStyle} font-mono font-bold uppercase ${!vendorPostingGroup ? 'border-amber-400 bg-amber-50/20 text-gray-500' : ''}`}
                   >
-                    <option value="">-- Seleccionar Grupo Registro Prov. --</option>
+                    <option value="">-- Seleccionar Grupo --</option>
                     {vendorPostingGroup && !vendorPostingGroupOptions.some(o => o.code === vendorPostingGroup) && (
                       <option value={vendorPostingGroup}>{vendorPostingGroup}</option>
                     )}
@@ -674,7 +674,7 @@ export function NewVendorModal({
                     ))}
                   </select>
                 )}
-                <span className="text-[10px] text-gray-400 mt-0.5 block">Vendor Posting Group (seleccionar p. ej. ACREEDOR)</span>
+                <span className="text-[10px] text-gray-400 mt-0.5 block truncate">Vendor Posting Group (ej. ACREEDOR)</span>
               </div>
             </div>
           </div>
