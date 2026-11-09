@@ -64,6 +64,24 @@ export type OcrSuggestion = {
   postingDateReason?: string | null;
 };
 
+export type RecipientMismatch = {
+  isMismatch: boolean;
+  recipientName?: string;
+  recipientVat?: string;
+  companyName: string;
+  companyVat?: string;
+};
+
+export type SuggestedVendor = {
+  name?: string;
+  vat?: string;
+  address?: string;
+  postalCode?: string;
+  city?: string;
+  phone?: string;
+  country?: string;
+};
+
 export type OcrResult = {
   file: string;
   scanned: boolean;
@@ -75,6 +93,8 @@ export type OcrResult = {
   suggestion: OcrSuggestion | null;
   existing: { no: string; status: string }[];
   warnings: string[];
+  recipientMismatch?: RecipientMismatch;
+  suggestedVendor?: SuggestedVendor;
 };
 
 export function companyCurrency(company: string): string {
@@ -238,10 +258,12 @@ async function vendorIndex(ctx: BcContext): Promise<{ vendors: VendorRow[]; ownV
 const STOP = new Set([
   'gmbh', 'co', 'kg', 'ltd', 'limited', 'llc', 'inc', 'sl', 'slu', 'sa', 'sas', 'sarl', 'srl', 'ag', 'se', 'bv', 'nv', 'ab', 'oy', 'as',
   'the', 'and', 'und', 'de', 'del', 'la', 'el', 'les', 'der', 'die', 'das', 'en', 'et', 'of', 'for', 'mbh', 'ohg', 'ug', 'plc', 'spa',
-  'eur', 'usd', 'gbp', 'chf', 'cny', 'rmb', 'sepa', 'lastschrift', 'credit', 'card', 'paypal', 'kreditkarte'
+  'eur', 'usd', 'gbp', 'chf', 'cny', 'rmb', 'sepa', 'lastschrift', 'credit', 'card', 'paypal', 'kreditkarte',
+  'sp', 'zoo', 'z', 'oo', 'digital', 'digitals', 'group', 'grupo', 'grup', 'world', 'systems', 'sistemas', 'sistemes', 'solutions',
+  'soluciones', 'servicios', 'services', 'service', 'consulting', 'iberica', 'espana', 'spain'
 ]);
 
-const nameWords = (name: string) => norm(name.replace(/\([^)]*\)/g, ' ')).split(/[^a-z0-9]+/).filter(w => w.length >= 2 && !STOP.has(w));
+const nameWords = (name: string) => norm(name.replace(/\([^)]*\)/g, ' ')).split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP.has(w));
 const vendorCurrency = (v: VendorRow) => v.currency || v.name.match(/\((USD|EUR|GBP|CHF|CNY)\)/i)?.[1]?.toUpperCase() || '';
 
 type Hints = Record<string, string | null>;
@@ -256,12 +278,13 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
   // Sanitizar texto para búsqueda de nombre de proveedor:
   // En facturas de compra, las secciones de DIRECCIÓN DE ENTREGA, DIRECCIÓN DE FACTURACIÓN (del cliente),
   // y datos de DESTINATARIO pertenecen al comprador/receptor, NUNCA al proveedor emisor.
+  // Además, limpiar advertencias legales de protección de datos (RGPD/LOPD) para evitar falsos positivos
   const vendorSearchText = text
     .replace(/(?:direcci[óo]n\s+de\s+entrega|direcci[óo]n\s+entrega|datos\s+de\s+entrega|lugar\s+de\s+entrega|enviar\s+a|ship\s+to|delivery\s+address|destinatario)[\s\S]*?(?=(?:direcci[óo]n\s+de\s+facturaci[óo]n|p[áa]g|n[º°o]|fecha|cliente|referencia|descripci[óo]n|importe|base|total|$))/giu, ' ')
-    .replace(/(?:direcci[óo]n\s+de\s+facturaci[óo]n|direcci[óo]n\s+facturaci[óo]n|facturar\s+a|bill\s+to|datos\s+del?\s+cliente)[\s\S]*?(?=(?:direcci[óo]n\s+de\s+entrega|p[áa]g|n[º°o]|fecha|referencia|descripci[óo]n|importe|base|total|$))/giu, ' ');
+    .replace(/(?:direcci[óo]n\s+de\s+facturaci[óo]n|direcci[óo]n\s+facturaci[óo]n|facturar\s+a|bill\s+to|datos\s+del?\s+cliente)[\s\S]*?(?=(?:direcci[óo]n\s+de\s+entrega|p[áa]g|n[º°o]|fecha|referencia|descripci[óo]n|importe|base|total|$))/giu, ' ')
+    .replace(/(?:en\s+compliment\s+de\s+la\s+llei|de\s+conformidad\s+con\s+la\s+ley|protecci[óo]n\s+de\s+datos|protecci[óo]\s+de\s+dades|reglament\s+europeu|reglamento\s+general|drets\s+digitals|derechos\s+digitales|rgpd|gdpr|lopd)[\s\S]*?(?=(?:inscrita\s+al\s+registre|inscrita\s+en\s+el\s+registro|banco|iban|total|$))/giu, ' ');
 
   const words = new Set(norm(vendorSearchText).split(/[^a-z0-9]+/));
-  const flat = norm(vendorSearchText).replace(/[^a-z0-9]+/g, ' ');
   const lcy = companyCurrency(ctx.companyName);
   const out: VendorCandidate[] = [];
 
@@ -311,12 +334,18 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
       reasons.push(`dominio web/email ${dom}`);
     }
     const nw = nameWords(v.name);
-    const hit = nw.filter(w => words.has(w) || flat.includes(w));
-    if (hit.length && hit.some(w => w.length >= 4)) {
-      score += 3 * hit.length / nw.length + 0.5 * (hit.length - 1);
+    // Cada palabra debe ser una palabra exacta en el documento (no un substring arbitrario)
+    const hit = nw.filter(w => w.length >= 3 && !STOP.has(w) && (words.has(w) || new RegExp(`\\b${w}\\b`, 'i').test(vendorSearchText)));
+    if (hit.length) {
       const full = norm(v.name.replace(/\([^)]*\)/g, ' ')).replace(/[^a-z0-9]+/g, ' ').trim();
-      if (full.split(' ').length > 1 && flat.includes(full)) score += 1;
-      reasons.push(`nombre (${hit.length}/${nw.length} palabras: [${hit.join(', ')}])`);
+      const hasFullName = full.split(' ').length > 1 && new RegExp(`\\b${full.replace(/\s+/g, '\\s+')}\\b`, 'i').test(vendorSearchText);
+      if (hasFullName) {
+        score += 3.5;
+        reasons.push(`nombre completo [${v.name}]`);
+      } else if (hit.length >= 2 || (nw.length === 1 && hit.length === 1 && hit[0].length >= 5)) {
+        score += 2.5 * hit.length / nw.length + 0.5 * (hit.length - 1);
+        reasons.push(`nombre (${hit.length}/${nw.length} palabras: [${hit.join(', ')}])`);
+      }
     }
     if (score < 1) continue;
 
@@ -1400,6 +1429,84 @@ export function propose(
   };
 }
 
+export function extractInvoiceParties(rawText: string, activeCompanyName: string, activeCompanyVat?: string) {
+  let vendorName = '';
+  let vendorVat = '';
+  let vendorAddress = '';
+  let vendorPostal = '';
+  let vendorCity = '';
+  let vendorPhone = '';
+
+  let recipientName = '';
+  let recipientVat = '';
+
+  // 1. Teléfono del emisor
+  const phoneMatch = rawText.match(/(?:tel[ée\.]?|telf|phone|[(\s])(\d{3}\s*\d{3}\s*\d{3}|\d{2}\s*\d{3}\s*\d{2}\s*\d{2}|\d{9})\b/i);
+  if (phoneMatch) vendorPhone = phoneMatch[1].replace(/\s+/g, ' ');
+
+  // 2. Extraer bloques fiscales completos de emisor con CIF
+  const vendorMatch = rawText.match(/([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}?(?:S\.?L\.?|S\.?A\.?|S\.?L\.?U\.?|S\.?C\.?P\.?|GMBH|LTD|S\.?R\.?L\.?|S\.?A\.?S\.?))\s*[,.-]?\s*(?:C\/|Calle|Avda|Avinguda|Pol[ií]\.?\s*Ind\.?)?\s*([^-\n]{4,50}?)?\s*[-–]\s*(\d{5})\s*[-–]?\s*([A-Za-zÁÉÍÓÚÀÈÒÑ\s()]+?)?\s*[-–]?\s*(?:CIF|NIF)?\s*[-–:]?\s*([ABCDEFGHJNPQRSUVW]\-?\d{7}[0-9A-J])/i);
+  if (vendorMatch) {
+    const rawName = vendorMatch[1].trim();
+    const lines = rawName.split('\n');
+    vendorName = lines[lines.length - 1].replace(/^(?:ref|descripci[óo]n?|uts|preu|dte|total|factura|data|fecha|cif|nif)[\s.:,-]*/gi, '').trim();
+    vendorAddress = (vendorMatch[2] ? 'C/ ' + vendorMatch[2].replace(/^C\/\s*/i, '').trim() : '').trim();
+    vendorPostal = vendorMatch[3] ? vendorMatch[3].trim() : '';
+    vendorCity = vendorMatch[4] ? vendorMatch[4].trim() : '';
+    vendorVat = vendorMatch[5] ? vendorMatch[5].replace(/[^A-Z0-9]/g, '').trim() : '';
+  }
+
+  // 3. Extraer receptor / cliente
+  const recMatch1 = rawText.match(/([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J])\s*\n\s*([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}(?:S\.?L\.?|S\.?A\.?|S\.?L\.?U\.?|S\.?C\.?P\.?))/i);
+  if (recMatch1 && recMatch1[1].replace(/[^A-Z0-9]/g, '') !== vendorVat) {
+    recipientVat = recMatch1[1].trim();
+    recipientName = recMatch1[2].trim();
+  }
+
+  if (!recipientName) {
+    const recMatch2 = rawText.match(/(?:cliente|customer|destinatario|comprador|facturar\s+a|bill\s+to|se[ñn]or(?:es)?:?)[\s\S]{0,50}?([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}(?:S\.?L\.?|S\.?A\.?|S\.?L\.?U\.?|S\.?C\.?P\.?))/i);
+    if (recMatch2) recipientName = recMatch2[1].trim();
+  }
+
+  // Comprobar coincidencia con la empresa activa
+  const normActive = norm(activeCompanyName || '');
+  const normRec = norm(recipientName || '');
+  const activeVatSquash = squash(activeCompanyVat || '').replace(/^ES/, '');
+  const recVatSquash = squash(recipientVat || '').replace(/^ES/, '');
+
+  let isMismatch = false;
+  if (recipientName && normRec.length > 3) {
+    const nameMatches = normActive.includes(normRec) || normRec.includes(normActive) ||
+      normActive.split(/\s+/).filter(w => w.length > 3).some(w => normRec.includes(w));
+    const vatMatches = Boolean(activeVatSquash && recVatSquash && (activeVatSquash === recVatSquash));
+
+    if (!nameMatches && (!activeVatSquash || !vatMatches)) {
+      isMismatch = true;
+    }
+  } else if (recipientVat && activeVatSquash && recVatSquash && activeVatSquash !== recVatSquash) {
+    isMismatch = true;
+  }
+
+  return {
+    vendor: {
+      name: vendorName,
+      vat: vendorVat,
+      address: vendorAddress,
+      postalCode: vendorPostal,
+      city: vendorCity,
+      phone: vendorPhone,
+      country: 'ES',
+    },
+    recipient: {
+      isMismatch,
+      recipientName,
+      recipientVat,
+      companyName: activeCompanyName,
+      companyVat: activeCompanyVat,
+    }
+  };
+}
+
 export async function processPdf(ctx: BcContext, file: string, data: Uint8Array, vendorNo?: string): Promise<OcrResult> {
   const warnings: string[] = [];
   let text = '';
@@ -1410,13 +1517,38 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
     warnings.push('PDF escaneado o sin capa de texto: por favor, selecciona el proveedor e introduce los importes manualmente.');
   }
 
+  const { ownVat } = await vendorIndex(ctx);
+  const parties = extractInvoiceParties(text, ctx.companyName, ownVat);
+
+  // Alerta si la factura no pertenece a la empresa activa en Business Central
+  if (parties.recipient.isMismatch) {
+    warnings.unshift(
+      `¡Atención! La factura está emitida a nombre de "${parties.recipient.recipientName || 'otra empresa'}"` +
+      (parties.recipient.recipientVat ? ` (CIF/NIF: ${parties.recipient.recipientVat})` : '') +
+      `, que no coincide con la empresa activa seleccionada en BC (${ctx.companyName}).`
+    );
+  }
+
   const ids = identifiers(text);
   const detectedCurr = detectCurrency(text) || 'EUR';
   const candidates = text ? await matchVendors(ctx, text, ids, detectedCurr) : [];
-  const vendor = vendorNo ? await vendorByNumber(ctx, vendorNo) : candidates[0] || null;
+
+  // Solo auto-asignar vendor si el candidato tiene alta certeza (NIF/CIF, dominio web, regla aprendida o nombre completo)
+  const best = candidates[0];
+  const hasStrongMatch = Boolean(best && (
+    best.reasons.some(r => r.startsWith('NIF/CIF') || r.startsWith('reconocido por') || r.startsWith('dominio web')) ||
+    (best.score >= 3.5 && best.reasons.some(r => r.startsWith('nombre completo')))
+  ));
+  const vendor = vendorNo ? await vendorByNumber(ctx, vendorNo) : (hasStrongMatch ? best : null);
 
   if (vendorNo && !vendor) warnings.push(`El proveedor ${vendorNo} no se encontró en ${ctx.companyName}.`);
-  if (!vendor && !scanned) warnings.push('No se ha reconocido el proveedor con certeza: selecciónalo en el buscador.');
+  if (!vendor && !scanned) {
+    warnings.push(
+      parties.vendor.name
+        ? `Proveedor "${parties.vendor.name}" (${parties.vendor.vat || 'sin CIF'}) no encontrado en ${ctx.companyName}: puedes darlo de alta en BC.`
+        : 'Proveedor no reconocido en Business Central: puedes darlo de alta en BC o seleccionarlo en el buscador.'
+    );
+  }
 
   const { history } = vendor ? await vendorHistory(ctx, vendor.number) : { history: [] };
   if (vendor && !history.length) warnings.push('Este proveedor no tiene facturas previas registradas: introduce la cuenta o artículo de gasto.');
@@ -1451,7 +1583,20 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
   const existing = vendor && suggestion?.invoiceNo ? await existingFor(ctx, vendor.number, suggestion.invoiceNo, suggestion.documentType) : [];
   if (existing.length) warnings.push(`¡Aviso! Ya existe un documento en BC con este número: ${existing.map(e => e.no).join(', ')}`);
 
-  return { file, scanned, currency: finalCurrency, ids, candidates, vendor, history, suggestion, existing, warnings };
+  return {
+    file,
+    scanned,
+    currency: finalCurrency,
+    ids,
+    candidates,
+    vendor,
+    history,
+    suggestion,
+    existing,
+    warnings,
+    recipientMismatch: parties.recipient,
+    suggestedVendor: parties.vendor,
+  };
 }
 
 // ---------- Crear factura o abono en Business Central ----------

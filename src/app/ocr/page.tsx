@@ -2,7 +2,7 @@
 
 import { Fragment, useState, useEffect } from 'react';
 import Link from 'next/link';
-import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Trash2, TrendingUp, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Trash2, TrendingUp, Upload, X } from 'lucide-react';
 import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
@@ -29,6 +29,22 @@ type Doc = {
   candidates: Candidate[]; vendor: Candidate | null; history: HistoryInvoice[]; suggestion: Suggestion | null;
   existing: { no: string; status: string }[]; warnings: string[];
   pages?: number[]; originalFile?: string; isSplitDoc?: boolean;
+  recipientMismatch?: {
+    isMismatch: boolean;
+    recipientName?: string;
+    recipientVat?: string;
+    companyName: string;
+    companyVat?: string;
+  };
+  suggestedVendor?: {
+    name?: string;
+    vat?: string;
+    address?: string;
+    city?: string;
+    postalCode?: string;
+    phone?: string;
+    country?: string;
+  };
 };
 // Valores editables de cada factura antes de crearla (importes como texto, formato es-ES)
 type FormLine = Omit<Line, 'quantity' | 'unitCost' | 'vatAmount'> & { quantity: string; unitCost: string; vatAmount: string };
@@ -612,8 +628,13 @@ export default function OcrPage() {
             companyCountry={companyCountry}
             company={selectedCompany !== 'ALL' ? selectedCompany : undefined}
             initialData={{
-              vat: modalVendorDoc.ids?.find(id => id.startsWith('cif:') || id.startsWith('vat:'))?.split(':')[1]?.replace(/^ES/i, '') || '',
-              country: modalVendorDoc.ids?.some(id => id.startsWith('cif:AD') || id.startsWith('vat:AD')) ? 'AD' : companyCountry || 'ES',
+              name: modalVendorDoc.suggestedVendor?.name || '',
+              vat: modalVendorDoc.suggestedVendor?.vat || modalVendorDoc.ids?.find(id => id.startsWith('cif:') || id.startsWith('vat:'))?.split(':')[1]?.replace(/^ES/i, '') || '',
+              address: modalVendorDoc.suggestedVendor?.address || '',
+              postalCode: modalVendorDoc.suggestedVendor?.postalCode || '',
+              city: modalVendorDoc.suggestedVendor?.city || '',
+              phone: modalVendorDoc.suggestedVendor?.phone || '',
+              country: modalVendorDoc.suggestedVendor?.country || (modalVendorDoc.ids?.some(id => id.startsWith('cif:AD') || id.startsWith('vat:AD')) ? 'AD' : companyCountry || 'ES'),
             }}
           />
         )}
@@ -818,14 +839,46 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             </div>
           )}
 
+          {/* Alerta si la factura no pertenece a la empresa activa */}
+          {d.recipientMismatch?.isMismatch && (
+            <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 p-4 bg-red-50 border-2 border-red-300 rounded-xl text-red-950 text-xs shadow-xs animate-in fade-in duration-150">
+              <div className="flex items-start gap-3">
+                <AlertTriangle size={20} className="text-red-600 shrink-0 mt-0.5" />
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-sm text-red-950">
+                      Factura no emitida a la empresa activa
+                    </span>
+                    <span className="px-2 py-0.5 bg-red-200 text-red-900 font-bold rounded text-[10px] uppercase border border-red-300">
+                      Empresa no coincidente
+                    </span>
+                  </div>
+                  <p className="text-xs text-red-900 leading-relaxed">
+                    El cliente o receptor que consta en esta factura es <b>{d.recipientMismatch.recipientName || 'otra empresa'}</b>
+                    {d.recipientMismatch.recipientVat ? ` (CIF/NIF: ${d.recipientMismatch.recipientVat})` : ''}.
+                    Sin embargo, en el selector superior tienes activa la empresa <b>{d.recipientMismatch.companyName}</b>.
+                  </p>
+                  <p className="text-[11px] text-red-700 font-medium">
+                    💡 Si esta factura pertenece a otra empresa del grupo (ej. Balinvest), cambia la empresa activa en el menú superior antes de registrarla para no contabilizarla en la empresa errónea.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* Banner si el proveedor no existe en Business Central */}
           {!d.vendor && !d.loading && (
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-amber-50/90 border border-amber-300 rounded-xl text-amber-900 text-xs shadow-xs animate-in fade-in duration-150">
               <div className="flex items-start sm:items-center gap-2.5">
                 <AlertCircle size={18} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
                 <div>
-                  <span className="font-bold text-amber-950 block sm:inline">Proveedor no encontrado en Business Central:</span>
-                  <span className="text-amber-800 ml-0 sm:ml-1">Esta factura no tiene un proveedor asignado. Puedes darlo de alta en BC ahora mismo para poder registrarla.</span>
+                  <span className="font-bold text-amber-950 block sm:inline">Proveedor no registrado en Business Central:</span>
+                  <span className="text-amber-800 ml-0 sm:ml-1">
+                    {d.suggestedVendor?.name
+                      ? `Se ha detectado en el documento al proveedor "${d.suggestedVendor.name}" (${d.suggestedVendor.vat || 'sin CIF'}). No existe aún en la empresa seleccionada.`
+                      : 'Esta factura no tiene un proveedor reconocido en el sistema.'}
+                    {' '}Puedes darlo de alta ahora mismo en BC con sus datos fiscales para poder registrarla.
+                  </span>
                 </div>
               </div>
               <button
