@@ -71,8 +71,26 @@ export async function saveBcConfigLocally(tenantId: string, clientId: string, cl
   }
 }
 
-// Obtiene la configuración efectiva (prioridad a variables de entorno de Vercel/sistema, cookies de sesión, archivo JSON, BD)
+// Obtiene la configuración efectiva (prioridad: credenciales del usuario autenticado -> variables de entorno -> cookies -> archivo JSON -> BD -> defaults)
 export async function getEffectiveBcConfig() {
+  let userTenant = '';
+  let userClient = '';
+  let userSecret = '';
+  let userEnv = '';
+  let userCompany = '';
+
+  try {
+    const { getCurrentUser } = await import('@/lib/auth');
+    const user = await getCurrentUser();
+    if (user) {
+      if (user.bcTenantId) userTenant = user.bcTenantId.trim();
+      if (user.bcClientId) userClient = user.bcClientId.trim();
+      if (user.bcClientSecret) userSecret = user.bcClientSecret.trim();
+      if (user.bcEnvironment) userEnv = user.bcEnvironment.trim();
+      if (user.bcCompanyId) userCompany = user.bcCompanyId.trim();
+    }
+  } catch {}
+
   let cookieTenant = '';
   let cookieClient = '';
   let cookieSecret = '';
@@ -106,12 +124,12 @@ export async function getEffectiveBcConfig() {
     console.warn('Advertencia leyendo config de BC de la BD:', err.message);
   }
 
-  // Prioridad: 1. Variables de entorno explícitas (Vercel) -> 2. Cookies de sesión -> 3. Archivo JSON persistente -> 4. Base de datos -> 5. Valores predeterminados oficiales
-  const tenantId = (process.env.BC_TENANT_ID || cookieTenant || config?.tenantId || fileConfig?.tenantId || DEFAULT_TENANT_ID).trim();
-  const clientId = (process.env.BC_CLIENT_ID || cookieClient || config?.clientId || fileConfig?.clientId || DEFAULT_CLIENT_ID).trim();
-  const clientSecret = (process.env.BC_CLIENT_SECRET || cookieSecret || config?.clientSecret || fileConfig?.clientSecret || '').trim();
-  const environment = (process.env.BC_ENVIRONMENT || cookieEnv || config?.environment || fileConfig?.environment || DEFAULT_ENVIRONMENT).trim();
-  const companyId = (process.env.BC_COMPANY_ID || cookieCompany || config?.companyId || fileConfig?.companyId || '').trim();
+  // Prioridad: 1. Configuración de Business Central en la ficha del usuario autenticado (SaaS multi-empresa) -> 2. Variables de entorno (Vercel) -> 3. Cookies de sesión -> 4. Archivo JSON persistente -> 5. Base de datos -> 6. Valores por defecto
+  const tenantId = (userTenant || process.env.BC_TENANT_ID || cookieTenant || config?.tenantId || fileConfig?.tenantId || DEFAULT_TENANT_ID).trim();
+  const clientId = (userClient || process.env.BC_CLIENT_ID || cookieClient || config?.clientId || fileConfig?.clientId || DEFAULT_CLIENT_ID).trim();
+  const clientSecret = (userSecret || process.env.BC_CLIENT_SECRET || cookieSecret || config?.clientSecret || fileConfig?.clientSecret || '').trim();
+  const environment = (userEnv || process.env.BC_ENVIRONMENT || cookieEnv || config?.environment || fileConfig?.environment || DEFAULT_ENVIRONMENT).trim();
+  const companyId = (userCompany || process.env.BC_COMPANY_ID || cookieCompany || config?.companyId || fileConfig?.companyId || '').trim();
 
   return { tenantId, clientId, clientSecret, environment, companyId };
 }

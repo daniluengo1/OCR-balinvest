@@ -4,8 +4,8 @@ import Sidebar from '@/components/Sidebar';
 import { CompanyProvider } from '@/contexts/CompanyContext';
 
 export const metadata: Metadata = {
-  title: 'Plataforma de Gestión Empresarial | Business Central',
-  description: 'Gestión empresarial automatizada con OCR conectada a Microsoft Dynamics 365 Business Central',
+  title: 'BeCentis OCR | Microsoft Business Central',
+  description: 'Plataforma Inteligente de Reconocimiento y Registro de Facturas y Albaranes con Microsoft Dynamics 365 Business Central',
 };
 
 export default function RootLayout({
