@@ -80,6 +80,7 @@ export type SuggestedVendor = {
   city?: string;
   phone?: string;
   country?: string;
+  iban?: string;
 };
 
 export type OcrResult = {
@@ -1468,6 +1469,56 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     if (recMatch2) recipientName = recMatch2[1].trim();
   }
 
+  // 4. Extraer IBAN de la factura / proveedor
+  let vendorIban = '';
+  // 4.1. Coincidencia exacta de IBAN español (ES + 2 control + 20 dígitos numéricos)
+  const esIbanMatch = rawText.match(/\b(ES\d{2}(?:\s*\d{4}){5})\b/i);
+  if (esIbanMatch) {
+    const raw = esIbanMatch[1].replace(/\s+/g, '').toUpperCase();
+    vendorIban = raw.replace(/(.{4})/g, '$1 ').trim();
+  }
+
+  // 4.2. Coincidencia de IBAN andorrano (AD + 2 control + 20 alfanuméricos)
+  if (!vendorIban) {
+    const adIbanMatch = rawText.match(/\b(AD\d{2}(?:\s*[A-Z0-9]{4}){5})\b/i);
+    if (adIbanMatch) {
+      const raw = adIbanMatch[1].replace(/\s+/g, '').toUpperCase();
+      vendorIban = raw.replace(/(.{4})/g, '$1 ').trim();
+    }
+  }
+
+  // 4.3. IBAN etiquetado cerca de palabras clave bancarias o de pago
+  if (!vendorIban) {
+    const ibanWithLabel = rawText.match(/(?:iban|cuenta\s*(?:bancaria)?|compte\s*(?:bancari)?|c\/c|banc|banco|transferencia)[\s\S]{0,50}?\b([A-Z]{2}\d{2}(?:\s*[A-Z0-9]{4}){3,7}(?:\s*[A-Z0-9]{1,4})?)\b/i);
+    if (ibanWithLabel) {
+      let clean = ibanWithLabel[1].replace(/\s+/g, '').toUpperCase();
+      if (clean.startsWith('ES')) clean = clean.slice(0, 24);
+      else if (clean.startsWith('AD')) clean = clean.slice(0, 24);
+      else if (clean.startsWith('FR')) clean = clean.slice(0, 27);
+      else if (clean.startsWith('DE')) clean = clean.slice(0, 22);
+      else if (clean.startsWith('GB')) clean = clean.slice(0, 22);
+      if (clean.length >= 15 && clean.length <= 34) {
+        vendorIban = clean.replace(/(.{4})/g, '$1 ').trim();
+      }
+    }
+  }
+
+  // 4.4. Cualquier IBAN genérico
+  if (!vendorIban) {
+    const anyIban = rawText.match(/\b([A-Z]{2}\d{2}(?:\s*[A-Z0-9]{4}){3,7}(?:\s*[A-Z0-9]{1,4})?)\b/i);
+    if (anyIban) {
+      let clean = anyIban[1].replace(/\s+/g, '').toUpperCase();
+      if (clean.startsWith('ES')) clean = clean.slice(0, 24);
+      else if (clean.startsWith('AD')) clean = clean.slice(0, 24);
+      else if (clean.startsWith('FR')) clean = clean.slice(0, 27);
+      else if (clean.startsWith('DE')) clean = clean.slice(0, 22);
+      else if (clean.startsWith('GB')) clean = clean.slice(0, 22);
+      if (clean.length >= 15 && clean.length <= 34) {
+        vendorIban = clean.replace(/(.{4})/g, '$1 ').trim();
+      }
+    }
+  }
+
   // Comprobar coincidencia con la empresa activa
   const normActive = norm(activeCompanyName || '');
   const normRec = norm(recipientName || '');
@@ -1496,6 +1547,7 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
       city: vendorCity,
       phone: vendorPhone,
       country: 'ES',
+      iban: vendorIban,
     },
     recipient: {
       isMismatch,
@@ -1582,6 +1634,13 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
 
   const existing = vendor && suggestion?.invoiceNo ? await existingFor(ctx, vendor.number, suggestion.invoiceNo, suggestion.documentType) : [];
   if (existing.length) warnings.push(`¡Aviso! Ya existe un documento en BC con este número: ${existing.map(e => e.no).join(', ')}`);
+
+  if (!parties.vendor.iban) {
+    const rawIbanId = ids.find(id => id.startsWith('iban:'))?.replace('iban:', '');
+    if (rawIbanId) {
+      parties.vendor.iban = rawIbanId;
+    }
+  }
 
   return {
     file,

@@ -44,6 +44,7 @@ type Doc = {
     postalCode?: string;
     phone?: string;
     country?: string;
+    iban?: string;
   };
 };
 // Valores editables de cada factura antes de crearla (importes como texto, formato es-ES)
@@ -635,6 +636,7 @@ export default function OcrPage() {
               city: modalVendorDoc.suggestedVendor?.city || '',
               phone: modalVendorDoc.suggestedVendor?.phone || '',
               country: modalVendorDoc.suggestedVendor?.country || (modalVendorDoc.ids?.some(id => id.startsWith('cif:AD') || id.startsWith('vat:AD')) ? 'AD' : companyCountry || 'ES'),
+              iban: modalVendorDoc.suggestedVendor?.iban || modalVendorDoc.ids?.find(id => id.startsWith('iban:'))?.replace('iban:', '') || '',
             }}
           />
         )}

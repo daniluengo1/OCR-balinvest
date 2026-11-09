@@ -1,8 +1,25 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { X, Building2, CheckCircle2, AlertCircle, Loader2, Globe, MapPin, Phone, CreditCard, FileText } from 'lucide-react';
+import {
+  X,
+  Building2,
+  CheckCircle2,
+  AlertCircle,
+  Loader2,
+  MapPin,
+  CreditCard,
+  FileText,
+  Landmark,
+  ChevronDown,
+  Edit3
+} from 'lucide-react';
 import type { VendorCandidate } from '@/lib/ocr';
+
+export type DropdownOption = {
+  code: string;
+  name?: string;
+};
 
 interface NewVendorModalProps {
   isOpen: boolean;
@@ -16,6 +33,7 @@ interface NewVendorModalProps {
     postalCode?: string;
     phone?: string;
     vat?: string;
+    iban?: string;
   };
   companyCountry?: string;
   company?: string;
@@ -33,6 +51,7 @@ export function NewVendorModal({
   companyCountry = 'ES',
   company,
 }: NewVendorModalProps) {
+  // Campos del proveedor
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
   const [country, setCountry] = useState('ES');
@@ -40,16 +59,73 @@ export function NewVendorModal({
   const [postalCode, setPostalCode] = useState('');
   const [phone, setPhone] = useState('');
   const [vat, setVat] = useState('');
+  const [iban, setIban] = useState('');
+
+  // Condiciones de pago y grupos contables
   const [paymentMethodCode, setPaymentMethodCode] = useState('TRANSF');
   const [paymentTermsCode, setPaymentTermsCode] = useState('30 DIAS');
   const [genBusPostingGroup, setGenBusPostingGroup] = useState('NAC');
   const [vatBusPostingGroup, setVatBusPostingGroup] = useState('NAC');
   const [vendorPostingGroup, setVendorPostingGroup] = useState('NAC');
 
+  // Modos de entrada manual alternativa
+  const [manualPm, setManualPm] = useState(false);
+  const [manualPt, setManualPt] = useState(false);
+  const [manualGenBus, setManualGenBus] = useState(false);
+  const [manualVatBus, setManualVatBus] = useState(false);
+  const [manualVendPost, setManualVendPost] = useState(false);
+
+  // Listas de opciones dinámicas desde Business Central
+  const [paymentMethodOptions, setPaymentMethodOptions] = useState<DropdownOption[]>([]);
+  const [paymentTermOptions, setPaymentTermOptions] = useState<DropdownOption[]>([]);
+  const [genBusPostingGroupOptions, setGenBusPostingGroupOptions] = useState<DropdownOption[]>([]);
+  const [vatBusPostingGroupOptions, setVatBusPostingGroupOptions] = useState<DropdownOption[]>([]);
+  const [vendorPostingGroupOptions, setVendorPostingGroupOptions] = useState<DropdownOption[]>([]);
+  const [loadingOptions, setLoadingOptions] = useState(false);
+
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Inicializar campos cuando se abre la modal
+  // Cargar opciones desde Business Central al abrir
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let isMounted = true;
+    setLoadingOptions(true);
+
+    fetch(`/api/vendors?company=${encodeURIComponent(company || '')}`)
+      .then(res => res.json())
+      .then(data => {
+        if (!isMounted) return;
+        if (Array.isArray(data.paymentMethods) && data.paymentMethods.length > 0) {
+          setPaymentMethodOptions(data.paymentMethods);
+        }
+        if (Array.isArray(data.paymentTerms) && data.paymentTerms.length > 0) {
+          setPaymentTermOptions(data.paymentTerms);
+        }
+        if (Array.isArray(data.genBusPostingGroups) && data.genBusPostingGroups.length > 0) {
+          setGenBusPostingGroupOptions(data.genBusPostingGroups);
+        }
+        if (Array.isArray(data.vatBusPostingGroups) && data.vatBusPostingGroups.length > 0) {
+          setVatBusPostingGroupOptions(data.vatBusPostingGroups);
+        }
+        if (Array.isArray(data.vendorPostingGroups) && data.vendorPostingGroups.length > 0) {
+          setVendorPostingGroupOptions(data.vendorPostingGroups);
+        }
+      })
+      .catch(err => {
+        console.warn('Aviso cargando opciones de Business Central:', err);
+      })
+      .finally(() => {
+        if (isMounted) setLoadingOptions(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [isOpen, company]);
+
+  // Inicializar datos al abrir modal
   useEffect(() => {
     if (isOpen) {
       setError(null);
@@ -61,12 +137,19 @@ export function NewVendorModal({
       setPostalCode(initialData.postalCode || '');
       setPhone(initialData.phone || '');
       setVat(initialData.vat || '');
-      
+      setIban(initialData.iban || '');
+
+      setManualPm(false);
+      setManualPt(false);
+      setManualGenBus(false);
+      setManualVatBus(false);
+      setManualVendPost(false);
+
       applyPostingGroupDefaults(initialCountry, companyCountry);
     }
   }, [isOpen, initialData, companyCountry]);
 
-  // Actualizar grupos contables según el país elegido respecto al país de la empresa
+  // Actualizar grupos contables por defecto según país
   const applyPostingGroupDefaults = (c: string, compC: string) => {
     const cNorm = c.trim().toUpperCase();
     const compNorm = compC.trim().toUpperCase();
@@ -77,12 +160,12 @@ export function NewVendorModal({
       setVatBusPostingGroup('NAC');
       setVendorPostingGroup('NAC');
     } else if (EU_COUNTRIES.has(cNorm)) {
-      // País intracomunitario
+      // Intracomunitario
       setGenBusPostingGroup('UE');
       setVatBusPostingGroup('UE');
       setVendorPostingGroup('UE');
     } else {
-      // Extracomunitario (ej. Andorra, Reino Unido, Suiza, etc.)
+      // Extracomunitario
       setGenBusPostingGroup('EXTRAC');
       setVatBusPostingGroup('EXTRAC');
       setVendorPostingGroup('EXTR');
@@ -118,6 +201,7 @@ export function NewVendorModal({
           postalCode,
           phone,
           vat,
+          iban,
           paymentMethodCode,
           paymentTermsCode,
           genBusPostingGroup,
@@ -143,6 +227,8 @@ export function NewVendorModal({
 
   const inputStyle =
     'w-full text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-colors bg-white';
+  const selectStyle =
+    'w-full text-xs border border-gray-300 rounded-lg px-2.5 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-colors bg-white font-medium text-gray-900 cursor-pointer';
   const labelStyle = 'block text-[11px] font-bold text-gray-700 uppercase tracking-wider mb-1';
 
   return (
@@ -157,7 +243,7 @@ export function NewVendorModal({
             </div>
             <div>
               <h2 className="text-sm font-bold text-gray-900">Alta de Nuevo Proveedor en Business Central</h2>
-              <p className="text-xs text-gray-500">Crea la ficha del proveedor en BC para poder enviar y registrar la factura.</p>
+              <p className="text-xs text-gray-500">Crea la ficha del proveedor en BC con cuenta bancaria preferida y grupos contables.</p>
             </div>
           </div>
           <button
@@ -192,7 +278,7 @@ export function NewVendorModal({
                   required
                   value={name}
                   onChange={e => setName(e.target.value)}
-                  placeholder="ej. Billingham European Gifts, S.L."
+                  placeholder="ej. EDAMAR WORLD GROUP S.L."
                   className={`${inputStyle} font-semibold text-gray-900`}
                 />
               </div>
@@ -202,7 +288,7 @@ export function NewVendorModal({
                   type="text"
                   value={vat}
                   onChange={e => setVat(e.target.value)}
-                  placeholder="ej. B64829294"
+                  placeholder="ej. B25572231"
                   className={`${inputStyle} font-mono uppercase`}
                 />
               </div>
@@ -222,7 +308,7 @@ export function NewVendorModal({
                   type="text"
                   value={address}
                   onChange={e => setAddress(e.target.value)}
-                  placeholder="ej. C/ Caléndula, 93, Edif. E"
+                  placeholder="ej. C/ Barcelona, 35"
                   className={inputStyle}
                 />
               </div>
@@ -256,7 +342,7 @@ export function NewVendorModal({
                   type="text"
                   value={city}
                   onChange={e => setCity(e.target.value)}
-                  placeholder="ej. Alcobendas"
+                  placeholder="ej. Balaguer (LLEIDA)"
                   className={inputStyle}
                 />
               </div>
@@ -266,7 +352,7 @@ export function NewVendorModal({
                   type="text"
                   value={postalCode}
                   onChange={e => setPostalCode(e.target.value)}
-                  placeholder="ej. 28109"
+                  placeholder="ej. 25600"
                   className={`${inputStyle} font-mono`}
                 />
               </div>
@@ -276,46 +362,166 @@ export function NewVendorModal({
                   type="text"
                   value={phone}
                   onChange={e => setPhone(e.target.value)}
-                  placeholder="ej. 91 005 96 30"
+                  placeholder="ej. 973 449 828"
                   className={inputStyle}
                 />
               </div>
             </div>
           </div>
 
-          {/* Sección 3: Condiciones de Pago */}
+          {/* Sección 3: Condiciones de Pago con Desplegables de BC */}
           <div className="space-y-3">
-            <h3 className="text-xs font-bold text-gray-900 flex items-center gap-1.5 border-b pb-1.5 border-gray-100">
-              <CreditCard size={13} className="text-indigo-600" />
-              Condiciones de Pago
-            </h3>
+            <div className="flex items-center justify-between border-b pb-1.5 border-gray-100">
+              <h3 className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
+                <CreditCard size={13} className="text-indigo-600" />
+                Condiciones de Pago
+              </h3>
+              {loadingOptions && (
+                <span className="text-[10px] text-indigo-600 flex items-center gap-1">
+                  <Loader2 size={10} className="animate-spin" />
+                  Cargando opciones de BC...
+                </span>
+              )}
+            </div>
+
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {/* 8. Forma de Pago */}
               <div>
-                <label className={labelStyle}>8. Forma de Pago</label>
-                <input
-                  type="text"
-                  value={paymentMethodCode}
-                  onChange={e => setPaymentMethodCode(e.target.value.toUpperCase())}
-                  placeholder="TRANSF"
-                  className={`${inputStyle} font-mono uppercase`}
-                />
-                <span className="text-[10px] text-gray-400 mt-0.5 block">Comunes: TRANSF, RECIBO, PAGARE, CONFIRMING</span>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    8. Forma de Pago
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setManualPm(!manualPm)}
+                    className="text-[10px] text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5"
+                  >
+                    <Edit3 size={10} />
+                    {manualPm ? 'Elegir de lista' : 'Escribir manual'}
+                  </button>
+                </div>
+
+                {manualPm ? (
+                  <input
+                    type="text"
+                    value={paymentMethodCode}
+                    onChange={e => setPaymentMethodCode(e.target.value.toUpperCase())}
+                    placeholder="ej. GP BBVA o TRANSF"
+                    className={`${inputStyle} font-mono uppercase font-bold`}
+                  />
+                ) : (
+                  <select
+                    value={paymentMethodCode}
+                    onChange={e => setPaymentMethodCode(e.target.value)}
+                    className={selectStyle}
+                  >
+                    {/* Opción actual si no estuviera en la lista */}
+                    {paymentMethodCode && !paymentMethodOptions.some(o => o.code === paymentMethodCode) && (
+                      <option value={paymentMethodCode}>{paymentMethodCode}</option>
+                    )}
+                    {paymentMethodOptions.map(opt => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.code}{opt.name && opt.name !== opt.code ? ` — ${opt.name}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <span className="text-[10px] text-gray-400 mt-0.5 block">
+                  Opciones registradas en Business Central
+                </span>
               </div>
+
+              {/* 9. Términos de Pago */}
               <div>
-                <label className={labelStyle}>9. Términos de Pago</label>
-                <input
-                  type="text"
-                  value={paymentTermsCode}
-                  onChange={e => setPaymentTermsCode(e.target.value.toUpperCase())}
-                  placeholder="30 DIAS"
-                  className={`${inputStyle} font-mono uppercase`}
-                />
-                <span className="text-[10px] text-gray-400 mt-0.5 block">Comunes: CONTADO, 30 DIAS, 60 DIAS</span>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    9. Términos de Pago
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setManualPt(!manualPt)}
+                    className="text-[10px] text-indigo-600 hover:text-indigo-800 flex items-center gap-0.5"
+                  >
+                    <Edit3 size={10} />
+                    {manualPt ? 'Elegir de lista' : 'Escribir manual'}
+                  </button>
+                </div>
+
+                {manualPt ? (
+                  <input
+                    type="text"
+                    value={paymentTermsCode}
+                    onChange={e => setPaymentTermsCode(e.target.value.toUpperCase())}
+                    placeholder="ej. 30 DIAS o 15"
+                    className={`${inputStyle} font-mono uppercase font-bold`}
+                  />
+                ) : (
+                  <select
+                    value={paymentTermsCode}
+                    onChange={e => setPaymentTermsCode(e.target.value)}
+                    className={selectStyle}
+                  >
+                    {/* Opción actual si no estuviera en la lista */}
+                    {paymentTermsCode && !paymentTermOptions.some(o => o.code === paymentTermsCode) && (
+                      <option value={paymentTermsCode}>{paymentTermsCode}</option>
+                    )}
+                    {paymentTermOptions.map(opt => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.code}{opt.name && opt.name !== opt.code ? ` — ${opt.name}` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <span className="text-[10px] text-gray-400 mt-0.5 block">
+                  Opciones registradas en Business Central
+                </span>
               </div>
             </div>
           </div>
 
-          {/* Sección 4: Grupos Contables de Business Central */}
+          {/* Sección 4: Cuenta Bancaria Preferida en Business Central */}
+          <div className="space-y-3 p-3.5 bg-blue-50/50 rounded-xl border border-blue-200">
+            <div className="flex items-center justify-between">
+              <h3 className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
+                <Landmark size={13} className="text-blue-600" />
+                Ficha Banco Proveedor (Cuenta Bancaria Preferida)
+              </h3>
+              <span className="text-[10px] font-semibold text-blue-700 bg-white px-2 py-0.5 rounded border border-blue-200">
+                Código fijo: "01"
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className={labelStyle}>Código de Cuenta</label>
+                <input
+                  type="text"
+                  disabled
+                  value="01"
+                  className={`${inputStyle} bg-gray-100 font-mono font-bold text-gray-600 cursor-not-allowed`}
+                />
+                <span className="text-[10px] text-gray-400 mt-0.5 block">
+                  Código 01 asignado automáticamente
+                </span>
+              </div>
+
+              <div className="md:col-span-2">
+                <label className={labelStyle}>IBAN del Proveedor</label>
+                <input
+                  type="text"
+                  value={iban}
+                  onChange={e => setIban(e.target.value.toUpperCase())}
+                  placeholder="ej. ES81 0081 0106 6400 0142 9047"
+                  className={`${inputStyle} font-mono font-bold tracking-wider text-gray-900 uppercase`}
+                />
+                <span className="text-[10px] text-gray-500 mt-0.5 block">
+                  Se dará de alta la cuenta '01' con este IBAN y se asignará como cuenta preferida en la ficha de BC.
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Sección 5: Grupos Contables en Business Central con Desplegables */}
           <div className="space-y-3 p-3.5 bg-gray-50 rounded-xl border border-gray-200">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold text-gray-900 flex items-center gap-1.5">
@@ -326,38 +532,131 @@ export function NewVendorModal({
                 Ajustado automáticamente a "{country === companyCountry ? 'NAC' : EU_COUNTRIES.has(country) ? 'UE' : 'EXTRAC'}"
               </span>
             </div>
+
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {/* 10. Grupo Contable Neg. Gen. */}
               <div>
-                <label className={labelStyle}>10. Grupo Contable Neg. Gen.</label>
-                <input
-                  type="text"
-                  required
-                  value={genBusPostingGroup}
-                  onChange={e => setGenBusPostingGroup(e.target.value.toUpperCase())}
-                  className={`${inputStyle} font-mono font-bold bg-white uppercase`}
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    10. Grupo Neg. Gen.
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setManualGenBus(!manualGenBus)}
+                    className="text-[9px] text-indigo-600 hover:text-indigo-800"
+                  >
+                    {manualGenBus ? 'Lista' : 'Manual'}
+                  </button>
+                </div>
+
+                {manualGenBus ? (
+                  <input
+                    type="text"
+                    required
+                    value={genBusPostingGroup}
+                    onChange={e => setGenBusPostingGroup(e.target.value.toUpperCase())}
+                    className={`${inputStyle} font-mono font-bold bg-white uppercase`}
+                  />
+                ) : (
+                  <select
+                    value={genBusPostingGroup}
+                    onChange={e => setGenBusPostingGroup(e.target.value)}
+                    className={`${selectStyle} font-mono font-bold uppercase`}
+                  >
+                    {genBusPostingGroup && !genBusPostingGroupOptions.some(o => o.code === genBusPostingGroup) && (
+                      <option value={genBusPostingGroup}>{genBusPostingGroup}</option>
+                    )}
+                    {genBusPostingGroupOptions.map(opt => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.code}{opt.name && opt.name !== opt.code ? ` (${opt.name})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <span className="text-[10px] text-gray-400 mt-0.5 block">Gen. Bus. Posting Group</span>
               </div>
+
+              {/* 11. Grupo Contable IVA Negocio */}
               <div>
-                <label className={labelStyle}>11. Grupo Contable IVA Negocio</label>
-                <input
-                  type="text"
-                  required
-                  value={vatBusPostingGroup}
-                  onChange={e => setVatBusPostingGroup(e.target.value.toUpperCase())}
-                  className={`${inputStyle} font-mono font-bold bg-white uppercase`}
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    11. Grupo IVA Negocio
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setManualVatBus(!manualVatBus)}
+                    className="text-[9px] text-indigo-600 hover:text-indigo-800"
+                  >
+                    {manualVatBus ? 'Lista' : 'Manual'}
+                  </button>
+                </div>
+
+                {manualVatBus ? (
+                  <input
+                    type="text"
+                    required
+                    value={vatBusPostingGroup}
+                    onChange={e => setVatBusPostingGroup(e.target.value.toUpperCase())}
+                    className={`${inputStyle} font-mono font-bold bg-white uppercase`}
+                  />
+                ) : (
+                  <select
+                    value={vatBusPostingGroup}
+                    onChange={e => setVatBusPostingGroup(e.target.value)}
+                    className={`${selectStyle} font-mono font-bold uppercase`}
+                  >
+                    {vatBusPostingGroup && !vatBusPostingGroupOptions.some(o => o.code === vatBusPostingGroup) && (
+                      <option value={vatBusPostingGroup}>{vatBusPostingGroup}</option>
+                    )}
+                    {vatBusPostingGroupOptions.map(opt => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.code}{opt.name && opt.name !== opt.code ? ` (${opt.name})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <span className="text-[10px] text-gray-400 mt-0.5 block">VAT Bus. Posting Group</span>
               </div>
+
+              {/* 12. Grupo Registro Proveedor */}
               <div>
-                <label className={labelStyle}>12. Grupo Registro Proveedor</label>
-                <input
-                  type="text"
-                  required
-                  value={vendorPostingGroup}
-                  onChange={e => setVendorPostingGroup(e.target.value.toUpperCase())}
-                  className={`${inputStyle} font-mono font-bold bg-white uppercase`}
-                />
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider">
+                    12. Grupo Registro Prov.
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setManualVendPost(!manualVendPost)}
+                    className="text-[9px] text-indigo-600 hover:text-indigo-800"
+                  >
+                    {manualVendPost ? 'Lista' : 'Manual'}
+                  </button>
+                </div>
+
+                {manualVendPost ? (
+                  <input
+                    type="text"
+                    required
+                    value={vendorPostingGroup}
+                    onChange={e => setVendorPostingGroup(e.target.value.toUpperCase())}
+                    className={`${inputStyle} font-mono font-bold bg-white uppercase`}
+                  />
+                ) : (
+                  <select
+                    value={vendorPostingGroup}
+                    onChange={e => setVendorPostingGroup(e.target.value)}
+                    className={`${selectStyle} font-mono font-bold uppercase`}
+                  >
+                    {vendorPostingGroup && !vendorPostingGroupOptions.some(o => o.code === vendorPostingGroup) && (
+                      <option value={vendorPostingGroup}>{vendorPostingGroup}</option>
+                    )}
+                    {vendorPostingGroupOptions.map(opt => (
+                      <option key={opt.code} value={opt.code}>
+                        {opt.code}{opt.name && opt.name !== opt.code ? ` (${opt.name})` : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
                 <span className="text-[10px] text-gray-400 mt-0.5 block">Vendor Posting Group</span>
               </div>
             </div>
@@ -383,7 +682,7 @@ export function NewVendorModal({
             {loading ? (
               <>
                 <Loader2 size={14} className="animate-spin" />
-                <span>Creando proveedor en BC...</span>
+                <span>Creando proveedor y cuenta en BC...</span>
               </>
             ) : (
               <>
