@@ -66,6 +66,14 @@ export async function POST(req: Request) {
     // 1. Probar obtención de token OAuth en Microsoft Entra ID
     const token = await getAccessToken(finalTenant, finalClient, finalSecret);
 
+    let tokenClaims: any = {};
+    try {
+      const parts = token.split('.');
+      if (parts.length >= 2) {
+        tokenClaims = JSON.parse(Buffer.from(parts[1], 'base64').toString('utf-8'));
+      }
+    } catch {}
+
     // 2. Probar acceso a la API de Business Central y listar empresas
     let activeEnv = environment?.trim() || effective.environment || 'Production';
     let root = `https://api.businesscentral.dynamics.com/v2.0/${finalTenant}/${encodeURIComponent(activeEnv)}`;
@@ -103,9 +111,21 @@ export async function POST(req: Request) {
     if (!compRes.ok) {
       const errText = await compRes.text();
       const isNoEnv = /NoEnvironment|Environment does not exist/i.test(errText);
-      const helpMsg = isNoEnv
-        ? ` El entorno "${activeEnv}" no existe en este Tenant de Business Central. Revisa el nombre exacto del entorno en la URL de Business Central (ej. https://businesscentral.dynamics.com/<tenant>/<entorno>) o en el Business Central Admin Center (suele ser "Produccion", "Sandbox", "PROD", etc.).`
-        : ` Verifica que la aplicación esté dada de alta en "Aplicaciones de Microsoft Entra" dentro de Business Central.`;
+      const isAuthErr = compRes.status === 401;
+      const roles: string[] = Array.isArray(tokenClaims?.roles) ? tokenClaims.roles : [];
+      
+      let helpMsg = '';
+      if (isNoEnv) {
+        helpMsg = ` El entorno "${activeEnv}" no existe en este Tenant de Business Central. Revisa el nombre exacto del entorno en la URL de Business Central (ej. https://businesscentral.dynamics.com/<tenant>/<entorno>) o en el Business Central Admin Center (suele ser "Produccion", "Sandbox", "PROD", etc.).`;
+      } else if (isAuthErr) {
+        if (roles.length === 0) {
+          helpMsg = ` [DIAGNÓSTICO: El token de Microsoft Entra NO tiene roles de aplicación de Business Central (roles: vacíos). En Azure Portal (portal.azure.com > Registros de aplicaciones > OCR > Permisos de API), comprueba que hayas agregado "Dynamics 365 Business Central" como "Permisos de aplicación" (Application permissions -> API.ReadWrite.All) y NO como "Permisos delegados", y pulsa el botón "Conceder consentimiento de administrador para..." para que tenga el check verde].`;
+        } else {
+          helpMsg = ` [DIAGNÓSTICO: El token de Azure tiene roles (${roles.join(', ')}). El rechazo viene de Business Central: comprueba en la Ficha de Aplicación de Microsoft Entra que los permisos no tengan restringida la empresa, añade también el permiso "D365 AUTOMATION", y revisa en la lista de "Usuarios" que el usuario OCR esté habilitado].`;
+        }
+      } else {
+        helpMsg = ` Verifica que la aplicación esté dada de alta en "Aplicaciones de Microsoft Entra" dentro de Business Central.`;
+      }
 
       return NextResponse.json({
         ok: false,

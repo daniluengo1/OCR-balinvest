@@ -41,6 +41,7 @@ type Suggestion = {
   documentType: string; invoiceNo: string; invoiceDate: string; postingDate: string; dueDate: string; postingDescription: string;
   currency: string; net: number | null; vat: number | null; total: number | null; lines: Line[]; comment: string;
   isReverseCharge?: boolean;
+  isIgi?: boolean;
   postingDateAdjusted?: boolean;
   postingDateReason?: string | null;
 };
@@ -119,6 +120,10 @@ export default function OcrVentasPage() {
     { code: 'IVA21', name: 'IVA 21%', rate: 0.21 },
     { code: 'IVA10', name: 'IVA 10%', rate: 0.10 },
     { code: 'IVA4', name: 'IVA 4%', rate: 0.04 },
+    { code: 'IGI4.5', name: 'IGI General 4.5%', rate: 0.045 },
+    { code: 'IGI1', name: 'IGI Reduït 1%', rate: 0.01 },
+    { code: 'IGI2.5', name: 'IGI Especial 2.5%', rate: 0.025 },
+    { code: 'IGI9.5', name: 'IGI Incrementat 9.5%', rate: 0.095 },
     { code: 'EXENTO', name: 'Exento (0%)', rate: 0 },
     { code: 'NO SUJETO', name: 'No sujeto (0%)', rate: 0 },
   ]);
@@ -618,6 +623,13 @@ export default function OcrVentasPage() {
             const isViewing = viewing[d.file];
             const previewUrl = previewUrls[d.file];
 
+            const isIgi = Boolean(
+              d.suggestion?.isIgi ||
+              f?.lines?.some(l => l.taxCode?.toUpperCase().includes('IGI')) ||
+              (taxGroups.some(tg => tg.code.toUpperCase().includes('IGI')) && !taxGroups.some(tg => tg.code.toUpperCase().includes('IVA')))
+            );
+            const taxLabel = isIgi ? 'IGI' : 'IVA';
+
             // Colores condicionales según sea FACTURA DE VENTA o ABONO DE VENTA
             const cardBorder = isCredit ? 'border-rose-300' : 'border-emerald-200';
             const cardBg = isCredit ? 'bg-rose-50/20' : 'bg-white';
@@ -848,35 +860,35 @@ export default function OcrVentasPage() {
                         </div>
 
                         <div className="border border-gray-200 rounded-xl overflow-x-auto bg-white">
-                          <table className="w-full text-left text-xs border-collapse">
-                            <thead>
-                              <tr className="bg-gray-50 border-b border-gray-200 text-gray-500 font-semibold text-[11px]">
-                                <th className="p-2 w-24">Tipo</th>
-                                <th className="p-2 w-48">Nº</th>
-                                <th className="p-2 min-w-[200px]">Descripción</th>
-                                <th className="p-2 w-20 text-right">Cant.</th>
-                                <th className="p-2 w-24 text-right">Precio Unit.</th>
-                                <th className="p-2 w-24 text-right">Neto Línea</th>
-                                <th className="p-2 w-24">Grupo IVA</th>
-                                <th className="p-2 w-24 text-right">IVA</th>
-                                <th className="p-2 w-8"></th>
-                              </tr>
-                            </thead>
-                            <tbody className="divide-y divide-gray-100">
-                              {f.lines.map((l, i) => {
-                                const qty = toNum(l.quantity);
-                                const price = toNum(l.unitCost);
-                                const netLine = Math.round(qty * price * 100) / 100;
-                                const isItem = l.lineType === 'Item';
+                            <table className="w-full text-left text-xs border-collapse">
+                              <thead>
+                                <tr className="bg-gray-50 border-b border-gray-200 text-gray-500 font-semibold text-[11px]">
+                                  <th className="p-2 w-24">Tipo</th>
+                                  <th className="p-2 w-48">Nº</th>
+                                  <th className="p-2 min-w-[200px]">Descripción</th>
+                                  <th className="p-2 w-20 text-right">Cant.</th>
+                                  <th className="p-2 w-24 text-right">Precio Unit.</th>
+                                  <th className="p-2 w-24 text-right">Neto Línea</th>
+                                  <th className="p-2 w-24">Grupo {taxLabel}</th>
+                                  <th className="p-2 w-24 text-right">{taxLabel}</th>
+                                  <th className="p-2 w-8"></th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-gray-100">
+                                {f.lines.map((l, i) => {
+                                  const qty = toNum(l.quantity);
+                                  const price = toNum(l.unitCost);
+                                  const netLine = Math.round(qty * price * 100) / 100;
+                                  const isItem = l.lineType === 'Item';
 
-                                const updateVat = (qVal: string, cVal: string, tCode: string) => {
-                                  const qn = toNum(qVal), cn = toNum(cVal);
-                                  const net = qn * cn;
-                                  const grp = taxGroups.find(t => t.code === tCode);
-                                  const rate = grp ? grp.rate : (tCode === 'IVA21' ? 0.21 : tCode === 'IVA10' ? 0.10 : tCode === 'IVA4' ? 0.04 : 0);
-                                  const newVat = d.suggestion?.isReverseCharge ? 0 : Math.round(net * rate * 100) / 100;
-                                  setLine(d.file, i, 'vatAmount', toText(newVat));
-                                };
+                                  const updateVat = (qVal: string, cVal: string, tCode: string) => {
+                                    const qn = toNum(qVal), cn = toNum(cVal);
+                                    const net = qn * cn;
+                                    const grp = taxGroups.find(t => t.code === tCode);
+                                    const rate = grp ? (grp.rate > 1 ? grp.rate / 100 : grp.rate) : (tCode === 'IVA21' ? 0.21 : tCode === 'IVA10' ? 0.10 : tCode === 'IVA4' ? 0.04 : tCode === 'IGI4.5' ? 0.045 : tCode === 'IGI1' ? 0.01 : tCode === 'IGI2.5' ? 0.025 : tCode === 'IGI9.5' ? 0.095 : 0);
+                                    const newVat = d.suggestion?.isReverseCharge ? 0 : Math.round(net * rate * 100) / 100;
+                                    setLine(d.file, i, 'vatAmount', toText(newVat));
+                                  };
 
                                 return (
                                   <tr key={i} className="hover:bg-gray-50/60">
@@ -1012,13 +1024,20 @@ export default function OcrVentasPage() {
                         const totalDoc = Math.round((sumNet + sumVat) * 100) / 100;
                         const matchPdf = d.suggestion?.total != null && Math.abs(totalDoc - Math.abs(d.suggestion.total)) < 0.05;
 
+                        const isIgi = Boolean(
+                          d.suggestion?.isIgi ||
+                          f.lines.some(l => l.taxCode?.toUpperCase().includes('IGI')) ||
+                          (taxGroups.some(tg => tg.code.toUpperCase().includes('IGI')) && !taxGroups.some(tg => tg.code.toUpperCase().includes('IVA')))
+                        );
+                        const taxLabel = isIgi ? 'IGI' : 'IVA';
+
                         return (
                           <div className={`p-3 rounded-xl border flex flex-wrap items-center justify-between gap-3 text-xs ${
                             isCredit ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50/60 border-emerald-200'
                           }`}>
                             <div className="flex items-center gap-4 font-medium">
                               <span>Neto líneas: <strong>{fmt(sumNet)} {d.currency}</strong></span>
-                              <span>+ IVA: <strong>{fmt(sumVat)} {d.currency}</strong></span>
+                              <span>+ {taxLabel}: <strong>{fmt(sumVat)} {d.currency}</strong></span>
                               <span className="text-sm font-bold text-gray-900">
                                 = Total {isCredit ? 'Abono' : 'Factura'}: {fmt(totalDoc)} {d.currency}
                               </span>

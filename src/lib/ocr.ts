@@ -59,6 +59,7 @@ export type OcrSuggestion = {
   lines: OcrLine[];
   comment: string;
   isReverseCharge?: boolean;
+  isIgi?: boolean;
   postingDateAdjusted?: boolean;
   postingDateReason?: string | null;
 };
@@ -95,6 +96,7 @@ export async function pdfText(data: Uint8Array): Promise<string> {
 // ---------- Identificadores del PDF ----------
 const VAT_RE = /\b(ATU ?\d{8}|BE ?0?\d{9}|CHE[- ]?\d{3}\.?\d{3}\.?\d{3}|CZ ?\d{8,10}|DE ?\d{3} ?\d{3} ?\d{3}|DK ?\d{8}|ES ?[A-Z0-9]\d{7}[A-Z0-9]|FR ?[A-Z0-9]{2} ?\d{9}|GB ?\d{3} ?\d{4} ?\d{2}(?:\d{3})?|IE ?\d[A-Z0-9]\d{5}[A-Z]{1,2}|IT ?\d{11}|LU ?\d{8}|NL ?\d{9}B\d{2}|PL ?\d{10}|PT ?\d{9}|SE ?\d{12})\b/g;
 const ES_NIF_RE = /\b(?:ES[- ]?)?([ABCDEFGHJNPQRSUVW][ -]?\d{7}[ -]?[0-9A-J]|\d{8}[ -]?[A-Z]|[XYZ][ -]?\d{7}[ -]?[A-Z])\b/gi;
+const AD_NRT_RE = /\b(?:AD[- ]?)?([ADEFLU][ -]?\d{6}[ -]?[A-Z])\b/gi;
 const IBAN_RE = /\b([A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?)\b/g;
 const MAIL_RE = /[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})/gi;
 const WEB_RE = /\bwww\.((?:[\w-]+\.)+[a-z]{2,})/gi;
@@ -102,8 +104,19 @@ const GENERIC_DOMAINS = /^(gmail|googlemail|outlook|hotmail|yahoo|gmx|web|icloud
 
 export function identifiers(text: string): string[] {
   const ids = new Set<string>();
+
+  // Detección de NIF/CIF que pertenezcan explícitamente al cliente / receptor (no al proveedor)
+  const clientNifs = new Set<string>();
+  for (const cm of text.matchAll(/(?:cliente|customer|destinatario|comprador|facturar\s+a|bill\s+to)[\s\S]{0,80}?\b([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|\d{8}[A-Z]|[XYZ]\d{7}[A-Z])\b/giu)) {
+    const raw = squash(cm[1]);
+    clientNifs.add(raw);
+    clientNifs.add(raw.replace(/^ES/, ''));
+  }
+
   for (const m of text.matchAll(VAT_RE)) {
     const v = squash(m[1]);
+    const vNoEs = v.replace(/^ES/, '');
+    if (clientNifs.has(v) || clientNifs.has(vNoEs)) continue;
     ids.add(`vat:${v}`);
     if (v.startsWith('ES')) {
       ids.add(`vat:${v.slice(2)}`);
@@ -111,11 +124,22 @@ export function identifiers(text: string): string[] {
   }
   for (const m of text.matchAll(ES_NIF_RE)) {
     const v = squash(m[0]);
+    const vNoEs = v.replace(/^ES/, '');
+    if (clientNifs.has(v) || clientNifs.has(vNoEs)) continue;
     ids.add(`vat:${v}`);
     if (v.startsWith('ES')) {
       ids.add(`vat:${v.slice(2)}`);
     } else {
       ids.add(`vat:ES${v}`);
+    }
+  }
+  for (const m of text.matchAll(AD_NRT_RE)) {
+    const v = squash(m[0]);
+    ids.add(`vat:${v}`);
+    if (v.startsWith('AD')) {
+      ids.add(`vat:${v.slice(2)}`);
+    } else {
+      ids.add(`vat:AD${v}`);
     }
   }
   for (const m of text.matchAll(IBAN_RE)) {
@@ -128,6 +152,20 @@ export function identifiers(text: string): string[] {
       if (!GENERIC_DOMAINS.test(dom)) ids.add(`dom:${dom}`);
     }
   }
+
+  // Códigos de cliente asignados por el proveedor (ej. "CLIENTE: E0164268", "KUNDEN-NR: 12345", etc.)
+  for (const m of text.matchAll(/(?:c[óo]d(?:igo)?\.?\s*(?:de\s+)?cliente|n[úu]m(?:ero)?\.?\s*(?:de\s+)?cliente|n[º°o]\.?\s*(?:de\s+)?cliente|customer\s*(?:no\.?|id|code|number)|kundennummer|kunden-?nr\.?|code\s+client|cliente)/giu)) {
+    const slice = text.slice(m.index! + m[0].length, m.index! + m[0].length + 100);
+    for (const tm of slice.matchAll(/\b([A-Z0-9\-]{4,15})\b/giu)) {
+      const code = squash(tm[1]);
+      if (clientNifs.has(code) || clientNifs.has(code.replace(/^ES/, ''))) continue;
+      if (/\d/.test(code) && /[A-Z]/.test(code) && !/^(?:TOTAL|FECHA|PAGINA|PAG|FACTURA|NIF|CIF|MADRID|BARCELONA|VALENCIA|PEDIDO|SU|ES)$/i.test(code) && !STOP_WORDS.has(code.toLowerCase())) {
+        ids.add(`custcode:${code}`);
+        break;
+      }
+    }
+  }
+
   return [...ids];
 }
 
@@ -214,8 +252,16 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
   const ownVatSquashed = squash(ownVat || '');
   const ownVatNoEs = ownVatSquashed.replace(/^ES/, '');
   ids = ids.filter(id => id !== `vat:${ownVatSquashed}` && id !== `vat:${ownVatNoEs}` && id !== `vat:ES${ownVatNoEs}`);
-  const words = new Set(norm(text).split(/[^a-z0-9]+/));
-  const flat = norm(text).replace(/[^a-z0-9]+/g, ' ');
+  
+  // Sanitizar texto para búsqueda de nombre de proveedor:
+  // En facturas de compra, las secciones de DIRECCIÓN DE ENTREGA, DIRECCIÓN DE FACTURACIÓN (del cliente),
+  // y datos de DESTINATARIO pertenecen al comprador/receptor, NUNCA al proveedor emisor.
+  const vendorSearchText = text
+    .replace(/(?:direcci[óo]n\s+de\s+entrega|direcci[óo]n\s+entrega|datos\s+de\s+entrega|lugar\s+de\s+entrega|enviar\s+a|ship\s+to|delivery\s+address|destinatario)[\s\S]*?(?=(?:direcci[óo]n\s+de\s+facturaci[óo]n|p[áa]g|n[º°o]|fecha|cliente|referencia|descripci[óo]n|importe|base|total|$))/giu, ' ')
+    .replace(/(?:direcci[óo]n\s+de\s+facturaci[óo]n|direcci[óo]n\s+facturaci[óo]n|facturar\s+a|bill\s+to|datos\s+del?\s+cliente)[\s\S]*?(?=(?:direcci[óo]n\s+de\s+entrega|p[áa]g|n[º°o]|fecha|referencia|descripci[óo]n|importe|base|total|$))/giu, ' ');
+
+  const words = new Set(norm(vendorSearchText).split(/[^a-z0-9]+/));
+  const flat = norm(vendorSearchText).replace(/[^a-z0-9]+/g, ' ');
   const lcy = companyCurrency(ctx.companyName);
   const out: VendorCandidate[] = [];
 
@@ -702,7 +748,7 @@ const MONTHS: Record<string, string> = {
   dec: '12', dez: '12', dic: '12', déc: '12', gru: '12', pro: '12',
 };
 
-const DATE_RE = /\d{4}[-./]\d{2}[-./]\d{2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{1,2}[ -][A-Za-zÀ-ž]{3,9}\.?[ -]\d{2,4}|[A-Za-zÀ-ž]{3,9}\.? \d{1,2},? \d{4}/gu;
+const DATE_RE = /\d{4}[-./]\d{2}[-./]\d{2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{1,2}\.?[ -]+(?:de[ -]+)?[A-Za-zÀ-ž]{3,9}\.?[ -]+(?:de[ -]+)?\d{2,4}|[A-Za-zÀ-ž]{3,9}\.? \d{1,2},? \d{4}/gu;
 
 function parseDate(s: string) {
   let m = s.match(/^(\d{4})[-./](\d{2})[-./](\d{2})$/);
@@ -725,7 +771,7 @@ function parseDate(s: string) {
       return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     }
   }
-  m = s.match(/^(\d{1,2})[ -]([A-Za-zÀ-ž]{3})[A-Za-zÀ-ž]*\.?[ -](\d{2,4})$/u);
+  m = s.match(/^(\d{1,2})\.?[ -]+(?:de[ -]+)?([A-Za-zÀ-ž]{3})[A-Za-zÀ-ž]*\.?[ -]+(?:de[ -]+)?(\d{2,4})$/u);
   if (m && MONTHS[m[2].toLowerCase()]) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${MONTHS[m[2].toLowerCase()]}-${m[1].padStart(2, '0')}`;
   m = s.match(/^([A-Za-zÀ-ž]{3})[A-Za-zÀ-ž]*\.? (\d{1,2}),? (\d{4})$/u);
   if (m && MONTHS[m[1].toLowerCase()]) return `${m[3]}-${MONTHS[m[1].toLowerCase()]}-${m[2].padStart(2, '0')}`;
@@ -738,7 +784,7 @@ const STOP_WORDS = new Set([
   'incluye', 'incluido', 'fecha', 'factura', 'total', 'subtotal', 'vencimiento', 'debe', 'haber',
   'gracias', 'order', 'pedido', 'pago', 'cliente', 'pagar', 'importes', 'anterior', 'anteriores',
   'periodo', 'servicio', 'invoice', 'date', 'amount', 'desde', 'hasta', 'referencia', 'nif', 'cif',
-  'descripcion', 'cant', 'cantidad', 'precio', 'iva', 'neto', 'bruto', 'page', 'pagina',
+  'descripcion', 'cant', 'cantidad', 'precio', 'iva', 'igi', 'quota', 'impost', 'imposable', 'venciment', 'neto', 'bruto', 'page', 'pagina',
   'original', 'copia', 'duplicado', 'rectificada', 'rectificativa', 'ausstellungsdatum',
   'ursprüngliche', 'ursprungliche', 'zeitraum', 'leistungsempfänger', 'leistungserbringer',
   'echeance', 'facturation', 'rechnung', 'rechnungsdatum', 'falligkeit', 'fattura', 'scadenza',
@@ -844,19 +890,17 @@ export function guessHeader(t: string, filename?: string) {
   // 3. Patrones de número de factura en los 9 idiomas
   if (!invoiceNo) {
     const invoicePatterns = [
-      // Factura de venta / Abono de venta (con separador explícito o formato en mayúsculas)
+      // Patrones con etiqueta explícita de número (máxima prioridad)
+      /(?<!original\s+|rectificada\s+)(?:factura\s+n[º°o]\.?|factura\s+n[úu]mero|factura\s+n[úu]m\.?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
+      /(?<!original\s+|rectificada\s+)(?:n[úu]mero\s+(?:de\s+)?(?:la\s+)?factura|n[º°o]\.?\s+(?:de\s+)?(?:la\s+)?factura|n[úu]m\.?\s+(?:de\s+)?(?:la\s+)?factura)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
       /(?<!original\s+|rectificada\s+)(?:factura(?:\s+de\s+venta)?|abono(?:\s+de\s+venta)?)\s*[:#]\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
-      /(?<!original\s+|rectificada\s+)\bFACTURA\s+([A-Z0-9][A-Z0-9\-_\/.]{2,})\b/iu,
+      /(?<!original\s+|rectificada\s+)(?:factura\s*[:#]\s*)([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
       // Series típicas Business Central / ERP España (FV26-00167, AV26-0001, FC26-02888, AC26-00012)
       /\b((?:FV|AV|FC|AC|FA|AB)\d{2}-\d{4,6})\b/i,
       // FR / BE
       /(?<!d['’]origine\s+)(?:num[ée]ro\s+de\s+facture|n[º°o]\s+de\s+facture|facture\s+n[º°o]?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
       // IT
       /(?:numero\s+(?:della\s+)?fattura|fattura\s+n[º°o]?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
-      // ES
-      /(?<!original\s+|rectificada\s+)(?:n[úu]mero\s+(?:de\s+)?(?:la\s+)?factura|n[º°o]\.?\s+(?:de\s+)?(?:la\s+)?factura|n[úu]m\.?\s+(?:de\s+)?(?:la\s+)?factura)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
-      /(?<!original\s+|rectificada\s+)(?:factura\s+n[º°o]\.?|factura\s+n[úu]mero|factura\s+n[úu]m\.?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
-      /(?<!original\s+|rectificada\s+)(?:factura\s*[:#]\s*)([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
       // DE
       /(?<!urspr[üu]ngliche\s+|original\s+)(?:rechnungs?nummer|belegnummer|rechnung\s+nr\.?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
       // NL / BE
@@ -867,6 +911,8 @@ export function guessHeader(t: string, filename?: string) {
       /(?:[čc][íi]slo\s+faktury|faktura\s+[čc]\.?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
       // EN
       /(?<!original\s+)(?:invoice\s+(?:number|no\.?|#)|inv\s*#)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu,
+      // Factura suelta sin dos puntos (nunca si viene precedida de TOTAL)
+      /(?<!original\s+|rectificada\s+|total\s+)\bFACTURA\s+([A-Z0-9][A-Z0-9\-_\/.]{2,})\b/iu,
     ];
 
     for (const re of invoicePatterns) {
@@ -995,12 +1041,12 @@ function amounts(t: string): number[] {
   return out;
 }
 
-const RATES = [0.21, 0.10, 0.04, 0.19, 0.07, 0.20, 0.22, 0.081, 0.077, 0.05, 0.16];
+const RATES = [0.21, 0.10, 0.045, 0.04, 0.095, 0.025, 0.01, 0.19, 0.07, 0.20, 0.22, 0.081, 0.077, 0.05, 0.16];
 export const r2 = (v: number) => Math.round(v * 100) / 100;
 
 export function totals(t: string) {
-  const isReverseCharge = /odwrotna\s+op[łl]ata|omv[äa]nd\s+betalningsskyldighet|reverse\s+charge|inversi[óo]n\s+del\s+sujeto\s+pasivo|autoliquidation|steuerschuldnerschaft|verlegging|inversione\s+contabile|p[řr]enesen[íi]\s+da[nň]ov[eé]\s+povinnosti|art(?:[.]|\s+)(?:44|196)|2006\/112/iu.test(t);
-  const isTaxFree = isReverseCharge || /tax ?free|steuerfrei|exento|no sujeto|exon[eé]r[eé]|esente\s+da\s+iva|vrijgesteld|zwolnion[ey]|osvobozeno|0[.,]00\s*%/iu.test(t);
+  const isReverseCharge = /odwrotna\s+op[łl]ata|omv[äa]nd\s+betalningsskyldighet|reverse\s+charge|inversi[óo]n\s+del\s+sujeto\s+pasivo|inversi[óo]\s+del\s+subjecte\s+passiu|autoliquidation|steuerschuldnerschaft|verlegging|inversione\s+contabile|p[řr]enesen[íi]\s+da[nň]ov[eé]\s+povinnosti|art(?:[.]|\s+)(?:44|196)|2006\/112/iu.test(t);
+  const isTaxFree = isReverseCharge || /tax ?free|steuerfrei|exento|exempt|no\s+sujeto|no\s+subjecte|exempci[óo]|exon[eé]r[eé]|esente\s+da\s+iva|vrijgesteld|zwolnion[ey]|osvobozeno|0[.,]00\s*%/iu.test(t);
 
   let total: number | null = null;
   let net: number | null = null;
@@ -1021,9 +1067,9 @@ export function totals(t: string) {
     }
   }
 
-  // 0b. Tabla de desglose de impuestos estándar ERP español / europeo (BRUTO BASE % IVA IVA o BASE % IVA CUOTA)
+  // 0b. Tabla de desglose de impuestos estándar ERP español / andorrano / europeo (BRUTO BASE % IVA/IGI o BASE % IGI CUOTA)
   if (net == null || total == null) {
-    const taxTable4 = t.match(/BRUTO\s+BASE(?:\s+IMPONIBLE)?\s+%\s*(?:IVA|IGIC|TVA|VAT)?\s+(?:CUOTA\s+)?(?:IVA|IGIC|TVA|VAT)\s+([\d.,']+)\s+([\d.,']+)\s+([\d.,']+)\s+([\d.,']+)/i);
+    const taxTable4 = t.match(/BRUTO\s+BASE(?:\s+(?:IMPONIBLE|IMPOSABLE))?\s+%\s*(?:IVA|IGIC|IGI|I\.G\.I\.|TVA|VAT)?\s+(?:CUOTA|QUOTA)?\s*(?:IVA|IGIC|IGI|I\.G\.I\.|TVA|VAT)\s+([\d.,']+)\s+([\d.,']+)\s+([\d.,']+)\s+([\d.,']+)/i);
     if (taxTable4) {
       const b = parseAmount(taxTable4[2]);
       const v = parseAmount(taxTable4[4]);
@@ -1036,7 +1082,7 @@ export function totals(t: string) {
   }
 
   if (net == null || total == null) {
-    const taxTable3 = t.match(/(?:BASE\s+IMPONIBLE|BASE)\s+%\s*(?:IVA|IGIC|TVA|VAT)\s+(?:CUOTA\s+IVA|CUOTA)\s+([\d.,']+)\s+([\d.,']+)\s+([\d.,']+)/i);
+    const taxTable3 = t.match(/(?:BASE\s+IMPONIBLE|BASE\s+IMPOSABLE|BASE)\s+%\s*(?:IVA|IGIC|IGI|I\.G\.I\.|TVA|VAT)\s+(?:CUOTA\s+IVA|CUOTA\s+IGI|QUOTA\s+IGI|CUOTA|QUOTA)\s+([\d.,']+)\s+([\d.,']+)\s+([\d.,']+)/i);
     if (taxTable3) {
       const b = parseAmount(taxTable3[1]);
       const v = parseAmount(taxTable3[3]);
@@ -1069,8 +1115,8 @@ export function totals(t: string) {
       new RegExp(wbStart + String.raw`(?:[čc][áa]stka\s+faktury\s+k\s+[úu]hrad[ěe]|celkov[áa]\s+[čc][áa]stka(?:\s+k\s+[úu]hrad[ěe])?|celkem\s+k\s+[úu]hrad[ěe]|k\s+[úu]hrad[ěe]|celkem\s+s\s+dph|[čc][áa]stka\s+k\s+zaplacen[íi])` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Inglés
       new RegExp(wbStart + String.raw`(?:total\s+amount\s+due|invoice\s+amount\s+due|total\s+due|amount\s+due|total\s+payable|balance\s+due|grand\s+total)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
-      // Español
-      new RegExp(wbStart + String.raw`(?:importe\s+(?:de\s+la\s+)?factura\s+debido|importe\s+total(?:\s+debido)?|total\s+(?:factura|a\s+pagar|importe|documento))` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
+      // Español / Catalán / Andorrano
+      new RegExp(wbStart + String.raw`(?:importe\s+(?:de\s+la\s+)?factura\s+debido|import\s+total(?:\s+a\s+pagar)?|importe\s+total(?:\s+debido)?|total\s+(?:factura|a\s+pagar|importe|import|documento|document))` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Total con divisa al final (ej. recuadros de totales con datos bancarios interpuestos)
       new RegExp(wbStart + String.raw`(?:TOTAL|TOTAL\s+FACTURA|IMPORTE\s+TOTAL)\b[^\d€$£]{0,100}?(${numRe})\s*[$€£]`, 'iu'),
       // Genérico internacional
@@ -1087,12 +1133,13 @@ export function totals(t: string) {
     }
   }
 
-  // 2. Patrones explícitos de IVA (buscado antes del neto para asegurar cuadre aritmético)
+  // 2. Patrones explícitos de IVA / IGI (buscado antes del neto para asegurar cuadre aritmético)
   if (vat == null) {
     const VAT_PATTERNS = [
       new RegExp(wbStart + String.raw`(?:sous[-–—\u2011\u00AD_\s]*total\s+taxe|subtotale\s+imposta|steuer-zwischensumme|suma\s+cz[ęe][śs]ciowa\s+podatku|mezisou[čc]et\s+dan[ěe]|tax\s+subtotal)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
-      new RegExp(wbStart + String.raw`(?:vat|tva|iva|mwst|ust|btw|dph)\s*\(\s*\d+(?:[.,]\d+)?\s*%\s*\)(?:\s*-\s*[A-Z\s]+)?` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
-      new RegExp(wbStart + String.raw`(?:total\s+tax(?:\s+amount)?|total\s+tva|total\s+iva|cuota\s+iva|importe\s+iva|vat\s+amount|mwst\.?|ust\.?|btw-bedrag|[čc][áa]stka\s+dph|podatek\s+vat)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
+      new RegExp(wbStart + String.raw`(?:vat|tva|iva|igi|i\.g\.i\.|mwst|ust|btw|dph)\s*\(\s*\d+(?:[.,]\d+)?\s*%\s*\)(?:\s*-\s*[A-Z\s]+)?` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
+      new RegExp(wbStart + String.raw`(?:total\s+tax(?:\s+amount)?|total\s+tva|total\s+iva|total\s+igi|cuota\s+iva|cuota\s+igi|quota\s+igi|quota\s+total\s+igi|import\s+igi|importe\s+iva|importe\s+igi|impost\s+general\s+indirecte|vat\s+amount|mwst\.?|ust\.?|btw-bedrag|[čc][áa]stka\s+dph|podatek\s+vat)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
+      new RegExp(wbStart + String.raw`(?:quota|cuota|import|importe)?\s*(?:igi|i\.g\.i\.)\s*(?:(?:general|redu[iï]t|reducido|especial|incrementat|incrementado|superredu[iï]t)?\s*(?:4[.,]5|1|2[.,]5|9[.,]5|0)\s*%)?\s*[:.]?\s*(${numRe})(?:EUR|[$€£]|\s|$)`, 'iu'),
     ];
 
     for (const p of VAT_PATTERNS) {
@@ -1104,7 +1151,7 @@ export function totals(t: string) {
     }
   }
 
-  // 3. Patrones explícitos de Subtotal / Base Imponible (prioridad a Subtotal / Sous-total sobre líneas parciales)
+  // 3. Patrones explícitos de Subtotal / Base Imponible / Base Imposable
   if (net == null) {
     const NET_PATTERNS = [
       // Francés / Belga (Sous-total con cualquier variante de guión o espacio)
@@ -1119,8 +1166,8 @@ export function totals(t: string) {
       new RegExp(wbStart + String.raw`(?:suma\s+cz[ęe][śs]ciowa|warto[sś][ćc]\s+netto|razem\s+netto|podstawa\s+opodatkowania)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Checo
       new RegExp(wbStart + String.raw`(?:mezisou[čc]et|z[áa]klad\s+dan[ěe]|[čc][áa]stka\s+bez\s+dph|celkem\s+bez\s+dph)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
-      // Inglés / Español / Genérico
-      new RegExp(wbStart + String.raw`(?:sub[-–—\u2011\u00AD_\s]*total|subtotal|base\s+imponible|net\s+amount|taxable\s+amount|total\s+neto|subtotal\s+neto|importe\s+base|delsumma)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
+      // Inglés / Español / Catalán / Andorrano / Genérico
+      new RegExp(wbStart + String.raw`(?:sub[-–—\u2011\u00AD_\s]*total|subtotal|base\s+imponible|base\s+imposable|base\s+igi|total\s+base|import\s+net|net\s+amount|taxable\s+amount|total\s+neto|subtotal\s+neto|importe\s+base|import\s+base|delsumma)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
     ];
 
     for (const p of NET_PATTERNS) {
@@ -1225,16 +1272,26 @@ export function propose(
     (isReverseCharge || (isEuVendor && (!absVat || absVat === 0))) && (!absVat || absVat === 0)
   );
 
-  let defaultTaxCode = 'IVA21';
+  const isIgiDoc = /\b(igi|i\.g\.i\.|impost\s+general\s+indirecte|andorra|principat)\b/iu.test(t);
+
+  let defaultTaxCode = isIgiDoc ? 'IGI4.5' : 'IVA21';
   if (reverseChargeEffective) {
-    defaultTaxCode = 'IVA21'; // En Business Central se asigna IVA21 y la matriz UE aplica inversión del sujeto pasivo (0% en factura)
+    defaultTaxCode = isIgiDoc ? 'EXENTO' : 'IVA21'; // En Business Central se asigna IVA21 / EXENTO
   } else if (absNet != null && absVat != null && absNet > 0) {
-    const r = Math.round((absVat / absNet) * 100);
+    const r = Math.round((absVat / absNet) * 1000) / 10;
     if (r >= 18 && r <= 25) defaultTaxCode = 'IVA21';
-    else if (r >= 8 && r <= 15) defaultTaxCode = 'IVA10';
-    else if (r >= 3 && r <= 6) defaultTaxCode = 'IVA4';
+    else if (r >= 8 && r <= 15) defaultTaxCode = isIgiDoc && r >= 8.5 && r <= 10.5 ? 'IGI9.5' : 'IVA10';
+    else if (r >= 4.1 && r <= 4.9) defaultTaxCode = 'IGI4.5';
+    else if (r >= 3 && r < 4.1) defaultTaxCode = 'IVA4';
+    else if (r >= 5 && r <= 6) defaultTaxCode = 'IVA5';
+    else if (r >= 2.0 && r <= 3.0) defaultTaxCode = 'IGI2.5';
+    else if (r >= 0.8 && r <= 1.5) defaultTaxCode = 'IGI1';
+    else if (r >= 8.5 && r <= 10.5) defaultTaxCode = 'IGI9.5';
     else if (absVat === 0) defaultTaxCode = 'EXENTO';
+    else if (isIgiDoc) defaultTaxCode = 'IGI4.5';
   }
+
+  const defaultVatRate = isIgiDoc ? 0.045 : 0.21;
 
   let effectiveNet = absNet;
   if (effectiveNet == null && absTotal != null && (reverseChargeEffective || !absVat || absVat === 0)) {
@@ -1258,7 +1315,7 @@ export function propose(
       if (lines.length === 1) {
         lines[0].quantity = 1;
         lines[0].unitCost = effectiveNet;
-        lines[0].vatAmount = reverseChargeEffective ? 0 : (absVat != null ? absVat : r2(effectiveNet * 0.21));
+        lines[0].vatAmount = reverseChargeEffective ? 0 : (absVat != null ? absVat : r2(effectiveNet * defaultVatRate));
       } else {
         const sum = lines.reduce((a, l) => a + Math.abs(l.quantity) * Math.abs(l.unitCost), 0) || 1;
         lines.forEach(l => {
@@ -1266,7 +1323,7 @@ export function propose(
           const prevCost = Math.abs(l.unitCost);
           l.quantity = qty;
           l.unitCost = r2((effectiveNet * (qty * prevCost)) / sum / qty);
-          l.vatAmount = reverseChargeEffective ? 0 : (absVat != null ? r2((absVat * (qty * l.unitCost)) / effectiveNet) : r2(l.unitCost * 0.21));
+          l.vatAmount = reverseChargeEffective ? 0 : (absVat != null ? r2((absVat * (qty * l.unitCost)) / effectiveNet) : r2(l.unitCost * defaultVatRate));
         });
       }
     }
@@ -1280,7 +1337,7 @@ export function propose(
       quantity: 1,
       unitCost: effectiveNet || 0,
       taxCode: defaultTaxCode,
-      vatAmount: reverseChargeEffective ? 0 : (absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * 0.21) : 0)),
+      vatAmount: reverseChargeEffective ? 0 : (absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * defaultVatRate) : 0)),
     }];
   }
 
@@ -1299,7 +1356,7 @@ export function propose(
       quantity: 1,
       unitCost: effectiveNet || 0,
       taxCode: defaultTaxCode,
-      vatAmount: reverseChargeEffective ? 0 : (absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * 0.21) : 0)),
+      vatAmount: reverseChargeEffective ? 0 : (absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * defaultVatRate) : 0)),
     }];
   }
 
@@ -1339,6 +1396,7 @@ export function propose(
     lines: lines.map(l => ({ ...l, quantity: Math.abs(l.quantity), unitCost: Math.abs(l.unitCost), vatAmount: l.vatAmount != null ? Math.abs(l.vatAmount) : undefined })),
     comment,
     isReverseCharge: reverseChargeEffective,
+    isIgi: isIgiDoc,
   };
 }
 

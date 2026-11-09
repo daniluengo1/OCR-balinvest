@@ -18,6 +18,7 @@ type Suggestion = {
   documentType: string; invoiceNo: string; invoiceDate: string; postingDate: string; dueDate: string; postingDescription: string;
   currency: string; net: number | null; vat: number | null; total: number | null; lines: Line[]; comment: string;
   isReverseCharge?: boolean;
+  isIgi?: boolean;
   postingDateAdjusted?: boolean;
   postingDateReason?: string | null;
 };
@@ -100,6 +101,10 @@ export default function OcrPage() {
     { code: 'IVA10', name: 'IVA 10%', rate: 10 },
     { code: 'IVA4', name: 'IVA 4%', rate: 4 },
     { code: 'IVA5', name: 'IVA 5%', rate: 5 },
+    { code: 'IGI4.5', name: 'IGI General 4.5%', rate: 4.5 },
+    { code: 'IGI1', name: 'IGI Reduït 1%', rate: 1 },
+    { code: 'IGI2.5', name: 'IGI Especial 2.5%', rate: 2.5 },
+    { code: 'IGI9.5', name: 'IGI Incrementat 9.5%', rate: 9.5 },
     { code: 'EXENTO', name: 'Exento (0%)', rate: 0 },
     { code: 'NO SUJETO', name: 'No sujeto (0%)', rate: 0 },
   ]);
@@ -657,7 +662,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
         </span>
         {s && (
           <span className="text-gray-700 bg-gray-50 border border-gray-200 px-2 py-1 rounded-md text-xs whitespace-nowrap">
-            PDF: neto <b>{fmt(s.net)}</b> · IVA {fmt(s.vat)} · total <b className="text-gray-900">{fmt(s.total)} {s.currency || d.currency}</b>
+            PDF: neto <b>{fmt(s.net)}</b> · {s.isIgi ? 'IGI' : 'IVA'} {fmt(s.vat)} · total <b className="text-gray-900">{fmt(s.total)} {s.currency || d.currency}</b>
           </span>
         )}
         <button onClick={onRemove} title="Quitar de la lista (no se envía a BC)" className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-red-50">
@@ -676,13 +681,20 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   const diffNet = s?.net != null ? Math.round((sumNet - s.net) * 100) / 100 : null;
   const diffTotal = s?.total != null ? Math.round((sumTotal - s.total) * 100) / 100 : null;
 
+  const isIgi = Boolean(
+    s?.isIgi ||
+    f.lines.some(l => l.taxCode?.toUpperCase().includes('IGI')) ||
+    (taxGroups.some(tg => tg.code.toUpperCase().includes('IGI')) && !taxGroups.some(tg => tg.code.toUpperCase().includes('IVA')))
+  );
+  const taxLabel = isIgi ? 'IGI' : 'IVA';
+
   const updateVat = (i: number, qtyStr: string, costStr: string, taxCode: string) => {
     if (s?.isReverseCharge) {
       setLine(i, 'vatAmount', '0,00');
       return;
     }
     const tg = taxGroups.find(t => t.code === taxCode);
-    const rate = tg ? tg.rate : (taxCode === 'IVA21' ? 21 : taxCode === 'IVA10' ? 10 : taxCode === 'IVA4' ? 4 : taxCode === 'IVA5' ? 5 : 0);
+    const rate = tg ? tg.rate : (taxCode === 'IVA21' ? 21 : taxCode === 'IVA10' ? 10 : taxCode === 'IVA4' ? 4 : taxCode === 'IVA5' ? 5 : taxCode === 'IGI4.5' ? 4.5 : taxCode === 'IGI1' ? 1 : taxCode === 'IGI2.5' ? 2.5 : taxCode === 'IGI9.5' ? 9.5 : 0);
     const net = toNum(qtyStr) * toNum(costStr);
     const computedVat = Math.round(net * (rate / 100) * 100) / 100;
     setLine(i, 'vatAmount', toText(computedVat));
@@ -785,14 +797,14 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                   <th className="p-2 text-right w-24">Coste unit. ({s?.currency || d.currency || d.vendor?.currency || 'EUR'})</th>
                   <th className="p-2 text-right w-20">Neto línea</th>
                   <th className="p-2 text-left w-32">
-                    Grupo IVA
+                    Grupo {taxLabel}
                     {s?.isReverseCharge && (
                       <span className="ml-1 inline-block text-[10px] normal-case text-indigo-700 bg-indigo-50 border border-indigo-200 px-1 py-0.5 rounded font-normal">
                         Revertido (0%)
                       </span>
                     )}
                   </th>
-                  <th className="p-2 text-right w-24">Importe IVA</th>
+                  <th className="p-2 text-right w-24">Importe {taxLabel}</th>
                   <th className="p-2 w-8" />
                 </tr>
               </thead>
@@ -893,9 +905,9 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                     {fmt(sumNet)}
                   </td>
                   <td className="p-2 text-left uppercase text-gray-500 font-bold text-[11px]">
-                    Total IVA:
+                    Total {taxLabel}:
                   </td>
-                  <td className="p-2 text-right tabular-nums whitespace-nowrap text-indigo-700 font-bold" title="Total IVA">
+                  <td className="p-2 text-right tabular-nums whitespace-nowrap text-indigo-700 font-bold" title={`Total ${taxLabel}`}>
                     {fmt(sumVat)}
                   </td>
                   <td />
@@ -911,7 +923,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
         }`}>
           <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
             <span>Neto líneas: <b className="font-mono text-gray-900">{fmt(sumNet)}</b></span>
-            <span>+ IVA líneas: <b className={`font-mono ${isCredit ? 'text-emerald-700' : 'text-indigo-700'}`}>{fmt(sumVat)}</b></span>
+            <span>+ {taxLabel} líneas: <b className={`font-mono ${isCredit ? 'text-emerald-700' : 'text-indigo-700'}`}>{fmt(sumVat)}</b></span>
             <span className="text-sm font-bold text-gray-900">
               = Total {isCredit ? 'Abono' : 'Factura'}: <b className="font-mono text-base text-gray-900">{fmt(sumTotal)}</b> {s?.currency || d.currency || d.vendor?.currency || 'EUR'}
             </span>

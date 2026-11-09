@@ -67,6 +67,7 @@ export type OcrSuggestion = {
   lines: OcrLine[];
   comment?: string;
   isReverseCharge?: boolean;
+  isIgi?: boolean;
   postingDateAdjusted?: boolean;
   postingDateReason?: string;
 };
@@ -382,15 +383,19 @@ export async function customerHistory(ctx: BcContext, customerNo: string) {
           const salesEntries = gleRes.filter((e: any) =>
             e.creditAmount > 0 && (e.accountNumber.startsWith('7') || (!e.accountNumber.startsWith('4') && !e.accountNumber.startsWith('3')))
           );
-          const taxEntry = gleRes.find((e: any) => e.creditAmount > 0 && e.accountNumber.startsWith('477'));
+          const taxEntry = gleRes.find((e: any) => e.creditAmount > 0 && (e.accountNumber.startsWith('477') || e.accountNumber.startsWith('472')));
           const net = salesEntries.reduce((s: number, e: any) => s + (e.creditAmount || 0), 0);
           const vat = taxEntry ? Math.round(taxEntry.creditAmount * 100) / 100 : 0;
           let vatGroup = 'IVA21';
           if (net > 0 && vat > 0) {
-            const r = Math.round((vat / net) * 100);
+            const r = Math.round((vat / net) * 1000) / 10;
             if (r >= 18 && r <= 25) vatGroup = 'IVA21';
             else if (r >= 8 && r <= 15) vatGroup = 'IVA10';
-            else if (r >= 3 && r <= 6) vatGroup = 'IVA4';
+            else if (r >= 4.1 && r <= 4.9) vatGroup = 'IGI4.5';
+            else if (r >= 3 && r < 4.1) vatGroup = 'IVA4';
+            else if (r >= 2.0 && r <= 3.0) vatGroup = 'IGI2.5';
+            else if (r >= 0.8 && r <= 1.5) vatGroup = 'IGI1';
+            else if (r >= 8.5 && r <= 10.5) vatGroup = 'IGI9.5';
           } else if (vat === 0) {
             vatGroup = 'EXENTO';
           }
@@ -398,7 +403,7 @@ export async function customerHistory(ctx: BcContext, customerNo: string) {
           if (salesEntries.length > 0) {
             lines = salesEntries.map((e: any) => {
               const price = Math.round(e.creditAmount * 100) / 100;
-              const rate = vatGroup === 'IVA21' ? 0.21 : vatGroup === 'IVA10' ? 0.10 : vatGroup === 'IVA4' ? 0.04 : 0;
+              const rate = vatGroup === 'IVA21' ? 0.21 : vatGroup === 'IVA10' ? 0.10 : vatGroup === 'IVA4' ? 0.04 : vatGroup === 'IGI4.5' ? 0.045 : vatGroup === 'IGI1' ? 0.01 : vatGroup === 'IGI2.5' ? 0.025 : vatGroup === 'IGI9.5' ? 0.095 : 0;
               const accName = accMap.get(e.accountNumber);
               return {
                 lineType: 'Account',
@@ -501,15 +506,25 @@ export function proposeSales(
   );
   const isZeroVat = absVat === 0 || reverseChargeEffective;
 
-  let defaultTaxCode = 'IVA21';
+  const isIgiDoc = /\b(igi|i\.g\.i\.|impost\s+general\s+indirecte|andorra|principat)\b/iu.test(t);
+
+  let defaultTaxCode = isIgiDoc ? 'IGI4.5' : 'IVA21';
   if (isZeroVat) {
     defaultTaxCode = 'EXENTO';
   } else if (absNet != null && absVat != null && absNet > 0) {
-    const r = Math.round((absVat / absNet) * 100);
+    const r = Math.round((absVat / absNet) * 1000) / 10;
     if (r >= 18 && r <= 25) defaultTaxCode = 'IVA21';
-    else if (r >= 8 && r <= 15) defaultTaxCode = 'IVA10';
-    else if (r >= 3 && r <= 6) defaultTaxCode = 'IVA4';
+    else if (r >= 8 && r <= 15) defaultTaxCode = isIgiDoc && r >= 8.5 && r <= 10.5 ? 'IGI9.5' : 'IVA10';
+    else if (r >= 4.1 && r <= 4.9) defaultTaxCode = 'IGI4.5';
+    else if (r >= 3 && r < 4.1) defaultTaxCode = 'IVA4';
+    else if (r >= 5 && r <= 6) defaultTaxCode = 'IVA5';
+    else if (r >= 2.0 && r <= 3.0) defaultTaxCode = 'IGI2.5';
+    else if (r >= 0.8 && r <= 1.5) defaultTaxCode = 'IGI1';
+    else if (r >= 8.5 && r <= 10.5) defaultTaxCode = 'IGI9.5';
+    else if (isIgiDoc) defaultTaxCode = 'IGI4.5';
   }
+
+  const defaultVatRate = isIgiDoc ? 0.045 : 0.21;
 
   let effectiveNet = absNet;
   if (effectiveNet == null && absTotal != null && isZeroVat) {
@@ -538,7 +553,7 @@ export function proposeSales(
       if (lines.length === 1) {
         lines[0].quantity = 1;
         lines[0].unitCost = effectiveNet;
-        lines[0].vatAmount = isZeroVat ? 0 : (absVat != null ? absVat : r2(effectiveNet * 0.21));
+        lines[0].vatAmount = isZeroVat ? 0 : (absVat != null ? absVat : r2(effectiveNet * defaultVatRate));
       } else {
         const sum = lines.reduce((a, l) => a + Math.abs(l.quantity) * Math.abs(l.unitCost), 0) || 1;
         lines.forEach(l => {
@@ -546,7 +561,7 @@ export function proposeSales(
           const prevPrice = Math.abs(l.unitCost);
           l.quantity = qty;
           l.unitCost = r2((effectiveNet * (qty * prevPrice)) / sum / qty);
-          l.vatAmount = isZeroVat ? 0 : (absVat != null ? r2((absVat * (qty * l.unitCost)) / effectiveNet) : r2(l.unitCost * 0.21));
+          l.vatAmount = isZeroVat ? 0 : (absVat != null ? r2((absVat * (qty * l.unitCost)) / effectiveNet) : r2(l.unitCost * defaultVatRate));
         });
       }
     }
@@ -560,7 +575,7 @@ export function proposeSales(
       quantity: 1,
       unitCost: effectiveNet || 0,
       taxCode: defaultTaxCode,
-      vatAmount: isZeroVat ? 0 : (absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * 0.21) : 0)),
+      vatAmount: isZeroVat ? 0 : (absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * defaultVatRate) : 0)),
     }];
   }
 
@@ -595,6 +610,7 @@ export function proposeSales(
     lines,
     comment,
     isReverseCharge: reverseChargeEffective,
+    isIgi: isIgiDoc,
   };
 }
 
