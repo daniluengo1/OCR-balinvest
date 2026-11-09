@@ -1,6 +1,9 @@
 /**
- * Módulo de Caza y Conciliación de Albaranes de Compra con Facturas (OCR)
- * Totalmente desacoplado para uso independiente.
+ * Módulo de Caza y Conciliación de Albaranes y Pedidos de Compra con Facturas (OCR)
+ * Soporta casación directa por:
+ * 1. Nº de albarán interno de BC (Document No.)
+ * 2. Nº de albarán del proveedor (Vendor Shipment No.)
+ * 3. Nº de pedido de compra del cliente (Order No. / Pedido Cliente / Su Pedido)
  */
 
 export interface PendingReceiptLine {
@@ -10,6 +13,7 @@ export interface PendingReceiptLine {
   vendorNo: string;
   orderNo?: string;
   vendorShipmentNo?: string;
+  yourReference?: string;
   itemType: string;
   itemNo: string;
   description: string;
@@ -26,11 +30,13 @@ export interface ReceiptMatchResult {
   isMatch: boolean;
   status: 'EXACT_MATCH' | 'AMOUNT_MISMATCH' | 'NOT_FOUND' | 'PARTIAL_MATCH';
   detectedReceiptNumbers: string[];
+  detectedOrderNumbers: string[];
   matchedReceiptLines: PendingReceiptLine[];
   invoiceExpectedNet: number;
   receiptsTotalNet: number;
   difference: number;
   tolerance: number;
+  matchedVia: 'RECEIPT' | 'ORDER' | 'BOTH' | 'NONE';
   message: string;
 }
 
@@ -44,29 +50,30 @@ export function extractDeliveryNoteReferences(text: string): string[] {
 
   // Patrones frecuentes de albarán en facturas españolas e internacionales
   const patterns = [
-    /(?:albar[áa]n(?:es)?|alb\.?|n[ºo]\.?\s*alb\.?|ref\.?\s*alb\.?|nota\s+de\s+entrega|delivery\s*note|d\.?n\.?)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,20})/gi,
-    /(?:su\s+albar[áa]n|vuestro\s+albar[áa]n|n\/\s*albar[áa]n)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,20})/gi,
-    /(?:seg[úu]n\s+albar[áa]n|s\/\s*alb\.?)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,20})/gi,
+    /(?:albar[áa]n(?:es)?|alb\.?|n[ºo]\.?\s*alb\.?|ref\.?\s*alb\.?|nota\s+de\s+entrega|delivery\s*note|d\.?n\.?)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,25})/gi,
+    /(?:su\s+albar[áa]n|vuestro\s+albar[áa]n|n\/\s*albar[áa]n)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,25})/gi,
+    /(?:seg[úu]n\s+albar[áa]n|s\/\s*alb\.?)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,25})/gi,
+    /(?:packing\s*list|despacho|remisi[oó]n)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,25})/gi,
   ];
 
   for (const regex of patterns) {
     let match;
     while ((match = regex.exec(text)) !== null) {
       const candidate = match[1]?.trim();
-      if (candidate && candidate.length >= 3 && !/^(de|del|fecha|para|cliente|total|iva)$/i.test(candidate)) {
+      if (candidate && candidate.length >= 3 && !/^(de|del|fecha|para|cliente|total|iva|pago|vencimiento)$/i.test(candidate)) {
         found.add(candidate.toUpperCase());
       }
     }
   }
 
   // Búsqueda de listas de albaranes separados por comas o barras (ej. "Albaranes: 261018, 261019, 261020")
-  const multiPattern = /(?:albaranes|albs\.?)\s*[:#.-]?\s*([0-9A-Z\s,/-]{4,60})/gi;
+  const multiPattern = /(?:albaranes|albs\.?)\s*[:#.-]?\s*([0-9A-Z\s,/-]{4,80})/gi;
   let multiMatch;
   while ((multiMatch = multiPattern.exec(text)) !== null) {
     const rawList = multiMatch[1] || '';
     const parts = rawList.split(/[,;\s]+/).map(p => p.trim().toUpperCase());
     for (const p of parts) {
-      if (/^[A-Z0-9-]{3,15}$/.test(p) && !/^(Y|E|CON|DEL|DE|PAG)$/i.test(p)) {
+      if (/^[A-Z0-9-]{3,20}$/.test(p) && !/^(Y|E|CON|DEL|DE|PAG|FECHA)$/i.test(p)) {
         found.add(p);
       }
     }
@@ -76,51 +83,116 @@ export function extractDeliveryNoteReferences(text: string): string[] {
 }
 
 /**
- * 2. Valida la coincidencia entre los albaranes encontrados en BC y los importes de la factura
+ * 2. Extrae posibles números de pedido de compra (Order No. / Pedido Cliente / Su Pedido) del texto OCR
+ * Ejemplo: "Pedido Cliente: PC-12282", "Su Pedido: PO-9921", "Nº Pedido: PC-1234"
+ */
+export function extractOrderReferences(text: string): string[] {
+  if (!text) return [];
+
+  const found = new Set<string>();
+
+  const patterns = [
+    /(?:pedido\s+cliente|su\s+pedido|vuestro\s+pedido|n\/\s*pedido|n[ºo]\.?\s*pedido|ref\.?\s*pedido|pedido\s*compra|pedido\s*de\s*compra)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,25})/gi,
+    /(?:purchase\s*order|customer\s*order|your\s*order|order\s*ref(?:erence)?|p\.?o\.?\s*(?:no\.?|#)?)\s*[:#.-]?\s*([A-Za-z0-9\/-]{3,25})/gi,
+    /\b(PC[-/]?\d{3,8})\b/gi, // Formato específico común de Pedidos de Compra (ej. PC-12282)
+    /\b(OC[-/]?\d{3,8})\b/gi, // Orden de Compra
+  ];
+
+  for (const regex of patterns) {
+    let match;
+    while ((match = regex.exec(text)) !== null) {
+      const candidate = match[1]?.trim();
+      if (candidate && candidate.length >= 3 && !/^(de|del|fecha|para|cliente|total|iva|web|b2b)$/i.test(candidate)) {
+        found.add(candidate.toUpperCase());
+      }
+    }
+  }
+
+  return Array.from(found);
+}
+
+/**
+ * 3. Valida la coincidencia entre los albaranes/pedidos encontrados en BC y los importes de la factura
  */
 export function validateReceiptsWithInvoice(
   invoiceExpectedNet: number,
-  detectedNumbers: string[],
+  detectedReceipts: string[],
   pendingLines: PendingReceiptLine[],
-  tolerance = 0.05
+  tolerance = 0.05,
+  detectedOrders: string[] = []
 ): ReceiptMatchResult {
   const norm = (s: string) => s.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   const stripZeros = (s: string) => norm(s).replace(/^0+/, '');
 
-  const detectedNorms = new Set(detectedNumbers.map(norm));
-  const detectedNoZeros = new Set(detectedNumbers.map(stripZeros).filter(Boolean));
+  const receiptNorms = new Set(detectedReceipts.map(norm));
+  const receiptNoZeros = new Set(detectedReceipts.map(stripZeros).filter(Boolean));
 
-  // Filtrar líneas de albarán que coincidan con los números detectados (por nº albarán de BC o nº albarán de proveedor)
+  const orderNorms = new Set(detectedOrders.map(norm));
+  const orderNoZeros = new Set(detectedOrders.map(stripZeros).filter(Boolean));
+
+  let matchedViaReceipt = false;
+  let matchedViaOrder = false;
+
+  // Filtrar líneas de albarán pendientes que coincidan por:
+  // 1. Nº de albarán del proveedor (Vendor Shipment No.)
+  // 2. Nº de documento de albarán interno de BC (Document No.)
+  // 3. Nº de pedido de compra del cliente (Order No.)
   const matchedLines = pendingLines.filter(line => {
+    if (line.qtyPendingInvoice <= 0) return false;
+
     const docNorm = line.receiptNo ? norm(line.receiptNo) : '';
     const docNoZero = docNorm ? stripZeros(docNorm) : '';
 
     const shipNorm = line.vendorShipmentNo ? norm(line.vendorShipmentNo) : '';
     const shipNoZero = shipNorm ? stripZeros(shipNorm) : '';
 
-    const matchShip = (shipNorm && detectedNorms.has(shipNorm)) || (shipNoZero && detectedNoZeros.has(shipNoZero));
-    const matchDoc = (docNorm && detectedNorms.has(docNorm)) || (docNoZero && detectedNoZeros.has(docNoZero));
+    const orderNorm = line.orderNo ? norm(line.orderNo) : '';
+    const orderNoZero = orderNorm ? stripZeros(orderNorm) : '';
 
-    return (matchShip || matchDoc) && line.qtyPendingInvoice > 0;
+    const matchShip = (shipNorm && receiptNorms.has(shipNorm)) || (shipNoZero && receiptNoZeros.has(shipNoZero));
+    const matchDoc = (docNorm && receiptNorms.has(docNorm)) || (docNoZero && receiptNoZeros.has(docNoZero));
+    const matchOrder = (orderNorm && (orderNorms.has(orderNorm) || receiptNorms.has(orderNorm))) ||
+                       (orderNoZero && (orderNoZeros.has(orderNoZero) || receiptNoZeros.has(orderNoZero)));
+
+    if (matchShip || matchDoc) matchedViaReceipt = true;
+    if (matchOrder) matchedViaOrder = true;
+
+    return matchShip || matchDoc || matchOrder;
   });
 
+  const matchedVia = matchedViaReceipt && matchedViaOrder
+    ? 'BOTH'
+    : matchedViaOrder
+    ? 'ORDER'
+    : matchedViaReceipt
+    ? 'RECEIPT'
+    : 'NONE';
+
   if (matchedLines.length === 0) {
+    const hasDetected = detectedReceipts.length > 0 || detectedOrders.length > 0;
+    const detectedSummary = [
+      ...detectedReceipts.map(r => `Albarán ${r}`),
+      ...detectedOrders.map(o => `Pedido ${o}`),
+    ].join(', ');
+
     return {
       isMatch: false,
       status: 'NOT_FOUND',
-      detectedReceiptNumbers: detectedNumbers,
+      detectedReceiptNumbers: detectedReceipts,
+      detectedOrderNumbers: detectedOrders,
       matchedReceiptLines: [],
       invoiceExpectedNet,
       receiptsTotalNet: 0,
       difference: invoiceExpectedNet,
       tolerance,
-      message: detectedNumbers.length > 0
-        ? `Se detectaron números de albarán (${detectedNumbers.join(', ')}), pero no se encontraron líneas pendientes de facturar en Business Central.`
-        : 'No se detectaron referencias de albarán en la factura.',
+      matchedVia: 'NONE',
+      message: hasDetected
+        ? `Se detectaron referencias (${detectedSummary}), pero no se encontraron líneas de albarán pendientes de facturar en Business Central.`
+        : 'No se detectaron números de albarán ni de pedido en la factura.',
     };
   }
 
-  // Sumar importe total neto de las líneas de albarán encontradas
+  // Sumar importe total neto de las líneas encontradas
   const receiptsTotalNet = Math.round(
     matchedLines.reduce((acc, l) => acc + (l.linePendingAmount || (l.qtyPendingInvoice * l.directUnitCost)), 0) * 100
   ) / 100;
@@ -128,23 +200,38 @@ export function validateReceiptsWithInvoice(
   const difference = Math.round(Math.abs(receiptsTotalNet - invoiceExpectedNet) * 100) / 100;
   const isMatch = difference <= tolerance;
 
+  // Lista de albaranes únicos identificados
+  const distinctReceipts = Array.from(new Set(matchedLines.map(l => l.receiptNo).filter(Boolean)));
+  const distinctOrders = Array.from(new Set(matchedLines.map(l => l.orderNo).filter(Boolean)));
+
+  let msg = '';
+  if (isMatch) {
+    if (matchedVia === 'ORDER') {
+      msg = `✅ Coincidencia exacta por Pedido de Compra (${distinctOrders.join(', ')}): Se encontraron los albaranes (${distinctReceipts.join(', ')}) por un total de ${receiptsTotalNet} € (coincide con la factura). Listo para liquidar.`;
+    } else {
+      msg = `✅ Coincidencia exacta de albaranes: El importe (${receiptsTotalNet} €) coincide con la factura (${invoiceExpectedNet} €). Listo para facturar.`;
+    }
+  } else {
+    msg = `⚠️ Diferencia de importes: El total de los albaranes (${receiptsTotalNet} €) difiere del neto de la factura (${invoiceExpectedNet} €) en ${difference} €. Revisa las líneas antes de liquidar.`;
+  }
+
   return {
     isMatch,
     status: isMatch ? 'EXACT_MATCH' : 'AMOUNT_MISMATCH',
-    detectedReceiptNumbers: detectedNumbers,
+    detectedReceiptNumbers: detectedReceipts,
+    detectedOrderNumbers: detectedOrders,
     matchedReceiptLines: matchedLines,
     invoiceExpectedNet,
     receiptsTotalNet,
     difference,
     tolerance,
-    message: isMatch
-      ? `✅ Coincidencia exacta: El importe de los albaranes (${receiptsTotalNet} €) coincide con el importe de la factura (${invoiceExpectedNet} €). Listo para facturar.`
-      : `⚠️ Diferencia de importes: El total de los albaranes (${receiptsTotalNet} €) difiere del neto de la factura (${invoiceExpectedNet} €) en ${difference} €. Revisa antes de facturar.`,
+    matchedVia,
+    message: msg,
   };
 }
 
 /**
- * 3. Invoca la acción de Business Central para generar la factura desde los albaranes seleccionados
+ * 4. Invoca la acción de Business Central para generar la factura desde los albaranes seleccionados
  */
 export async function createInvoiceFromReceiptsBC(
   apiBaseUrl: string,

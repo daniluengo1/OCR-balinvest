@@ -3,6 +3,7 @@ import { cookies } from 'next/headers';
 import { getBcContext, getEffectiveBcConfig } from '@/lib/bcClient';
 import {
   extractDeliveryNoteReferences,
+  extractOrderReferences,
   validateReceiptsWithInvoice,
   createInvoiceFromReceiptsBC,
   PendingReceiptLine,
@@ -81,11 +82,12 @@ export async function GET(req: Request) {
       extensionInstalled = false;
     }
 
-    // Extraer referencias de albarán del texto OCR
+    // Extraer referencias de albarán y de pedido de compra del texto OCR
     const detectedNumbers = extractDeliveryNoteReferences(text);
+    const detectedOrders = extractOrderReferences(text);
 
-    // Validar coincidencia de importes y albaranes
-    const validation = validateReceiptsWithInvoice(invoiceNet, detectedNumbers, pendingLines);
+    // Validar coincidencia de importes y albaranes / pedidos
+    const validation = validateReceiptsWithInvoice(invoiceNet, detectedNumbers, pendingLines, 0.05, detectedOrders);
 
     return NextResponse.json({
       ok: true,
@@ -93,6 +95,7 @@ export async function GET(req: Request) {
       vendorNo,
       invoiceNet,
       detectedNumbers,
+      detectedOrders,
       matchedCount: validation.matchedReceiptLines.length,
       allPendingReceipts: pendingLines,
       validation,
