@@ -1201,7 +1201,7 @@ export function totals(t: string) {
       // Checo
       new RegExp(wbStart + String.raw`(?:mezisou[čc]et|z[áa]klad\s+dan[ěe]|[čc][áa]stka\s+bez\s+dph|celkem\s+bez\s+dph)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Inglés / Español / Catalán / Andorrano / Genérico
-      new RegExp(wbStart + String.raw`(?:sub[-–—\u2011\u00AD_\s]*total|subtotal|base\s+imponible|base\s+imposable|base\s+igi|total\s+base|import\s+net|net\s+amount|taxable\s+amount|total\s+neto|subtotal\s+neto|importe\s+base|import\s+base|delsumma)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
+      new RegExp(wbStart + String.raw`(?:sub[-–—\u2011\u00AD_\s]*total|subtotal|base\s+imponible|base\s+imposable|base\s+igi|total\s+base|import\s+net|net\s+amount|taxable\s+amount|total\s+neto|subtotal\s+neto|importe\s+base|import\s+base|delsumma|net\s+price|precio\s+neto|neto)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
     ];
 
     for (const p of NET_PATTERNS) {
@@ -1213,7 +1213,14 @@ export function totals(t: string) {
     }
   }
 
-  // Coherencia para operaciones con inversión de sujeto pasivo o exentas (Reverse charge / 0% IVA)
+  
+  if (net == null) {
+    const bsMatch = t.match(/\\bnet\\s*price\\s*[:.]?\\s*([\\d.,']+)/i) || t.match(/\\bNeto\\b[^\\d\\n]*\\n?\\s*([\\d.,']+)/i);
+    if (bsMatch) {
+      net = parseAmount(bsMatch[1]);
+    }
+  }
+// Coherencia para operaciones con inversión de sujeto pasivo o exentas (Reverse charge / 0% IVA)
   const effectiveTaxFree = isTaxFree || (vat === 0 && (net != null || total != null));
   if ((isReverseCharge || effectiveTaxFree) && (!vat || vat === 0)) {
     if (total != null && net == null) net = total;

@@ -95,16 +95,19 @@ export function extractDeliveryNoteReferences(text: string): string[] {
  * 2. Extrae posibles números de pedido de compra (Order No. / Pedido Cliente / Su Pedido) del texto OCR
  * Soporta formatos de Balinvest (ej. "PC26 00637", "PC26-00637"), pedidos estándar ("PC-12282", "PO-9921")
  * y abreviaturas como "P.Cli", "Su Pedido", etc.
+ * Excluye rigurosamente frases de texto común (ej. "Condiciones de entrega", "Transporte", etc.)
  */
 export function extractOrderReferences(text: string): string[] {
   if (!text) return [];
 
   const found = new Set<string>();
 
+  const stopWords = /^(DE|DEL|FECHA|PARA|CLIENTE|TOTAL|IVA|WEB|B2B|BLT|PRT|ARAN|CONDICIONES|ENTREGA|CONDICIONES DE ENTREGA|STANDARD|INCOTERM|DAP|MADRID|BARCELONA|ENVIO|TRANSPORTE|TRACKING)$/i;
+
   const patterns = [
-    // Pedido Cliente / Su Pedido / P.Cli / Ref. Pedido / Pedido Compra
-    /(?:pedido\s+cliente|p\.?\s*cli(?:ente)?\.?|su\s+pedido|vuestro\s+pedido|n\/\s*pedido|n[ºo]\.?\s*pedido|ref\.?\s*pedido|pedido\s*compra|pedido\s*de\s*compra)\s*[:#.-]?\s*([A-Za-z0-9\/\s-]{3,25})/gi,
-    /\b(?:purchase\s*order|customer\s*order|your\s*order|order\s*ref(?:erence)?|p\.?o\.?\s*(?:no\.?|#))\s*[:#.-]?\s*([A-Za-z0-9\/\s-]{3,25})/gi,
+    // Pedido Cliente / Su Pedido / P.Cli / Ref. Pedido / Pedido Compra: capturar únicamente el código alfanumérico
+    /(?:pedido\s+cliente|p\.?\s*cli(?:ente)?\.?|su\s+pedido|vuestro\s+pedido|n\/\s*pedido|n[ºo]\.?\s*pedido|ref\.?\s*pedido|pedido\s*compra|pedido\s*de\s*compra)\s*[:#.-]?\s*([A-Za-z0-9/-]{3,20}(?:\s+[A-Za-z0-9/-]{2,10})?)/gi,
+    /\b(?:purchase\s*order|customer\s*order|your\s*order|order\s*ref(?:erence)?|p\.?o\.?\s*(?:no\.?|#))\s*[:#.-]?\s*([A-Za-z0-9/-]{3,20})/gi,
     // Formato Balinvest: PC26 00637, PC26-00637, PC2600637
     /\b(PC\s*[-/]?\s*\d{2}\s*[-/]?\s*\d{3,6})\b/gi,
     // Formato general de pedido de compra: PC-12282, PC12282
@@ -118,8 +121,9 @@ export function extractOrderReferences(text: string): string[] {
     while ((match = regex.exec(text)) !== null) {
       let candidate = match[1]?.trim();
       if (candidate) {
+        candidate = candidate.split(/[\r\n]/)[0].trim();
         const clean = candidate.toUpperCase().trim();
-        if (clean.length >= 3 && !/^(DE|DEL|FECHA|PARA|CLIENTE|TOTAL|IVA|WEB|B2B|BLT|PRT|ARAN)$/i.test(clean)) {
+        if (clean.length >= 3 && !stopWords.test(clean) && !clean.includes('CONDICION') && !clean.includes('ENTREGA')) {
           found.add(clean);
           // Variantes con guión y sin espacios:
           if (/\s+/.test(clean)) {
@@ -265,7 +269,8 @@ export function validateReceiptsWithInvoice(
 }
 
 /**
- * 4. Invoca la acción de Business Central para generar la factura desde los albaranes seleccionados
+ * 4. Invoca la acción de Business Central para generar la factura desde los albaranes seleccionados.
+ * Resuelve un ID de entidad válido para ejecutar la bound action en Business Central.
  */
 export async function createInvoiceFromReceiptsBC(
   apiBaseUrl: string,
@@ -281,7 +286,27 @@ export async function createInvoiceFromReceiptsBC(
     autoPost?: boolean;
   }
 ) {
-  const url = `${apiBaseUrl}/receiptInvoiceActions/Microsoft.NAV.CreateFromReceipts`;
+  // 1. En Business Central AL, las acciones en páginas API están enlazadas a una entidad (bound action).
+  // Obtenemos el ID de cualquier registro existente en receiptInvoiceActions (Purchase Header) para invocar la acción.
+  let actionUrl = `${apiBaseUrl}/receiptInvoiceActions/Microsoft.NAV.CreateFromReceipts`;
+  try {
+    const listRes = await fetch(`${apiBaseUrl}/receiptInvoiceActions?$top=1&$select=id`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/json',
+      },
+      cache: 'no-store',
+    });
+    if (listRes.ok) {
+      const listData = await listRes.json();
+      const firstId = listData.value?.[0]?.id;
+      if (firstId) {
+        actionUrl = `${apiBaseUrl}/receiptInvoiceActions(${firstId})/Microsoft.NAV.CreateFromReceipts`;
+      }
+    }
+  } catch (err: any) {
+    console.warn('Aviso obteniendo entityId de receiptInvoiceActions:', err.message);
+  }
 
   const body = {
     VendorNo: payload.vendorNo,
@@ -294,7 +319,7 @@ export async function createInvoiceFromReceiptsBC(
     AutoPost: !!payload.autoPost,
   };
 
-  const res = await fetch(url, {
+  const res = await fetch(actionUrl, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${token}`,

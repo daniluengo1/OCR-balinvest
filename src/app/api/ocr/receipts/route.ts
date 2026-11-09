@@ -16,7 +16,9 @@ export const maxDuration = 60;
 
 /**
  * GET /api/ocr/receipts?vendorNo=XXXX&invoiceNet=123.45&text=...
- * Obtiene las líneas de albarán pendientes de facturar para un proveedor y valida su coincidencia con la factura.
+ * Obtiene las líneas de albarán de compra para un proveedor en Business Central.
+ * Si se detectan pedidos de compra (ej. PC-12282 o PC26 00637), busca exhaustivamente
+ * todos los albaranes de dicho pedido en BC.
  */
 export async function GET(req: Request) {
   try {
@@ -34,60 +36,122 @@ export async function GET(req: Request) {
     const ctx = await getBcContext(company);
     const config = await getEffectiveBcConfig();
 
+    // Extraer referencias de albarán y de pedido de compra del texto OCR
+    const detectedNumbers = extractDeliveryNoteReferences(text);
+    const detectedOrders = extractOrderReferences(text);
+
     // Endpoint de la extensión AL en BC
     const rootUrl = `https://api.businesscentral.dynamics.com/v2.0/${config.tenantId}/${config.environment || 'Production'}`;
-    const purchRcptLinesUrl = `${rootUrl}/api/antigravity/purchases/v1.0/companies(${ctx.companyId})/purchRcptLines?$filter=buyFromVendorNo eq '${encodeURIComponent(vendorNo)}'`;
+    const baseLinesUrl = `${rootUrl}/api/antigravity/purchases/v1.0/companies(${ctx.companyId})/purchRcptLines`;
 
-    let pendingLines: PendingReceiptLine[] = [];
+    let allFetchedLines: any[] = [];
     let extensionInstalled = true;
 
-    try {
-      const res = await fetch(purchRcptLinesUrl, {
-        headers: {
-          Authorization: `Bearer ${ctx.token}`,
-          Accept: 'application/json',
-        },
-        cache: 'no-store',
-      });
+    // Helper para mapear registros crudos de BC
+    const mapLine = (l: any): PendingReceiptLine => ({
+      id: l.id,
+      receiptNo: l.receiptNo,
+      lineNo: l.lineNo,
+      vendorNo: l.buyFromVendorNo || l.vendorNo,
+      orderNo: l.orderNo,
+      vendorShipmentNo: l.vendorShipmentNo,
+      yourReference: l.yourReference,
+      itemType: l.itemType,
+      itemNo: l.itemNo,
+      description: l.description,
+      quantityReceived: l.quantityReceived,
+      quantityInvoiced: l.quantityInvoiced,
+      qtyPendingInvoice: l.qtyPendingInvoice,
+      unitOfMeasure: l.unitOfMeasure,
+      directUnitCost: l.directUnitCost,
+      linePendingAmount: l.linePendingAmount,
+      postingDate: l.postingDate,
+    });
 
-      if (res.ok) {
-        const data = await res.json();
-        pendingLines = (data.value || []).map((l: any) => ({
-          id: l.id,
-          receiptNo: l.receiptNo,
-          lineNo: l.lineNo,
-          vendorNo: l.buyFromVendorNo || l.vendorNo,
-          orderNo: l.orderNo,
-          vendorShipmentNo: l.vendorShipmentNo,
-          yourReference: l.yourReference,
-          itemType: l.itemType,
-          itemNo: l.itemNo,
-          description: l.description,
-          quantityReceived: l.quantityReceived,
-          quantityInvoiced: l.quantityInvoiced,
-          qtyPendingInvoice: l.qtyPendingInvoice,
-          unitOfMeasure: l.unitOfMeasure,
-          directUnitCost: l.directUnitCost,
-          linePendingAmount: l.linePendingAmount,
-          postingDate: l.postingDate,
-        }));
-      } else if (res.status === 404) {
-        extensionInstalled = false;
-      } else {
-        const errText = await res.text();
-        console.warn('Error consultando purchRcptLines de BC:', errText);
+    try {
+      const fetchHeaders = {
+        Authorization: `Bearer ${ctx.token}`,
+        Accept: 'application/json',
+        Prefer: 'odata.maxpagesize=1000',
+      };
+
+      // 1. Si tenemos pedidos detectados (ej. PC-12282, 12282), buscar directamente por orderNo
+      // para garantizar que devuelva TODOS los albaranes de ese pedido (ej. AC32195 y AC32235)
+      if (detectedOrders.length > 0) {
+        const orderVariants = new Set<string>();
+        for (const ord of detectedOrders) {
+          orderVariants.add(ord);
+          if (ord.startsWith('PC-')) {
+            orderVariants.add(ord.replace('PC-', ''));
+            orderVariants.add(ord.replace('-', ''));
+          }
+          if (ord.includes(' ')) {
+            orderVariants.add(ord.replace(/\s+/g, '-'));
+            orderVariants.add(ord.replace(/\s+/g, ''));
+          }
+        }
+
+        const orderFilters = Array.from(orderVariants)
+          .map(o => `orderNo eq '${encodeURIComponent(o)}'`)
+          .join(' or ');
+
+        const orderQueryUrl = `${baseLinesUrl}?$filter=buyFromVendorNo eq '${encodeURIComponent(vendorNo)}' and (${orderFilters})`;
+
+        try {
+          const orderRes = await fetch(orderQueryUrl, { headers: fetchHeaders, cache: 'no-store' });
+          if (orderRes.ok) {
+            const orderData = await orderRes.json();
+            allFetchedLines.push(...(orderData.value || []));
+          }
+        } catch (e: any) {
+          console.warn('Aviso en consulta por orderNo en BC:', e.message);
+        }
+      }
+
+      // 2. Consulta adicional de los albaranes más recientes del proveedor (ordenados desc)
+      const recentQueryUrl = `${baseLinesUrl}?$filter=buyFromVendorNo eq '${encodeURIComponent(vendorNo)}'&$orderby=receiptNo desc&$top=150`;
+      try {
+        const recentRes = await fetch(recentQueryUrl, { headers: fetchHeaders, cache: 'no-store' });
+        if (recentRes.ok) {
+          const recentData = await recentRes.json();
+          allFetchedLines.push(...(recentData.value || []));
+        } else if (recentRes.status === 404) {
+          extensionInstalled = false;
+        }
+      } catch (e: any) {
+        console.warn('Aviso en consulta de albaranes recientes de BC:', e.message);
       }
     } catch (e: any) {
       console.warn('Excepción consultando purchRcptLines:', e.message);
       extensionInstalled = false;
     }
 
-    // Extraer referencias de albarán y de pedido de compra del texto OCR
-    const detectedNumbers = extractDeliveryNoteReferences(text);
-    const detectedOrders = extractOrderReferences(text);
+    // Deduplicar registros obtenidos de BC por ID
+    const uniqueMap = new Map<string, PendingReceiptLine>();
+    for (const raw of allFetchedLines) {
+      if (raw.id && !uniqueMap.has(raw.id)) {
+        uniqueMap.set(raw.id, mapLine(raw));
+      }
+    }
+
+    const allLinesList = Array.from(uniqueMap.values());
+
+    // Albaranes del mismo pedido que ya fueron facturados previamente (qtyPendingInvoice <= 0)
+    const alreadyInvoicedReceipts: string[] = [];
+    if (detectedOrders.length > 0) {
+      const orderNorms = new Set(detectedOrders.map(o => o.toUpperCase().replace(/[^A-Z0-9]/g, '')));
+      for (const l of allLinesList) {
+        const oNorm = (l.orderNo || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+        if (oNorm && orderNorms.has(oNorm) && l.qtyPendingInvoice <= 0) {
+          if (l.receiptNo && !alreadyInvoicedReceipts.includes(l.receiptNo)) {
+            alreadyInvoicedReceipts.push(l.receiptNo);
+          }
+        }
+      }
+    }
 
     // Validar coincidencia de importes y albaranes / pedidos
-    const validation = validateReceiptsWithInvoice(invoiceNet, detectedNumbers, pendingLines, 0.05, detectedOrders);
+    const validation = validateReceiptsWithInvoice(invoiceNet, detectedNumbers, allLinesList, 0.05, detectedOrders);
 
     return NextResponse.json({
       ok: true,
@@ -96,8 +160,9 @@ export async function GET(req: Request) {
       invoiceNet,
       detectedNumbers,
       detectedOrders,
+      alreadyInvoicedReceipts,
       matchedCount: validation.matchedReceiptLines.length,
-      allPendingReceipts: pendingLines,
+      allPendingReceipts: allLinesList.filter(l => l.qtyPendingInvoice > 0),
       validation,
     });
   } catch (error: any) {
@@ -147,7 +212,7 @@ export async function POST(req: Request) {
     const rootUrl = `https://api.businesscentral.dynamics.com/v2.0/${config.tenantId}/${config.environment || 'Production'}`;
     const apiBaseUrl = `${rootUrl}/api/antigravity/purchases/v1.0/companies(${ctx.companyId})`;
 
-    // Llamar a la acción AL en BC
+    // Llamar a la acción AL en BC (ahora enlazada a una entidad para evitar error OData de collection URI)
     const result = await createInvoiceFromReceiptsBC(apiBaseUrl, ctx.token, {
       vendorNo,
       vendorInvoiceNo,
@@ -166,7 +231,6 @@ export async function POST(req: Request) {
     const pdfFile = form.get('pdf');
     if (pdfFile instanceof File && invoiceNo) {
       try {
-        // Si no tenemos el SystemId directo, buscar el id de la factura por número
         let targetId = invoiceId;
         if (!targetId) {
           const invRes = await bcRequest('GET', `${ctx.apiBase}/purchaseInvoices?$filter=number eq '${encodeURIComponent(invoiceNo)}'`, ctx.token);

@@ -35,6 +35,7 @@ export default function ReceiptsMatchingSection({
     extensionInstalled: boolean;
     detectedNumbers: string[];
     detectedOrders?: string[];
+    alreadyInvoicedReceipts?: string[];
     allPendingReceipts: PendingReceiptLine[];
     validation: ReceiptMatchResult;
   } | null>(null);
@@ -43,6 +44,7 @@ export default function ReceiptsMatchingSection({
   const [showDetails, setShowDetails] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [selectedReceipts, setSelectedReceipts] = useState<string[]>([]);
 
   const loadReceipts = async () => {
     if (!vendorNo) return;
@@ -54,6 +56,9 @@ export default function ReceiptsMatchingSection({
       const json = await res.json();
       if (res.ok && json.ok) {
         setData(json);
+        const lines = json.validation?.matchedReceiptLines || [];
+        const distinct = Array.from(new Set(lines.map((l: any) => l.receiptNo).filter(Boolean))) as string[];
+        setSelectedReceipts(distinct);
       }
     } catch (err: any) {
       console.warn('Aviso cargando albaranes de BC:', err.message);
@@ -80,15 +85,18 @@ export default function ReceiptsMatchingSection({
     return null;
   }
 
-  const { detectedNumbers = [], detectedOrders = [], validation, allPendingReceipts = [] } = data;
+  const { detectedNumbers = [], detectedOrders = [], alreadyInvoicedReceipts = [], validation, allPendingReceipts = [] } = data;
   const matchedLines = validation?.matchedReceiptLines || [];
-  const isMatch = validation?.isMatch;
+  const rawIsMatch = validation?.isMatch;
   const receiptsTotal = validation?.receiptsTotalNet || 0;
   const diff = validation?.difference || 0;
   const matchedVia = validation?.matchedVia || 'NONE';
 
+  // Si no se detectó neto en la factura (0 €), pero se encontraron albaranes de BC que cuadran, considerarlo válido
+  const isMatch = rawIsMatch || (expectedNetAmount <= 0 && receiptsTotal > 0);
+
   // Lista de albaranes únicos vinculados
-  const receiptNumbersToInvoice = Array.from(
+  const distinctReceiptNumbers = Array.from(
     new Set(matchedLines.map((l) => l.receiptNo).filter((x): x is string => Boolean(x)))
   );
   // Lista de pedidos de compra involucrados
@@ -96,9 +104,17 @@ export default function ReceiptsMatchingSection({
     new Set(matchedLines.map((l) => l.orderNo).filter((x): x is string => Boolean(x)))
   );
 
+  const receiptNumbersToInvoice = selectedReceipts.length > 0 ? selectedReceipts : distinctReceiptNumbers;
+
+  const toggleReceipt = (rNo: string) => {
+    setSelectedReceipts((prev) =>
+      prev.includes(rNo) ? prev.filter((r) => r !== rNo) : [...prev, rNo]
+    );
+  };
+
   const handleInvoiceReceipts = async () => {
     if (!receiptNumbersToInvoice.length) {
-      setError('No hay albaranes identificados para facturar.');
+      setError('Debes seleccionar al menos un albarán para facturar.');
       return;
     }
 
@@ -116,7 +132,7 @@ export default function ReceiptsMatchingSection({
       form.append('vendorInvoiceNo', invoiceNo.trim());
       form.append('postingDate', postingDate);
       form.append('documentDate', documentDate || postingDate);
-      form.append('expectedNetAmount', String(expectedNetAmount));
+      form.append('expectedNetAmount', String(expectedNetAmount > 0 ? expectedNetAmount : receiptsTotal));
       form.append('tolerance', '0.05');
       form.append('receiptNumbers', JSON.stringify(receiptNumbersToInvoice));
       if (pdfFile) {
@@ -203,17 +219,17 @@ export default function ReceiptsMatchingSection({
                 <div className="flex items-center gap-1.5">
                   <span className="text-[11px] font-semibold text-slate-600">Pedido Cliente (BC):</span>
                   {detectedOrders.map((ord) => {
-                    const isMatched = ordersInvolved.some((o) => o.toUpperCase().includes(ord.toUpperCase()));
+                    const isOrdMatched = ordersInvolved.some((o) => o?.toUpperCase().includes(ord.toUpperCase()));
                     return (
                       <span
                         key={ord}
                         className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-mono font-bold ${
-                          isMatched
+                          isOrdMatched
                             ? 'bg-indigo-100 text-indigo-900 border border-indigo-300'
                             : 'bg-slate-200 text-slate-700 border border-slate-300'
                         }`}
                       >
-                        {isMatched ? <CheckCircle2 size={11} className="text-indigo-600" /> : <ShoppingBag size={11} />}
+                        {isOrdMatched ? <CheckCircle2 size={11} className="text-indigo-600" /> : <ShoppingBag size={11} />}
                         {ord}
                       </span>
                     );
@@ -247,6 +263,16 @@ export default function ReceiptsMatchingSection({
             </div>
           )}
 
+          {/* Aviso informativo de albaranes de este pedido ya facturados previamente */}
+          {alreadyInvoicedReceipts.length > 0 && (
+            <div className="flex items-center gap-1.5 text-[11px] text-slate-600 bg-slate-100/90 border border-slate-200 px-2.5 py-1.5 rounded-lg">
+              <CheckCircle2 size={13} className="text-slate-400 shrink-0" />
+              <span>
+                Albaranes de este pedido ya facturados previamente en BC: <b>{alreadyInvoicedReceipts.join(', ')}</b> (0 uds pendientes).
+              </span>
+            </div>
+          )}
+
           {/* Comparación de Importes y Coincidencia */}
           {matchedLines.length > 0 ? (
             <div className={`p-3 rounded-lg border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
@@ -269,11 +295,35 @@ export default function ReceiptsMatchingSection({
                       : `Diferencia de importes: ${diff.toFixed(2)} €`}
                   </div>
                   <div className="text-[11px] opacity-90 mt-0.5">
-                    Albaranes en BC ({receiptNumbersToInvoice.join(', ')}): <span className="font-bold">{receiptsTotal.toFixed(2)} €</span> | Factura: <span className="font-bold">{expectedNetAmount.toFixed(2)} €</span>
+                    Albaranes en BC ({receiptNumbersToInvoice.join(', ')}): <span className="font-bold">{receiptsTotal.toFixed(2)} €</span>
+                    {expectedNetAmount > 0 && (
+                      <> | Factura: <span className="font-bold">{expectedNetAmount.toFixed(2)} €</span></>
+                    )}
                   </div>
                   {ordersInvolved.length > 0 && (
                     <div className="text-[10px] text-indigo-900 font-medium mt-0.5">
                       ✓ Se liquidarán los albaranes correspondientes al pedido de compra <b>{ordersInvolved.join(', ')}</b>
+                    </div>
+                  )}
+
+                  {/* Selector múltiple de albaranes si hay más de 1 */}
+                  {distinctReceiptNumbers.length > 1 && (
+                    <div className="flex items-center gap-2 mt-1.5 text-[11px]">
+                      <span className="font-semibold text-slate-700">Albaranes a liquidar:</span>
+                      {distinctReceiptNumbers.map((rNo) => {
+                        const isChecked = receiptNumbersToInvoice.includes(rNo);
+                        return (
+                          <label key={rNo} className="inline-flex items-center gap-1 cursor-pointer bg-white px-2 py-0.5 rounded border border-slate-200">
+                            <input
+                              type="checkbox"
+                              checked={isChecked}
+                              onChange={() => toggleReceipt(rNo)}
+                              className="rounded text-emerald-600"
+                            />
+                            <span className="font-mono font-bold">{rNo}</span>
+                          </label>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -326,8 +376,9 @@ export default function ReceiptsMatchingSection({
 
           {/* Error si lo hay */}
           {error && (
-            <div className="p-2 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg">
-              {error}
+            <div className="p-2.5 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg flex items-start gap-2">
+              <AlertTriangle size={15} className="shrink-0 mt-0.5" />
+              <span>{error}</span>
             </div>
           )}
 
@@ -358,19 +409,19 @@ export default function ReceiptsMatchingSection({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 text-slate-700">
-                      {matchedLines.map((l, idx) => (
-                        <tr key={`${l.id}-${idx}`} className="hover:bg-slate-50">
-                          <td className="p-1.5 font-mono font-semibold text-slate-900">{l.receiptNo}</td>
-                          <td className="p-1.5 font-mono text-indigo-700 font-bold">{l.orderNo || '—'}</td>
-                          <td className="p-1.5 font-mono text-slate-500">{l.vendorShipmentNo || '—'}</td>
-                          <td className="p-1.5">
-                            <span className="font-medium text-slate-900">{l.description}</span>
-                            {l.itemNo && <span className="text-slate-400 ml-1">({l.itemNo})</span>}
+                      {matchedLines.map((line, idx) => (
+                        <tr key={line.id || idx} className="hover:bg-slate-50">
+                          <td className="p-1.5 font-mono font-bold text-slate-900">{line.receiptNo}</td>
+                          <td className="p-1.5 font-mono text-indigo-700">{line.orderNo || '-'}</td>
+                          <td className="p-1.5 font-mono text-slate-500">{line.vendorShipmentNo || '-'}</td>
+                          <td className="p-1.5 font-medium text-slate-800">
+                            {line.itemNo ? <span className="font-mono text-xs mr-1 text-slate-500">[{line.itemNo}]</span> : null}
+                            {line.description}
                           </td>
-                          <td className="p-1.5 text-right font-mono">{l.qtyPendingInvoice}</td>
-                          <td className="p-1.5 text-right font-mono">{l.directUnitCost.toFixed(2)} €</td>
+                          <td className="p-1.5 text-right font-mono">{line.qtyPendingInvoice} {line.unitOfMeasure}</td>
+                          <td className="p-1.5 text-right font-mono">{line.directUnitCost.toFixed(2)} €</td>
                           <td className="p-1.5 text-right font-mono font-bold text-slate-900">
-                            {(l.linePendingAmount || l.qtyPendingInvoice * l.directUnitCost).toFixed(2)} €
+                            {(line.linePendingAmount || (line.qtyPendingInvoice * line.directUnitCost)).toFixed(2)} €
                           </td>
                         </tr>
                       ))}
