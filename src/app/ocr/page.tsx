@@ -6,6 +6,8 @@ import { AlertCircle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye
 import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
+import { NewVendorModal } from '@/components/NewVendorModal';
+import type { VendorCandidate } from '@/lib/ocr';
 import type { BcItem } from '@/app/api/items/route';
 import { useCompany } from '@/contexts/CompanyContext';
 import { ACCEPT, droppedFiles, expandFiles, isPdf, pickInvoice } from './emailFiles';
@@ -90,6 +92,8 @@ export default function OcrPage() {
   const [batch, setBatch] = useState<File[]>([]);
   const [rows, setRows] = useState<Row[]>([emptyRow()]);
   const [notice, setNotice] = useState<string | null>(null);
+  const [modalVendorDoc, setModalVendorDoc] = useState<Doc | null>(null);
+  const [companyCountry, setCompanyCountry] = useState<string>('ES');
   // Cuadro sobre el que se está arrastrando ("<fila>:invoice" / "<fila>:att")
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<BcAccount[]>([]);
@@ -143,6 +147,15 @@ export default function OcrPage() {
       .then(data => {
         if (active && Array.isArray(data.taxGroups) && data.taxGroups.length > 0) {
           setTaxGroups(data.taxGroups);
+        }
+      })
+      .catch(console.error);
+
+    fetch(`/api/vendors?company=${encodeURIComponent(selectedCompany)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (active && data.companyCountry) {
+          setCompanyCountry(data.companyCountry);
         }
       })
       .catch(console.error);
@@ -359,6 +372,45 @@ export default function OcrPage() {
 
   const changeVendor = (d: Doc, vendor: string) => { const f = files.find(x => x.name === d.file); if (f && vendor) parse(f, vendor); };
 
+  const handleVendorCreated = async (newVendor: VendorCandidate) => {
+    if (!modalVendorDoc) return;
+    const targetFile = modalVendorDoc.file;
+
+    setDocs(prev =>
+      prev.map(doc => {
+        if (doc.file === targetFile) {
+          return {
+            ...doc,
+            vendor: newVendor,
+            candidates: [newVendor, ...doc.candidates.filter(c => c.number !== newVendor.number)],
+          };
+        }
+        return doc;
+      })
+    );
+
+    setSelected(prev => new Set(prev).add(targetFile));
+    setNotice(`✅ Proveedor ${newVendor.number} - ${newVendor.name} creado con éxito en Business Central y asignado a la factura.`);
+
+    if (modalVendorDoc.ids?.length) {
+      try {
+        await fetch('/api/ocr/learn', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            company: selectedCompany,
+            ids: modalVendorDoc.ids,
+            vendor: newVendor.number,
+          }),
+        });
+      } catch (err) {
+        console.warn('Error registrando aprendizaje de proveedor:', err);
+      }
+    }
+
+    setModalVendorDoc(null);
+  };
+
   const create = async (d: Doc, confirmed = false): Promise<boolean> => {
     const f = forms[d.file];
     const isCredit = f?.documentType === 'credit_note';
@@ -545,18 +597,34 @@ export default function OcrPage() {
           <DocCard key={d.file} d={d} f={forms[d.file]} fileObj={files.find(x => x.name === d.file)} attachments={attachments.filter(a => a.target === d.file)}
             accounts={accounts} loadingAccounts={loadingAccounts} items={items} loadingItems={loadingItems} taxGroups={taxGroups}
             onAttachNow={() => status[d.file]?.created && uploadAttachments(d.file, status[d.file].created!.id)} st={status[d.file] || {}} selected={selected.has(d.file)}
-            onToggle={() => toggle(d.file)} onRemove={() => remove(d.file)} onVendor={v => changeVendor(d, v)} onCreate={() => create(d)}
+            onToggle={() => toggle(d.file)} onRemove={() => remove(d.file)} onVendor={v => changeVendor(d, v)}
+            onOpenNewVendor={() => setModalVendorDoc(d)}
+            onCreate={() => create(d)}
             setField={(k, v) => setField(d.file, k, v)} setLine={(i, k, v) => setLine(d.file, i, k, v)}
             addLine={l => addLine(d.file, l)} removeLine={i => removeLine(d.file, i)} />
         ))}
+
+        {modalVendorDoc && (
+          <NewVendorModal
+            isOpen={!!modalVendorDoc}
+            onClose={() => setModalVendorDoc(null)}
+            onCreated={handleVendorCreated}
+            companyCountry={companyCountry}
+            company={selectedCompany !== 'ALL' ? selectedCompany : undefined}
+            initialData={{
+              vat: modalVendorDoc.ids?.find(id => id.startsWith('cif:') || id.startsWith('vat:'))?.split(':')[1]?.replace(/^ES/i, '') || '',
+              country: modalVendorDoc.ids?.some(id => id.startsWith('cif:AD') || id.startsWith('vat:AD')) ? 'AD' : companyCountry || 'ES',
+            }}
+          />
+        )}
       </main>
     </div>
   );
 }
 
-function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, onAttachNow, st, selected, onToggle, onRemove, onVendor, onCreate, setField, setLine, addLine, removeLine }: {
+function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine }: {
   d: Doc; f?: Form; fileObj?: File; attachments: Attachment[]; accounts: BcAccount[]; loadingAccounts?: boolean; items: BcItem[]; loadingItems?: boolean; taxGroups: TaxGroup[]; onAttachNow: () => void; st: Status; selected: boolean;
-  onToggle: () => void; onRemove: () => void; onVendor: (v: string) => void; onCreate: () => void;
+  onToggle: () => void; onRemove: () => void; onVendor: (v: string) => void; onOpenNewVendor: () => void; onCreate: () => void;
   setField: (k: Exclude<keyof Form, 'lines'>, v: string) => void; setLine: (i: number, k: keyof FormLine, v: string) => void;
   addLine: (l?: Line) => void; removeLine: (i: number) => void;
 }) {
@@ -750,7 +818,27 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             </div>
           )}
 
-          <VendorPicker d={d} onVendor={onVendor} />
+          {/* Banner si el proveedor no existe en Business Central */}
+          {!d.vendor && !d.loading && (
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 bg-amber-50/90 border border-amber-300 rounded-xl text-amber-900 text-xs shadow-xs animate-in fade-in duration-150">
+              <div className="flex items-start sm:items-center gap-2.5">
+                <AlertCircle size={18} className="text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                <div>
+                  <span className="font-bold text-amber-950 block sm:inline">Proveedor no encontrado en Business Central:</span>
+                  <span className="text-amber-800 ml-0 sm:ml-1">Esta factura no tiene un proveedor asignado. Puedes darlo de alta en BC ahora mismo para poder registrarla.</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenNewVendor}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-xs shrink-0 transition-colors cursor-pointer text-xs"
+              >
+                <Plus size={14} /> Dar de alta nuevo proveedor en BC
+              </button>
+            </div>
+          )}
+
+          <VendorPicker d={d} onVendor={onVendor} onOpenNewVendor={onOpenNewVendor} />
           <div className="flex flex-wrap gap-2.5 items-end">
             <label className="text-xs font-semibold text-gray-500">
               {isCredit ? 'Nº abono / rectificativa (Vendor Cr. Memo No.)' : 'Nº factura proveedor (Vendor Invoice No.)'}
@@ -1025,7 +1113,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
 }
 
 // Proveedor: los candidatos reconocidos en el PDF o uno buscado por nº/nombre (vuelve a proponer las líneas)
-function VendorPicker({ d, onVendor }: { d: Doc; onVendor: (v: string) => void }) {
+function VendorPicker({ d, onVendor, onOpenNewVendor }: { d: Doc; onVendor: (v: string) => void; onOpenNewVendor: () => void }) {
   const [term, setTerm] = useState('');
   const [results, setResults] = useState<{ number: string; name: string; currency: string; invoices: number }[]>([]);
   const [searching, setSearching] = useState(false);
@@ -1055,10 +1143,18 @@ function VendorPicker({ d, onVendor }: { d: Doc; onVendor: (v: string) => void }
       </label>
       <div className="flex items-center gap-1">
         <input value={term} onChange={e => setTerm(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()} placeholder="Buscar otro proveedor (nº o nombre)" className={`${input} w-64`} />
-        <button onClick={search} className="p-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50" title="Buscar">
+        <button onClick={search} className="p-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 cursor-pointer" title="Buscar">
           {searching ? <RefreshCw size={14} className="animate-spin" /> : <Search size={14} />}
         </button>
       </div>
+      <button
+        type="button"
+        onClick={onOpenNewVendor}
+        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors shadow-2xs cursor-pointer"
+        title="Crear y dar de alta nuevo proveedor en Business Central"
+      >
+        <Plus size={14} /> Nuevo proveedor
+      </button>
       {results.length > 0 && <span className="text-xs text-gray-500">{results.length} encontrados: elígelo en el desplegable</span>}
     </div>
   );
