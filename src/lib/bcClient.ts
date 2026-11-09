@@ -40,7 +40,38 @@ export async function getAccessToken(tenantId: string, clientId: string, clientS
   return data.access_token;
 }
 
-// Obtiene la configuración efectiva (prioridad a variables de entorno de Vercel/sistema, cookies de sesión, BD)
+export const DEFAULT_TENANT_ID = 'e9cf8bf3-1d78-4f23-94f9-9a494d01dc4e';
+export const DEFAULT_CLIENT_ID = '6b5e0661-54fc-407e-8c2b-b447b79a9a23';
+export const DEFAULT_ENVIRONMENT = 'PRODSTR';
+
+// Guarda la configuración en archivo local/repo para persistencia garantizada
+export async function saveBcConfigLocally(tenantId: string, clientId: string, clientSecret: string, environment: string, companyId?: string) {
+  try {
+    const fs = await import('fs');
+    const path = await import('path');
+    const configDir = path.join(process.cwd(), 'src', 'config');
+    if (!fs.existsSync(configDir)) {
+      fs.mkdirSync(configDir, { recursive: true });
+    }
+    const filePath = path.join(configDir, 'bcCredentials.json');
+    let current: any = {};
+    if (fs.existsSync(filePath)) {
+      try { current = JSON.parse(fs.readFileSync(filePath, 'utf-8')); } catch {}
+    }
+    const updated = {
+      tenantId: (tenantId || current.tenantId || DEFAULT_TENANT_ID).trim(),
+      clientId: (clientId || current.clientId || DEFAULT_CLIENT_ID).trim(),
+      clientSecret: clientSecret ? clientSecret.trim() : (current.clientSecret || ''),
+      environment: (environment || current.environment || DEFAULT_ENVIRONMENT).trim(),
+      companyId: companyId || current.companyId || '',
+    };
+    fs.writeFileSync(filePath, JSON.stringify(updated, null, 2), 'utf-8');
+  } catch (e: any) {
+    console.warn('Aviso: no se pudo escribir bcCredentials.json en disco:', e.message);
+  }
+}
+
+// Obtiene la configuración efectiva (prioridad a variables de entorno de Vercel/sistema, cookies de sesión, archivo JSON, BD)
 export async function getEffectiveBcConfig() {
   let cookieTenant = '';
   let cookieClient = '';
@@ -58,6 +89,16 @@ export async function getEffectiveBcConfig() {
     cookieCompany = cookieStore.get('bc_company_id')?.value || cookieStore.get('empresa_activa')?.value || '';
   } catch {}
 
+  let fileConfig: any = null;
+  try {
+    const fs = await import('fs');
+    const path = await import('path');
+    const filePath = path.join(process.cwd(), 'src', 'config', 'bcCredentials.json');
+    if (fs.existsSync(filePath)) {
+      fileConfig = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+    }
+  } catch {}
+
   let config: any = null;
   try {
     config = await prisma.businessCentralConfig.findUnique({ where: { id: 1 } });
@@ -65,12 +106,12 @@ export async function getEffectiveBcConfig() {
     console.warn('Advertencia leyendo config de BC de la BD:', err.message);
   }
 
-  // Prioridad: 1. Variables de entorno explícitas (Vercel) -> 2. Cookies de sesión guardadas en Ajustes -> 3. Base de datos
-  const tenantId = (process.env.BC_TENANT_ID || cookieTenant || config?.tenantId || '').trim();
-  const clientId = (process.env.BC_CLIENT_ID || cookieClient || config?.clientId || '').trim();
-  const clientSecret = (process.env.BC_CLIENT_SECRET || cookieSecret || config?.clientSecret || '').trim();
-  const environment = (process.env.BC_ENVIRONMENT || cookieEnv || config?.environment || 'Production').trim();
-  const companyId = (process.env.BC_COMPANY_ID || cookieCompany || config?.companyId || '').trim();
+  // Prioridad: 1. Variables de entorno explícitas (Vercel) -> 2. Cookies de sesión -> 3. Archivo JSON persistente -> 4. Base de datos -> 5. Valores predeterminados oficiales
+  const tenantId = (process.env.BC_TENANT_ID || cookieTenant || config?.tenantId || fileConfig?.tenantId || DEFAULT_TENANT_ID).trim();
+  const clientId = (process.env.BC_CLIENT_ID || cookieClient || config?.clientId || fileConfig?.clientId || DEFAULT_CLIENT_ID).trim();
+  const clientSecret = (process.env.BC_CLIENT_SECRET || cookieSecret || config?.clientSecret || fileConfig?.clientSecret || '').trim();
+  const environment = (process.env.BC_ENVIRONMENT || cookieEnv || config?.environment || fileConfig?.environment || DEFAULT_ENVIRONMENT).trim();
+  const companyId = (process.env.BC_COMPANY_ID || cookieCompany || config?.companyId || fileConfig?.companyId || '').trim();
 
   return { tenantId, clientId, clientSecret, environment, companyId };
 }

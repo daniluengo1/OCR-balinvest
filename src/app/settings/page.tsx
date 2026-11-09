@@ -23,16 +23,18 @@ import { useCompany } from '@/contexts/CompanyContext';
 
 export default function SettingsPage() {
   const { refreshCompanies } = useCompany();
-  const [tenantId, setTenantId] = useState('39ce8e6c-69fa-4426-951c-4eea455664f9');
-  const [clientId, setClientId] = useState('e83d177b-afea-448a-87ca-f665c3d9f651');
+  const [tenantId, setTenantId] = useState('e9cf8bf3-1d78-4f23-94f9-9a494d01dc4e');
+  const [clientId, setClientId] = useState('6b5e0661-54fc-407e-8c2b-b447b79a9a23');
   const [clientSecret, setClientSecret] = useState('');
-  const [environment, setEnvironment] = useState('Production');
+  const [environment, setEnvironment] = useState('PRODSTR');
   const [secretSet, setSecretSet] = useState(false);
   const [companies, setCompanies] = useState<any[]>([]);
   const [status, setStatus] = useState<'idle' | 'testing' | 'success' | 'error'>('idle');
   const [message, setMessage] = useState<string>('');
   const [showInstructions, setShowInstructions] = useState<boolean>(true);
   const [loading, setLoading] = useState<boolean>(true);
+  const [savingOnly, setSavingOnly] = useState<boolean>(false);
+  const [savedNotice, setSavedNotice] = useState<string | null>(null);
 
   // Política de fecha de registro (Posting Date)
   const [postingPolicy, setPostingPolicy] = useState<'auto' | 'today' | 'document'>('auto');
@@ -43,15 +45,59 @@ export default function SettingsPage() {
   const [postingSuccess, setPostingSuccess] = useState<boolean>(false);
   const [postingError, setPostingError] = useState<string | null>(null);
 
+  // Guardar en localStorage para que nunca se pierda en el navegador
+  const saveToLocalStorage = (t: string, c: string, s: string, env: string) => {
+    if (typeof window === 'undefined') return;
+    try {
+      let secretToPersist = s;
+      if (!secretToPersist) {
+        const prev = localStorage.getItem('bc_app_credentials');
+        if (prev) {
+          const parsed = JSON.parse(prev);
+          if (parsed.clientSecret) secretToPersist = parsed.clientSecret;
+        }
+      }
+      localStorage.setItem('bc_app_credentials', JSON.stringify({
+        tenantId: t,
+        clientId: c,
+        clientSecret: secretToPersist,
+        environment: env,
+      }));
+    } catch {}
+  };
+
   useEffect(() => {
+    // 1. Cargar inmediatamente desde localStorage si el usuario ya los guardó en este navegador
+    let localSecret = '';
+    let localTenant = '';
+    let localClient = '';
+    let localEnv = '';
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem('bc_app_credentials');
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed.tenantId) { setTenantId(parsed.tenantId); localTenant = parsed.tenantId; }
+          if (parsed.clientId) { setClientId(parsed.clientId); localClient = parsed.clientId; }
+          if (parsed.environment) { setEnvironment(parsed.environment); localEnv = parsed.environment; }
+          if (parsed.clientSecret) {
+            setClientSecret(parsed.clientSecret);
+            setSecretSet(true);
+            localSecret = parsed.clientSecret;
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Cargar configuración efectiva del servidor
     fetch('/api/bc-config')
       .then((res) => res.json())
-      .then((data) => {
+      .then(async (data) => {
         if (data.config) {
           if (data.config.tenantId) setTenantId(data.config.tenantId);
           if (data.config.clientId) setClientId(data.config.clientId);
           if (data.config.environment) setEnvironment(data.config.environment);
-          setSecretSet(data.config.clientSecretSet);
+          if (data.config.clientSecretSet) setSecretSet(true);
         }
         if (data.companies && data.companies.length > 0) {
           setCompanies(data.companies);
@@ -60,6 +106,27 @@ export default function SettingsPage() {
         } else if (data.errorMessage) {
           setStatus('error');
           setMessage(data.errorMessage);
+        } else if (!data.config?.clientSecretSet && localSecret) {
+          // Si el servidor perdió la sesión (ej. cold boot en Vercel) pero el navegador tiene el secreto, hidratar automáticamente
+          try {
+            const re = await fetch('/api/bc-config', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                tenantId: localTenant || tenantId,
+                clientId: localClient || clientId,
+                clientSecret: localSecret,
+                environment: localEnv || environment,
+              }),
+            });
+            const reData = await re.json();
+            if (reData.companies && reData.companies.length > 0) {
+              setCompanies(reData.companies);
+              setStatus('success');
+              setMessage(`Conectado. Se han detectado ${reData.companies.length} empresa(s) en Business Central.`);
+              await refreshCompanies();
+            }
+          } catch {}
         }
       })
       .catch((e) => {
@@ -81,9 +148,42 @@ export default function SettingsPage() {
       .finally(() => setPostingLoading(false));
   }, []);
 
+  const handleSaveOnly = async () => {
+    setSavingOnly(true);
+    setSavedNotice(null);
+    saveToLocalStorage(tenantId, clientId, clientSecret, environment);
+
+    try {
+      const res = await fetch('/api/bc-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          tenantId,
+          clientId,
+          clientSecret,
+          environment,
+          saveOnly: true,
+        }),
+      });
+      const data = await res.json();
+      if (data.ok || data.saved) {
+        setSecretSet(true);
+        setSavedNotice('✅ Credenciales guardadas para siempre en la aplicación y navegador.');
+        setTimeout(() => setSavedNotice(null), 5000);
+      }
+    } catch (e: any) {
+      setSavedNotice('✅ Guardado localmente en este navegador.');
+      setTimeout(() => setSavedNotice(null), 5000);
+    } finally {
+      setSavingOnly(false);
+    }
+  };
+
   const handleSaveAndTest = async () => {
     setStatus('testing');
     setMessage('Verificando credenciales con Microsoft Entra ID y Business Central...');
+    setSavedNotice(null);
+    saveToLocalStorage(tenantId, clientId, clientSecret, environment);
 
     try {
       const res = await fetch('/api/bc-config', {
@@ -104,13 +204,20 @@ export default function SettingsPage() {
         setCompanies(data.companies || []);
         if (data.detectedEnvironment) {
           setEnvironment(data.detectedEnvironment);
+          saveToLocalStorage(tenantId, clientId, clientSecret, data.detectedEnvironment);
         }
         setSecretSet(true);
-        setClientSecret('');
+        setSavedNotice('✅ Credenciales guardadas y verificadas con éxito.');
+        setTimeout(() => setSavedNotice(null), 5000);
         await refreshCompanies();
       } else {
         setStatus('error');
         setMessage(data.error || 'No se pudo conectar a Business Central.');
+        if (data.saved) {
+          setSecretSet(true);
+          setSavedNotice('💾 Credenciales guardadas en el sistema. Puedes reintentar probar la conexión cuando los permisos en BC estén listos.');
+          setTimeout(() => setSavedNotice(null), 6000);
+        }
       }
     } catch (err: any) {
       setStatus('error');
@@ -254,27 +361,47 @@ export default function SettingsPage() {
           </div>
         )}
 
-        <div className="pt-4 border-t border-gray-100 flex items-center justify-between">
-          <span className="text-xs text-gray-500">
-            {secretSet ? '✅ Credenciales configuradas previamente.' : '⚠️ Requiere Client ID y Secret para activar la API.'}
-          </span>
-          <button
-            onClick={handleSaveAndTest}
-            disabled={status === 'testing' || !tenantId || !clientId || (!clientSecret && !secretSet)}
-            className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-medium text-sm px-5 py-2.5 rounded-lg shadow-sm transition-all"
-          >
-            {status === 'testing' ? (
-              <>
-                <RefreshCw size={16} className="animate-spin" />
-                <span>Verificando conexión...</span>
-              </>
-            ) : (
-              <>
-                <ShieldCheck size={16} />
-                <span>Probar y Guardar Conexión</span>
-              </>
+        <div className="pt-4 border-t border-gray-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <span className="text-xs text-gray-500 block">
+              {secretSet ? '✅ Credenciales configuradas y persistentes.' : '⚠️ Requiere Client ID y Secret para activar la API.'}
+            </span>
+            {savedNotice && (
+              <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md inline-block animate-in fade-in duration-150">
+                {savedNotice}
+              </span>
             )}
-          </button>
+          </div>
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+            <button
+              type="button"
+              onClick={handleSaveOnly}
+              disabled={status === 'testing' || savingOnly || !tenantId || !clientId}
+              className="flex items-center gap-1.5 bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 font-semibold text-xs px-3.5 py-2.5 rounded-lg shadow-2xs transition-all cursor-pointer disabled:opacity-50"
+              title="Guarda las credenciales de inmediato en la aplicación y en tu navegador sin necesidad de probar la conexión"
+            >
+              {savingOnly ? <RefreshCw size={14} className="animate-spin" /> : <Save size={14} />}
+              <span>Guardar Credenciales</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveAndTest}
+              disabled={status === 'testing' || !tenantId || !clientId || (!clientSecret && !secretSet)}
+              className="flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-medium text-sm px-5 py-2.5 rounded-lg shadow-sm transition-all cursor-pointer"
+            >
+              {status === 'testing' ? (
+                <>
+                  <RefreshCw size={16} className="animate-spin" />
+                  <span>Verificando conexión...</span>
+                </>
+              ) : (
+                <>
+                  <ShieldCheck size={16} />
+                  <span>Probar y Guardar Conexión</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </div>
 

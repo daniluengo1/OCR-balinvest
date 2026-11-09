@@ -1,6 +1,14 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
-import { getAccessToken, getBcCompanies, getEffectiveBcConfig } from '@/lib/bcClient';
+import {
+  getAccessToken,
+  getBcCompanies,
+  getEffectiveBcConfig,
+  saveBcConfigLocally,
+  DEFAULT_TENANT_ID,
+  DEFAULT_CLIENT_ID,
+  DEFAULT_ENVIRONMENT,
+} from '@/lib/bcClient';
 
 export const dynamic = 'force-dynamic';
 
@@ -42,7 +50,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     const body = await req.json();
-    const { tenantId, clientId, clientSecret, environment, companyId, testOnly } = body;
+    const { tenantId, clientId, clientSecret, environment, companyId, testOnly, saveOnly } = body;
 
     let current: any = null;
     try {
@@ -52,9 +60,10 @@ export async function POST(req: Request) {
     }
 
     const effective = await getEffectiveBcConfig();
-    const finalTenant = (tenantId || current?.tenantId || effective.tenantId || '').trim();
-    const finalClient = (clientId || current?.clientId || effective.clientId || '').trim();
+    const finalTenant = (tenantId || current?.tenantId || effective.tenantId || DEFAULT_TENANT_ID).trim();
+    const finalClient = (clientId || current?.clientId || effective.clientId || DEFAULT_CLIENT_ID).trim();
     const finalSecret = clientSecret ? clientSecret.trim() : (current?.clientSecret || effective.clientSecret || '');
+    const activeEnv = (environment?.trim() || effective.environment || DEFAULT_ENVIRONMENT).trim();
 
     if (!finalTenant || !finalClient || !finalSecret) {
       return NextResponse.json({
@@ -63,8 +72,95 @@ export async function POST(req: Request) {
       }, { status: 400 });
     }
 
+    // Helper para guardar configuración en todos los soportes (Base de datos y archivo JSON persistente)
+    const persistConfig = async (assignedCompany?: string) => {
+      try {
+        await prisma.businessCentralConfig.upsert({
+          where: { id: 1 },
+          update: {
+            tenantId: finalTenant,
+            clientId: finalClient,
+            clientSecret: finalSecret,
+            environment: activeEnv,
+            companyId: assignedCompany || companyId || (current?.companyId ?? ''),
+          },
+          create: {
+            id: 1,
+            tenantId: finalTenant,
+            clientId: finalClient,
+            clientSecret: finalSecret,
+            environment: activeEnv,
+            companyId: assignedCompany || companyId || '',
+          }
+        });
+      } catch (dbErr: any) {
+        console.warn('Aviso: no se pudo escribir en SQLite en entorno serverless (Vercel):', dbErr.message);
+      }
+
+      await saveBcConfigLocally(finalTenant, finalClient, finalSecret, activeEnv, assignedCompany || companyId);
+    };
+
+    // Helper para adjuntar cookies duraderas (10 años) a la respuesta
+    const attachCookies = (res: NextResponse, assignedCompany?: string) => {
+      const cookieOpts = {
+        httpOnly: true,
+        sameSite: 'lax' as const,
+        path: '/',
+        maxAge: 315360000, // 10 años
+      };
+      res.cookies.set('bc_tenant_id', finalTenant, cookieOpts);
+      res.cookies.set('bc_client_id', finalClient, cookieOpts);
+      if (finalSecret) {
+        res.cookies.set('bc_client_secret', finalSecret, cookieOpts);
+      }
+      res.cookies.set('bc_environment', activeEnv, cookieOpts);
+      if (assignedCompany || companyId) {
+        const comp = assignedCompany || companyId;
+        res.cookies.set('bc_company_id', comp, cookieOpts);
+        res.cookies.set('empresa_activa', comp, { sameSite: 'lax', path: '/', maxAge: 315360000 });
+        res.cookies.set('craze_selected_company', comp, { sameSite: 'lax', path: '/', maxAge: 315360000 });
+      }
+    };
+
+    // Si solo se solicitó guardar sin probar
+    if (saveOnly) {
+      await persistConfig();
+      const res = NextResponse.json({
+        ok: true,
+        saved: true,
+        message: 'Configuración guardada permanentemente en la aplicación y navegador.',
+        config: {
+          tenantId: finalTenant,
+          clientId: finalClient,
+          environment: activeEnv,
+          clientSecretSet: true,
+        },
+      });
+      attachCookies(res);
+      return res;
+    }
+
     // 1. Probar obtención de token OAuth en Microsoft Entra ID
-    const token = await getAccessToken(finalTenant, finalClient, finalSecret);
+    let token = '';
+    try {
+      token = await getAccessToken(finalTenant, finalClient, finalSecret);
+    } catch (authErr: any) {
+      // Guardar de todos modos para que el usuario no pierda lo escrito
+      if (!testOnly) await persistConfig();
+      const res = NextResponse.json({
+        ok: false,
+        saved: true,
+        error: authErr.message || 'Error de autenticación con Microsoft Entra ID.',
+        config: {
+          tenantId: finalTenant,
+          clientId: finalClient,
+          environment: activeEnv,
+          clientSecretSet: true,
+        }
+      }, { status: 400 });
+      if (!testOnly) attachCookies(res);
+      return res;
+    }
 
     let tokenClaims: any = {};
     try {
@@ -75,7 +171,6 @@ export async function POST(req: Request) {
     } catch {}
 
     // 2. Probar acceso a la API de Business Central y listar empresas
-    let activeEnv = environment?.trim() || effective.environment || 'Production';
     let root = `https://api.businesscentral.dynamics.com/v2.0/${finalTenant}/${encodeURIComponent(activeEnv)}`;
     let compRes = await fetch(`${root}/api/v2.0/companies`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
@@ -83,6 +178,7 @@ export async function POST(req: Request) {
     });
 
     // Si devuelve 404 NoEnvironment, probar automáticamente variantes comunes de nombres de entorno
+    let detectedEnv = activeEnv;
     if (!compRes.ok && compRes.status === 404) {
       const errClone = compRes.clone();
       const errText = await errClone.text();
@@ -98,7 +194,7 @@ export async function POST(req: Request) {
               cache: 'no-store',
             });
             if (probe.ok) {
-              activeEnv = candidate;
+              detectedEnv = candidate;
               compRes = probe;
               root = testRoot;
               break;
@@ -116,7 +212,7 @@ export async function POST(req: Request) {
       
       let helpMsg = '';
       if (isNoEnv) {
-        helpMsg = ` El entorno "${activeEnv}" no existe en este Tenant de Business Central. Revisa el nombre exacto del entorno en la URL de Business Central (ej. https://businesscentral.dynamics.com/<tenant>/<entorno>) o en el Business Central Admin Center (suele ser "Produccion", "Sandbox", "PROD", etc.).`;
+        helpMsg = ` El entorno "${detectedEnv}" no existe en este Tenant de Business Central. Revisa el nombre exacto del entorno en la URL de Business Central (ej. https://businesscentral.dynamics.com/<tenant>/<entorno>) o en el Business Central Admin Center (suele ser "Produccion", "Sandbox", "PROD", etc.).`;
       } else if (isAuthErr) {
         if (roles.length === 0) {
           helpMsg = ` [DIAGNÓSTICO: El token de Microsoft Entra NO tiene roles de aplicación de Business Central (roles: vacíos). En Azure Portal (portal.azure.com > Registros de aplicaciones > OCR > Permisos de API), comprueba que hayas agregado "Dynamics 365 Business Central" como "Permisos de aplicación" (Application permissions -> API.ReadWrite.All) y NO como "Permisos delegados", y pulsa el botón "Conceder consentimiento de administrador para..." para que tenga el check verde].`;
@@ -127,10 +223,22 @@ export async function POST(req: Request) {
         helpMsg = ` Verifica que la aplicación esté dada de alta en "Aplicaciones de Microsoft Entra" dentro de Business Central.`;
       }
 
-      return NextResponse.json({
+      // Persistir de todos modos para que no se pierdan los datos introducidos
+      if (!testOnly) await persistConfig();
+
+      const res = NextResponse.json({
         ok: false,
-        error: `Conexión con Entra ID exitosa, pero Business Central devolvió error ${compRes.status}: ${errText}.${helpMsg}`
+        saved: true,
+        error: `Conexión con Entra ID exitosa, pero Business Central devolvió error ${compRes.status}: ${errText}.${helpMsg}`,
+        config: {
+          tenantId: finalTenant,
+          clientId: finalClient,
+          environment: detectedEnv,
+          clientSecretSet: true,
+        }
       }, { status: 400 });
+      if (!testOnly) attachCookies(res);
+      return res;
     }
 
     const compData = await compRes.json();
@@ -140,71 +248,36 @@ export async function POST(req: Request) {
       displayName: c.displayName || c.name,
     }));
 
-    // 3. Guardar en base de datos si no es solo test (con tolerancia a entornos serverless de solo lectura)
-    if (!testOnly) {
-      try {
-        await prisma.businessCentralConfig.upsert({
-          where: { id: 1 },
-          update: {
-            tenantId: finalTenant,
-            clientId: finalClient,
-            clientSecret: finalSecret,
-            environment: activeEnv,
-            companyId: companyId || (companies[0]?.name ?? ''),
-          },
-          create: {
-            id: 1,
-            tenantId: finalTenant,
-            clientId: finalClient,
-            clientSecret: finalSecret,
-            environment: activeEnv,
-            companyId: companyId || (companies[0]?.name ?? ''),
-          }
-        });
-      } catch (dbErr: any) {
-        console.warn('Aviso: no se pudo escribir en SQLite en entorno serverless (Vercel):', dbErr.message);
-      }
-    }
-
     const selectedCompName = companyId || (companies[0]?.name ?? '');
+
+    // 3. Guardar en base de datos y archivo JSON si no es solo test
+    if (!testOnly) {
+      await persistConfig(selectedCompName);
+    }
 
     const res = NextResponse.json({
       ok: true,
-      detectedEnvironment: activeEnv !== environment?.trim() ? activeEnv : undefined,
-      message: activeEnv !== environment?.trim()
-        ? `Conexión verificada con éxito con Business Central (entorno detectado: "${activeEnv}").`
+      saved: true,
+      detectedEnvironment: detectedEnv !== environment?.trim() ? detectedEnv : undefined,
+      message: detectedEnv !== environment?.trim()
+        ? `Conexión verificada con éxito con Business Central (entorno detectado: "${detectedEnv}").`
         : 'Conexión verificada con éxito con Microsoft Dynamics 365 Business Central.',
       companies,
       config: {
         tenantId: finalTenant,
         clientId: finalClient,
-        environment: activeEnv,
+        environment: detectedEnv,
         companyId: selectedCompName,
+        clientSecretSet: true,
       },
     });
 
     if (!testOnly) {
-      const cookieOpts = {
-        httpOnly: true,
-        sameSite: 'lax' as const,
-        path: '/',
-        maxAge: 31536000,
-      };
-      res.cookies.set('bc_tenant_id', finalTenant, cookieOpts);
-      res.cookies.set('bc_client_id', finalClient, cookieOpts);
-      if (finalSecret) {
-        res.cookies.set('bc_client_secret', finalSecret, cookieOpts);
-      }
-      res.cookies.set('bc_environment', activeEnv, cookieOpts);
-      if (selectedCompName) {
-        res.cookies.set('bc_company_id', selectedCompName, cookieOpts);
-        res.cookies.set('empresa_activa', selectedCompName, { sameSite: 'lax', path: '/', maxAge: 31536000 });
-        res.cookies.set('craze_selected_company', selectedCompName, { sameSite: 'lax', path: '/', maxAge: 31536000 });
-      }
+      attachCookies(res, selectedCompName);
     }
 
     return res;
   } catch (error: any) {
-    return NextResponse.json({ ok: false, error: error.message }, { status: 400 });
+    return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }
 }

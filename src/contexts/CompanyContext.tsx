@@ -29,8 +29,38 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
       setIsLoading(true);
       const res = await fetch('/api/bc-config');
       if (res.ok) {
-        const data = await res.json();
-        const list: CompanyItem[] = data.companies || [];
+        let data = await res.json();
+        let list: CompanyItem[] = data.companies || [];
+
+        // Si el servidor no tiene empresas conectadas (ej. tras reinicio en Vercel), rehidratar desde localStorage
+        if (list.length === 0 && typeof window !== 'undefined') {
+          try {
+            const raw = localStorage.getItem('bc_app_credentials');
+            if (raw) {
+              const creds = JSON.parse(raw);
+              if (creds.clientSecret) {
+                const rehydrated = await fetch('/api/bc-config', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    tenantId: creds.tenantId,
+                    clientId: creds.clientId,
+                    clientSecret: creds.clientSecret,
+                    environment: creds.environment,
+                  }),
+                });
+                if (rehydrated.ok) {
+                  const reData = await rehydrated.json();
+                  if (Array.isArray(reData.companies) && reData.companies.length > 0) {
+                    data = reData;
+                    list = reData.companies;
+                  }
+                }
+              }
+            }
+          } catch {}
+        }
+
         setCompanies(list);
 
         const stored = localStorage.getItem('empresa_activa');
@@ -40,13 +70,13 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
 
         if (stored && list.some(c => c.name === stored)) {
           setSelectedCompanyState(stored);
-          document.cookie = `empresa_activa=${encodeURIComponent(stored)}; path=/; max-age=31536000`;
-          document.cookie = `craze_selected_company=${encodeURIComponent(stored)}; path=/; max-age=31536000`;
+          document.cookie = `empresa_activa=${encodeURIComponent(stored)}; path=/; max-age=315360000`;
+          document.cookie = `craze_selected_company=${encodeURIComponent(stored)}; path=/; max-age=315360000`;
         } else if (defaultCompany) {
           setSelectedCompanyState(defaultCompany);
           localStorage.setItem('empresa_activa', defaultCompany);
-          document.cookie = `empresa_activa=${encodeURIComponent(defaultCompany)}; path=/; max-age=31536000`;
-          document.cookie = `craze_selected_company=${encodeURIComponent(defaultCompany)}; path=/; max-age=31536000`;
+          document.cookie = `empresa_activa=${encodeURIComponent(defaultCompany)}; path=/; max-age=315360000`;
+          document.cookie = `craze_selected_company=${encodeURIComponent(defaultCompany)}; path=/; max-age=315360000`;
         } else {
           setSelectedCompanyState('');
         }

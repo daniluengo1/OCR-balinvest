@@ -9,10 +9,10 @@ datasource db {
 
 model BusinessCentralConfig {
   id           Int      @id @default(1)
-  tenantId     String   @default("325946cd-5a64-466a-89b4-c7db382b75b6")
-  clientId     String   @default("")
+  tenantId     String   @default("e9cf8bf3-1d78-4f23-94f9-9a494d01dc4e")
+  clientId     String   @default("6b5e0661-54fc-407e-8c2b-b447b79a9a23")
   clientSecret String   @default("")
-  environment  String   @default("Production")
+  environment  String   @default("PRODSTR")
   companyId    String   @default("")
   updatedAt    DateTime @updatedAt
 }
