@@ -22,14 +22,19 @@ export default function DashboardPage() {
   return (
     <div className="p-8 max-w-6xl mx-auto space-y-8">
       {/* Welcome Hero */}
-      <div className="bg-gradient-to-r from-indigo-700 via-indigo-600 to-blue-600 rounded-2xl p-8 text-white shadow-lg shadow-indigo-100 flex flex-col md:flex-row items-start md:items-center justify-between gap-6">
+      <div
+        className="app-hero-banner rounded-2xl p-8 text-white shadow-lg flex flex-col md:flex-row items-start md:items-center justify-between gap-6 transition-colors duration-200"
+        style={{
+          background: 'linear-gradient(120deg, var(--brand-accent) 0%, color-mix(in srgb, var(--brand-accent) 78%, #0f172a) 100%)',
+        }}
+      >
         <div>
-          <div className="flex items-center gap-2 text-indigo-100 text-xs font-semibold uppercase tracking-wider mb-2">
+          <div className="flex items-center gap-2 text-white/80 text-xs font-semibold uppercase tracking-wider mb-2">
             <Building2 size={14} />
             <span>{selectedCompany || 'Entorno de Producción'}</span>
           </div>
           <h1 className="text-3xl font-extrabold tracking-tight">Plataforma de Gestión Empresarial</h1>
-          <p className="text-indigo-100 text-sm mt-2 max-w-xl">
+          <p className="text-white/85 text-sm mt-2 max-w-xl">
             Automatización contable inteligente conectada en tiempo real a Microsoft Dynamics 365 Business Central.
           </p>
         </div>
@@ -37,14 +42,14 @@ export default function DashboardPage() {
         <div className="flex items-center gap-3">
           <Link
             href="/ocr"
-            className="flex items-center gap-2 bg-white text-indigo-700 hover:bg-indigo-50 font-semibold px-5 py-3 rounded-xl shadow-md transition-all text-sm"
+            className="app-hero-cta flex items-center gap-2 bg-white text-slate-900 hover:bg-slate-50 font-semibold px-5 py-3 rounded-xl shadow-md transition-all text-sm"
           >
             <FileScan size={18} />
             <span>Subir Facturas OCR</span>
           </Link>
           <Link
             href="/settings"
-            className="flex items-center gap-2 bg-indigo-500/40 hover:bg-indigo-500/60 text-white font-medium px-4 py-3 rounded-xl border border-white/20 transition-all text-sm"
+            className="flex items-center gap-2 bg-white/15 hover:bg-white/25 text-white font-medium px-4 py-3 rounded-xl border border-white/25 transition-all text-sm"
           >
             <Settings size={18} />
             <span>Ajustes</span>

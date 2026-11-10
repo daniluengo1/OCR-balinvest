@@ -2,8 +2,22 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText, Landmark, BookOpen, FileSpreadsheet } from 'lucide-react';
+import {
+  Building2,
+  FileScan,
+  LayoutDashboard,
+  Settings,
+  History,
+  ReceiptText,
+  Landmark,
+  BookOpen,
+  FileSpreadsheet,
+  Sun,
+  Moon,
+  PanelLeft,
+} from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
+import { useBranding, type ThemeMode } from '@/contexts/BrandingContext';
 import { CompanyCombobox } from '@/components/CompanyCombobox';
 import { SIN_BC, SIN_BC_LABEL } from '@/lib/memoria/sin-bc';
 
@@ -12,6 +26,8 @@ import { useState, useEffect } from 'react';
 export default function Sidebar() {
   const pathname = usePathname();
   const { companies, selectedCompany, setSelectedCompany, isLoading } = useCompany();
+  const { branding, updateBranding } = useBranding();
+  const isDarkSidebar = branding.themeMode === 'night' || branding.themeMode === 'bam';
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
   const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
   const [enableExtractos, setEnableExtractos] = useState<boolean>(true);
@@ -45,8 +61,8 @@ export default function Sidebar() {
     } catch {}
 
     fetch('/api/settings/modules')
-      .then(res => res.json())
-      .then(data => {
+      .then((res) => res.json())
+      .then((data) => {
         if (data.ok && typeof data.enableOrdenesPago === 'boolean') {
           const localStored = localStorage.getItem('enable_ordenes_pago');
           if (data.enableOrdenesPago || localStored === null) {
@@ -106,24 +122,39 @@ export default function Sidebar() {
   ];
 
   return (
-    <aside className="w-64 flex-shrink-0 border-r border-gray-200 bg-white flex flex-col h-full shadow-sm">
+    <aside className="app-sidebar w-64 flex-shrink-0 border-r border-gray-200 bg-white flex flex-col h-full shadow-sm transition-colors duration-200">
       {/* Brand Header */}
-      <div className="p-5 border-b border-gray-100 flex flex-col justify-center">
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center text-white font-bold shadow-md shadow-indigo-100">
-            BC
+      <div className="app-sidebar-header p-5 border-b border-gray-100 flex flex-col justify-center">
+        {branding.logoDataUrl ? (
+          <div className="flex items-center justify-between gap-2">
+            <img
+              src={branding.logoDataUrl}
+              alt="Logo"
+              className={`h-10 w-auto max-w-[190px] object-contain object-left transition-all ${
+                isDarkSidebar && branding.logoInvertDark ? 'brightness-0 invert' : ''
+              }`}
+            />
           </div>
-          <div>
-            <h1 className="font-bold text-gray-900 leading-none">Gestión Empresa</h1>
-            <span className="text-[11px] text-gray-500 font-medium">Business Central 28.5</span>
+        ) : (
+          <div className="flex items-center gap-2.5">
+            <div
+              className="w-8 h-8 rounded-lg flex items-center justify-center text-white font-bold shadow-md"
+              style={{ backgroundColor: branding.topBarColor }}
+            >
+              BC
+            </div>
+            <div>
+              <h1 className={`font-bold leading-none ${isDarkSidebar ? 'text-white' : 'text-gray-900'}`}>Gestión Empresa</h1>
+              <span className={`text-[11px] font-medium ${isDarkSidebar ? 'text-zinc-400' : 'text-gray-500'}`}>Business Central 28.5</span>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Selector de Empresa Activa con Buscador Instantáneo */}
-        <div className="mt-4">
+        <div className="app-sidebar-divider mt-4">
           <label className="text-[10px] font-semibold tracking-wider text-gray-400 uppercase flex items-center justify-between mb-1.5">
             <span className="flex items-center gap-1">
-              <Building2 size={11} className="text-indigo-600" /> Empresa activa
+              <Building2 size={11} className={isDarkSidebar ? 'text-zinc-400' : 'text-indigo-600'} /> Empresa activa
             </span>
             {companies.length > 0 && (
               <span className="text-[9px] font-mono text-gray-400 font-normal">
@@ -132,7 +163,7 @@ export default function Sidebar() {
             )}
           </label>
           {isLoading ? (
-            <div className="h-8 bg-gray-100 rounded-md animate-pulse" />
+            <div className={`h-8 rounded-md animate-pulse ${isDarkSidebar ? 'bg-zinc-800' : 'bg-gray-100'}`} />
           ) : (
             <>
               {/* Primera opción: empresa sin datos en BC, que se lleva en Excel (Comptes Anuals). */}
@@ -171,27 +202,77 @@ export default function Sidebar() {
               href={item.href}
               className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
                 isActive
-                  ? 'bg-indigo-50 text-indigo-700 font-semibold shadow-sm border border-indigo-100/70'
-                  : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+                  ? 'app-sidebar-nav-item-active bg-indigo-50 text-indigo-700 font-semibold shadow-sm border border-indigo-100/70'
+                  : 'app-sidebar-nav-item text-gray-600 hover:bg-gray-50 hover:text-gray-900'
               }`}
+              style={
+                isActive && !isDarkSidebar
+                  ? {
+                      borderLeftWidth: '3px',
+                      borderLeftColor: branding.topBarColor,
+                    }
+                  : undefined
+              }
             >
-              <Icon size={18} className={isActive ? 'text-indigo-600' : 'text-gray-400'} />
+              <Icon
+                size={18}
+                className={isActive ? (isDarkSidebar ? 'text-white' : 'text-indigo-600') : isDarkSidebar ? 'text-zinc-500' : 'text-gray-400'}
+                style={isActive && !isDarkSidebar ? { color: branding.topBarColor } : undefined}
+              />
               <span>{item.label}</span>
             </Link>
           );
         })}
       </nav>
 
-      {/* Footer del Sidebar con estado de conexión */}
-      <div className="p-4 border-t border-gray-100 bg-gray-50/50">
-        <div className="flex items-center justify-between text-xs">
-          <span className="text-gray-500 font-medium">Estado API</span>
-          <span className="flex items-center gap-1.5 text-emerald-600 font-medium">
+      {/* Footer del Sidebar con selector rápido Día/Noche y estado de conexión */}
+      <div className="app-sidebar-footer p-3 border-t border-gray-100 bg-gray-50/70 space-y-2.5">
+        <div
+          className={`grid grid-cols-3 gap-1 p-0.5 rounded-lg border text-[11px] font-medium ${
+            isDarkSidebar ? 'bg-[#141417] border-white/10' : 'bg-white border-gray-200'
+          }`}
+          role="group"
+          aria-label="Modo de pantalla"
+        >
+          {(
+            [
+              { mode: 'day' as ThemeMode, label: 'Día', Icon: Sun },
+              { mode: 'bam' as ThemeMode, label: 'Barra', Icon: PanelLeft },
+              { mode: 'night' as ThemeMode, label: 'Noche', Icon: Moon },
+            ] as const
+          ).map(({ mode, label, Icon }) => {
+            const active = branding.themeMode === mode;
+            return (
+              <button
+                key={mode}
+                type="button"
+                onClick={() => void updateBranding({ themeMode: mode })}
+                title={mode === 'day' ? 'Modo Día' : mode === 'bam' ? 'Barra negra (estilo foto)' : 'Modo Noche'}
+                className={`flex items-center justify-center gap-1 py-1 rounded-md transition-colors cursor-pointer ${
+                  active
+                    ? isDarkSidebar
+                      ? 'bg-zinc-800 text-white font-semibold'
+                      : 'bg-slate-900 text-white font-semibold'
+                    : isDarkSidebar
+                      ? 'text-zinc-400 hover:text-zinc-200'
+                      : 'text-gray-500 hover:text-gray-800'
+                }`}
+              >
+                <Icon size={12} />
+                <span>{label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex items-center justify-between text-xs px-1">
+          <span className={isDarkSidebar ? 'text-zinc-400 font-medium' : 'text-gray-500 font-medium'}>Estado API</span>
+          <span className="flex items-center gap-1.5 text-emerald-500 font-medium">
             <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
             Conectado
           </span>
         </div>
-        <div className="mt-2 text-[11px] text-gray-400 flex items-center justify-between">
+        <div className={`text-[11px] flex items-center justify-between px-1 ${isDarkSidebar ? 'text-zinc-500' : 'text-gray-400'}`}>
           <span>Microsoft Dynamics 365</span>
           <span className="font-mono">v2.0</span>
         </div>

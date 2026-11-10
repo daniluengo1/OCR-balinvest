@@ -3,6 +3,8 @@
 :root {
   --background: #ffffff;
   --foreground: #171717;
+  --brand-accent: #4f46e5;
+  --brand-accent-rgb: 79, 70, 229;
 }
 
 @theme inline {
@@ -12,24 +14,299 @@
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
 
+/* ==========================================================================
+   MODO BARRA NEGRA (ESTILO BAM) Y MODO NOCHE: BARRA LATERAL NEGRA
+   ========================================================================== */
+html[data-theme="bam"] aside.app-sidebar,
+html[data-theme="night"] aside.app-sidebar {
+  background-color: #0b0b0c !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-header,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-header {
+  background: linear-gradient(180deg, #111113 0%, #0b0b0c 100%) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-divider,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-divider {
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-footer,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-footer {
+  background-color: #09090a !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-badge,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-badge {
+  background-color: rgba(255, 255, 255, 0.09) !important;
+  color: #e4e4e7 !important;
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar select,
+html[data-theme="night"] aside.app-sidebar select,
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-header button,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-header button {
+  background-color: #161618 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar select:hover,
+html[data-theme="night"] aside.app-sidebar select:hover,
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-header button:hover,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-header button:hover {
+  background-color: #1d1d21 !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar select option,
+html[data-theme="night"] aside.app-sidebar select option {
+  background-color: #161618;
+  color: #f4f4f5;
+}
+
+html[data-theme="bam"] aside.app-sidebar label,
+html[data-theme="night"] aside.app-sidebar label {
+  color: #a1a1aa !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-admin-box,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-admin-box {
+  background-color: #161618 !important;
+  border-color: rgba(255, 255, 255, 0.1) !important;
+  color: #d4d4d8 !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-nav-item,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-nav-item {
+  color: #d4d4d8 !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-nav-item:hover,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-nav-item:hover {
+  background-color: rgba(255, 255, 255, 0.06) !important;
+  color: #ffffff !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-nav-item-active,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-nav-item-active {
+  background-color: #1d1d22 !important;
+  color: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: inset 3px 0 0 0 var(--brand-accent) !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-user-name,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-user-name {
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="bam"] aside.app-sidebar .app-sidebar-user-email,
+html[data-theme="night"] aside.app-sidebar .app-sidebar-user-email {
+  color: #a1a1aa !important;
+}
+
+/* Estilo BAM: fondo principal cálido crema como la referencia */
+html[data-theme="bam"] body,
+html[data-theme="bam"] main.app-main {
+  background-color: #f5f3ef !important;
+}
+
+/* ==========================================================================
+   MODO NOCHE COMPLETO (PANTALLA NEGRA / CARBÓN CON ALTO CONTRASTE)
+   ========================================================================== */
+html[data-theme="night"] {
+  color-scheme: dark;
+  --background: #0c0c0e;
+  --foreground: #f4f4f5;
+}
+
+html[data-theme="night"] body,
+html[data-theme="night"] main.app-main {
+  background-color: #0e0e11 !important;
+  color: #f4f4f5 !important;
+}
+
+/* Superficies principales en modo noche */
+html[data-theme="night"] main .bg-white,
+html[data-theme="night"] .app-night-portal.bg-white,
+html[data-theme="night"] [role="dialog"] .bg-white {
+  background-color: #17171b !important;
+}
+
+html[data-theme="night"] main .bg-slate-50,
+html[data-theme="night"] main .bg-gray-50,
+html[data-theme="night"] main .bg-slate-50\/70,
+html[data-theme="night"] main .bg-gray-50\/70,
+html[data-theme="night"] main .bg-gray-50\/50,
+html[data-theme="night"] main .bg-gray-50\/40,
+html[data-theme="night"] main .bg-slate-100,
+html[data-theme="night"] main .bg-gray-100 {
+  background-color: #121216 !important;
+}
+
+html[data-theme="night"] main .hover\:bg-gray-50:hover,
+html[data-theme="night"] main .hover\:bg-slate-50:hover,
+html[data-theme="night"] main .hover\:bg-slate-100:hover,
+html[data-theme="night"] main .hover\:bg-gray-100:hover {
+  background-color: #202026 !important;
+}
+
+/* Bordes en modo noche */
+html[data-theme="night"] main .border-gray-100,
+html[data-theme="night"] main .border-gray-200,
+html[data-theme="night"] main .border-gray-200\/80,
+html[data-theme="night"] main .border-gray-300,
+html[data-theme="night"] main .border-slate-100,
+html[data-theme="night"] main .border-slate-200,
+html[data-theme="night"] main .border-slate-300,
+html[data-theme="night"] main .divide-gray-100 > :not(:first-child),
+html[data-theme="night"] main .divide-gray-200 > :not(:first-child),
+html[data-theme="night"] main .divide-slate-100 > :not(:first-child) {
+  border-color: #27272d !important;
+}
+
+/* Textos en modo noche */
+html[data-theme="night"] main .text-gray-900,
+html[data-theme="night"] main .text-slate-900,
+html[data-theme="night"] main .text-gray-800,
+html[data-theme="night"] main .text-slate-800 {
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="night"] main .text-gray-700,
+html[data-theme="night"] main .text-slate-700 {
+  color: #e4e4e7 !important;
+}
+
+html[data-theme="night"] main .text-gray-600,
+html[data-theme="night"] main .text-slate-600 {
+  color: #c4c4cc !important;
+}
+
+html[data-theme="night"] main .text-gray-500,
+html[data-theme="night"] main .text-slate-500 {
+  color: #a1a1aa !important;
+}
+
+html[data-theme="night"] main .text-gray-400,
+html[data-theme="night"] main .text-slate-400 {
+  color: #71717a !important;
+}
+
+/* Inputs, selects y textareas en modo noche */
+html[data-theme="night"] main input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+html[data-theme="night"] main select,
+html[data-theme="night"] main textarea {
+  background-color: #111115 !important;
+  border-color: #32323a !important;
+  color: #f4f4f5 !important;
+}
+
+html[data-theme="night"] main input::placeholder,
+html[data-theme="night"] main textarea::placeholder {
+  color: #71717a !important;
+}
+
+/* Fondos suaves de acento en modo noche (manteniendo contraste) */
+html[data-theme="night"] main .bg-indigo-50,
+html[data-theme="night"] main .bg-indigo-50\/60,
+html[data-theme="night"] main .bg-indigo-50\/70 {
+  background-color: rgba(79, 70, 229, 0.16) !important;
+}
+
+html[data-theme="night"] main .bg-emerald-50,
+html[data-theme="night"] main .bg-emerald-50\/60 {
+  background-color: rgba(16, 185, 129, 0.14) !important;
+}
+
+html[data-theme="night"] main .bg-amber-50,
+html[data-theme="night"] main .bg-amber-50\/50,
+html[data-theme="night"] main .bg-amber-50\/70 {
+  background-color: rgba(245, 158, 11, 0.14) !important;
+}
+
+html[data-theme="night"] main .bg-red-50,
+html[data-theme="night"] main .bg-red-50\/70,
+html[data-theme="night"] main .bg-rose-50 {
+  background-color: rgba(239, 68, 68, 0.14) !important;
+}
+
+html[data-theme="night"] main .bg-purple-50,
+html[data-theme="night"] main .bg-sky-50,
+html[data-theme="night"] main .bg-cyan-50,
+html[data-theme="night"] main .bg-blue-50 {
+  background-color: rgba(56, 189, 248, 0.13) !important;
+}
+
+html[data-theme="night"] main .text-indigo-900,
+html[data-theme="night"] main .text-indigo-800,
+html[data-theme="night"] main .text-indigo-700 {
+  color: #a5b4fc !important;
+}
+
+html[data-theme="night"] main .text-emerald-900,
+html[data-theme="night"] main .text-emerald-800,
+html[data-theme="night"] main .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+
+html[data-theme="night"] main .text-amber-900,
+html[data-theme="night"] main .text-amber-800,
+html[data-theme="night"] main .text-amber-700 {
+  color: #fcd34d !important;
+}
+
+html[data-theme="night"] main .text-red-900,
+html[data-theme="night"] main .text-red-800,
+html[data-theme="night"] main .text-red-700 {
+  color: #fca5a5 !important;
+}
+
+html[data-theme="night"] main .text-purple-900,
+html[data-theme="night"] main .text-purple-800,
+html[data-theme="night"] main .text-purple-700 {
+  color: #d8b4fe !important;
+}
+
+html[data-theme="night"] main .border-indigo-200,
+html[data-theme="night"] main .border-indigo-300,
+html[data-theme="night"] main .border-purple-200,
+html[data-theme="night"] main .border-purple-200\/80,
+html[data-theme="night"] main .border-purple-100,
+html[data-theme="night"] main .border-emerald-200,
+html[data-theme="night"] main .border-amber-200,
+html[data-theme="night"] main .border-red-200 {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Mantener botón blanco sobre hero legible en modo noche */
+html[data-theme="night"] main .app-hero-banner {
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45) !important;
+}
+
+html[data-theme="night"] main .app-hero-banner .app-hero-cta {
+  background-color: #ffffff !important;
+  color: #111827 !important;
+}
+
 /* Reporting: exportación a PDF (imprimir → Guardar como PDF) */
 @media print {
   @page { size: A4 landscape; margin: 10mm; }
-  html, body { height: auto !important; overflow: visible !important; display: block !important; background: #fff !important; }
-  body > aside, aside { display: none !important; }
-  main { overflow: visible !important; }
+  html, body { height: auto !important; overflow: visible !important; display: block !important; background: #fff !important; color: #171717 !important; }
+  body > aside, aside, .app-top-accent-bar { display: none !important; }
+  main { overflow: visible !important; background: #fff !important; }
   .rpt-root { background: #fff !important; padding-bottom: 0 !important; }
   .rpt-header { position: static !important; border: 0 !important; }
   .rpt-noprint { display: none !important; }

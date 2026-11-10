@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
 import { MailSettingsCard } from '@/app/_informe/mail-settings';
+import { BrandingSettingsCard } from '@/components/BrandingSettingsCard';
 
 export default function SettingsPage() {
   const { companies: ctxCompanies, refreshCompanies } = useCompany();
@@ -600,9 +601,12 @@ export default function SettingsPage() {
       <div>
         <h1 className="text-2xl font-bold text-gray-900">Setup</h1>
         <p className="text-sm text-gray-500 mt-1">
-          Gestiona las credenciales de conexión API (OAuth 2.0) entre la plataforma y tu entorno de Microsoft Dynamics 365 Business Central.
+          Gestiona las credenciales de conexión API (OAuth 2.0) entre la plataforma y tu entorno de Microsoft Dynamics 365 Business Central, así como la apariencia de la aplicación.
         </p>
       </div>
+
+      {/* Personalización de apariencia: Logo, color superior y Modo Día / Noche */}
+      <BrandingSettingsCard />
 
       {/* Estado actual de la conexión */}
       {status === 'success' && (
