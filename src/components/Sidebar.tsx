@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText } from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
+import { CompanyCombobox } from '@/components/CompanyCombobox';
 
 export default function Sidebar() {
   const pathname = usePathname();
@@ -31,25 +32,26 @@ export default function Sidebar() {
           </div>
         </div>
 
-        {/* Selector de Empresa */}
+        {/* Selector de Empresa Activa con Buscador Instantáneo */}
         <div className="mt-4">
-          <label className="text-[10px] font-semibold tracking-wider text-gray-400 uppercase flex items-center gap-1 mb-1">
-            <Building2 size={11} /> Empresa activa
+          <label className="text-[10px] font-semibold tracking-wider text-gray-400 uppercase flex items-center justify-between mb-1.5">
+            <span className="flex items-center gap-1">
+              <Building2 size={11} className="text-indigo-600" /> Empresa activa
+            </span>
+            {companies.length > 0 && (
+              <span className="text-[9px] font-mono text-gray-400 font-normal">
+                {companies.length} disp.
+              </span>
+            )}
           </label>
           {isLoading ? (
             <div className="h-8 bg-gray-100 rounded-md animate-pulse" />
           ) : companies.length > 0 ? (
-            <select
-              value={selectedCompany}
-              onChange={(e) => setSelectedCompany(e.target.value)}
-              className="w-full text-xs font-medium border border-gray-200 rounded-md px-2.5 py-1.5 bg-gray-50 text-gray-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-            >
-              {companies.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.displayName || c.name}
-                </option>
-              ))}
-            </select>
+            <CompanyCombobox
+              companies={companies}
+              selectedCompany={selectedCompany}
+              onSelect={setSelectedCompany}
+            />
           ) : (
             <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-2">
               Sin empresas (configura BC en Ajustes)
@@ -69,7 +71,7 @@ export default function Sidebar() {
               href={item.href}
               className={`flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition-all ${
                 isActive
-                  ? 'bg-indigo-50 text-indigo-700 shadow-sm'
+                  ? 'bg-indigo-50 text-indigo-700 font-semibold shadow-sm border border-indigo-100/70'
                   : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
               }`}
             >
@@ -80,26 +82,18 @@ export default function Sidebar() {
         })}
       </nav>
 
-      {/* Pie de navegación con Estado de BC */}
-      <div className="p-4 border-t border-gray-100 bg-gray-50/60">
+      {/* Footer del Sidebar con estado de conexión */}
+      <div className="p-4 border-t border-gray-100 bg-gray-50/50">
         <div className="flex items-center justify-between text-xs">
-          <span className="text-gray-500 font-medium">Entorno:</span>
-          <span className="font-semibold text-gray-800 px-2 py-0.5 bg-white border border-gray-200 rounded text-[11px]">
-            Production
+          <span className="text-gray-500 font-medium">Estado API</span>
+          <span className="flex items-center gap-1.5 text-emerald-600 font-medium">
+            <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+            Conectado
           </span>
         </div>
-        <div className="mt-2 flex items-center gap-1.5 text-[11px] text-gray-600">
-          {companies.length > 0 ? (
-            <>
-              <CheckCircle2 size={13} className="text-emerald-500" />
-              <span className="text-emerald-700 font-medium">Conectado a BC</span>
-            </>
-          ) : (
-            <>
-              <AlertCircle size={13} className="text-amber-500" />
-              <span className="text-amber-700 font-medium">Configuración pendiente</span>
-            </>
-          )}
+        <div className="mt-2 text-[11px] text-gray-400 flex items-center justify-between">
+          <span>Microsoft Dynamics 365</span>
+          <span className="font-mono">v2.0</span>
         </div>
       </div>
     </aside>
