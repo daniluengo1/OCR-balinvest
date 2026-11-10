@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect, useMemo, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { ChevronDown, Search, X, Check, Building2, Plus, Sparkles, AlertCircle } from 'lucide-react';
+import { ChevronDown, Search, X, Check, Building2, Plus, Sparkles, AlertCircle, RefreshCw } from 'lucide-react';
 import type { VendorCandidate } from '@/lib/ocr';
 
 export type BcVendor = {
@@ -23,6 +23,8 @@ interface VendorComboboxProps {
   disabled?: boolean;
   onSelect: (vendorNumber: string) => void;
   onOpenNewVendor?: () => void;
+  onRefreshVendors?: () => Promise<void> | void;
+  isRefreshingVendors?: boolean;
   className?: string;
 }
 
@@ -36,6 +38,8 @@ export function VendorCombobox({
   disabled = false,
   onSelect,
   onOpenNewVendor,
+  onRefreshVendors,
+  isRefreshingVendors = false,
   className = '',
 }: VendorComboboxProps) {
   const [open, setOpen] = useState(false);
@@ -246,6 +250,20 @@ export function VendorCombobox({
                 )}
               </div>
 
+              {onRefreshVendors && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await onRefreshVendors();
+                  }}
+                  disabled={isRefreshingVendors}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold text-gray-700 bg-gray-50 border border-gray-200 rounded-lg hover:bg-gray-100 transition-colors shrink-0 shadow-2xs disabled:opacity-50"
+                  title="Recargar proveedores en directo desde Business Central"
+                >
+                  <RefreshCw size={12} className={isRefreshingVendors ? 'animate-spin text-indigo-600' : ''} />
+                  <span>Recargar</span>
+                </button>
+              )}
               {onOpenNewVendor && (
                 <button
                   type="button"

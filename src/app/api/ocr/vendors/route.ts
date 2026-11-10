@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
+import prisma from '@/lib/prisma';
 import { getBcContext } from '@/lib/bcClient';
 import { searchVendors } from '@/lib/ocr';
 
@@ -13,15 +14,24 @@ export async function GET(req: Request) {
     const cookieStore = await cookies();
     const company = companyParam || headerCompany || cookieStore.get('empresa_activa')?.value || cookieStore.get('craze_selected_company')?.value || '';
     const term = url.searchParams.get('q') || '';
-    
+    const refresh = url.searchParams.get('refresh') === 'true';
+
     const ctx = await getBcContext(company || undefined);
-    const vendors = await searchVendors(ctx, term);
-    
-    return NextResponse.json({ 
+
+    if (refresh) {
+      try {
+        await prisma.apiConfig.delete({ where: { key: `cache:ocr:vendors:${ctx.companyName}` } }).catch(() => {});
+      } catch {}
+    }
+
+    const vendors = await searchVendors(ctx, term, refresh);
+
+    return NextResponse.json({
       ok: true,
-      vendors, 
+      vendors,
+      count: vendors.length,
       companyName: ctx.companyName,
-      companyId: ctx.companyId 
+      companyId: ctx.companyId,
     });
   } catch (error: any) {
     console.error('Error en /api/ocr/vendors:', error.message);

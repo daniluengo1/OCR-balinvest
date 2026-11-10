@@ -117,6 +117,23 @@ export default function OcrPage() {
   const [modalVendorDoc, setModalVendorDoc] = useState<Doc | null>(null);
   const [companyCountry, setCompanyCountry] = useState<string>('ES');
   const [companyVendors, setCompanyVendors] = useState<BcVendor[]>([]);
+  const [isRefreshingVendors, setIsRefreshingVendors] = useState<boolean>(false);
+
+  const refreshCompanyVendors = async () => {
+    if (!selectedCompany || selectedCompany === 'ALL') return;
+    setIsRefreshingVendors(true);
+    try {
+      const res = await fetch(`/api/ocr/vendors?company=${encodeURIComponent(selectedCompany)}&refresh=true`);
+      const data = await res.json();
+      if (Array.isArray(data.vendors)) {
+        setCompanyVendors(data.vendors);
+      }
+    } catch (e) {
+      console.error(e);
+    } finally {
+      setIsRefreshingVendors(false);
+    }
+  };
   const [fiscalSetup, setFiscalSetup] = useState<{ country: 'ES' | 'AD'; isAndorra: boolean; taxLabel: 'IVA' | 'IGI'; idLabel: 'CIF / NIF' | 'NRT'; defaultTaxCode: string } | null>(null);
   // Cuadro sobre el que se está arrastrando ("<fila>:invoice" / "<fila>:att")
   const [dragOver, setDragOver] = useState<string | null>(null);
@@ -140,6 +157,7 @@ export default function OcrPage() {
   useEffect(() => {
     if (!selectedCompany || selectedCompany === 'ALL') return;
     let active = true;
+    setCompanyVendors([]);
     setLoadingAccounts(true);
     fetch(`/api/accounts?company=${encodeURIComponent(selectedCompany)}`)
       .then(r => r.json())
@@ -185,7 +203,7 @@ export default function OcrPage() {
       })
       .catch(console.error);
 
-    fetch(`/api/ocr/vendors?company=${encodeURIComponent(selectedCompany)}`)
+    fetch(`/api/ocr/vendors?company=${encodeURIComponent(selectedCompany)}&refresh=true`)
       .then(r => r.json())
       .then(data => {
         if (active && Array.isArray(data.vendors)) {
@@ -640,6 +658,7 @@ export default function OcrPage() {
           <DocCard key={d.file} d={d} f={forms[d.file]} fileObj={files.find(x => x.name === d.file)} attachments={attachments.filter(a => a.target === d.file)}
             accounts={accounts} loadingAccounts={loadingAccounts} items={items} loadingItems={loadingItems} taxGroups={taxGroups}
             companyVendors={companyVendors} fiscalSetup={fiscalSetup}
+            onRefreshVendors={refreshCompanyVendors} isRefreshingVendors={isRefreshingVendors}
             onAttachNow={() => status[d.file]?.created && uploadAttachments(d.file, status[d.file].created!.id)} st={status[d.file] || {}} selected={selected.has(d.file)}
             onToggle={() => toggle(d.file)} onRemove={() => remove(d.file)} onVendor={v => changeVendor(d, v)}
             onOpenNewVendor={() => setModalVendorDoc(d)}
@@ -672,9 +691,10 @@ export default function OcrPage() {
   );
 }
 
-function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine }: {
+function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine }: {
   d: Doc; f?: Form; fileObj?: File; attachments: Attachment[]; accounts: BcAccount[]; loadingAccounts?: boolean; items: BcItem[]; loadingItems?: boolean; taxGroups: TaxGroup[];
   companyVendors?: BcVendor[]; fiscalSetup?: any;
+  onRefreshVendors?: () => Promise<void> | void; isRefreshingVendors?: boolean;
   onAttachNow: () => void; st: Status; selected: boolean;
   onToggle: () => void; onRemove: () => void; onVendor: (v: string) => void; onOpenNewVendor: () => void; onCreate: () => void;
   setField: (k: Exclude<keyof Form, 'lines'>, v: string) => void; setLine: (i: number, k: keyof FormLine, v: string) => void;
@@ -938,6 +958,8 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             d={d}
             onVendor={onVendor}
             onOpenNewVendor={onOpenNewVendor}
+            onRefreshVendors={onRefreshVendors}
+            isRefreshingVendors={isRefreshingVendors}
             companyName={selectedCompany}
             idLabel={fiscalSetup?.idLabel || (isIgi ? 'NRT' : 'CIF / NIF')}
             companyVendors={companyVendors}
@@ -1305,6 +1327,8 @@ function VendorPicker({
   d,
   onVendor,
   onOpenNewVendor,
+  onRefreshVendors,
+  isRefreshingVendors,
   companyName,
   idLabel = 'CIF / NIF',
   companyVendors = [],
@@ -1312,6 +1336,8 @@ function VendorPicker({
   d: Doc;
   onVendor: (v: string) => void;
   onOpenNewVendor: () => void;
+  onRefreshVendors?: () => Promise<void> | void;
+  isRefreshingVendors?: boolean;
   companyName?: string;
   idLabel?: 'CIF / NIF' | 'NRT';
   companyVendors?: BcVendor[];
@@ -1330,6 +1356,8 @@ function VendorPicker({
           idLabel={idLabel}
           onSelect={onVendor}
           onOpenNewVendor={onOpenNewVendor}
+          onRefreshVendors={onRefreshVendors}
+          isRefreshingVendors={isRefreshingVendors}
         />
       </div>
       <button

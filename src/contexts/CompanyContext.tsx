@@ -68,15 +68,23 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
           ? data.config.companyId
           : (list[0]?.name || '');
 
+        let compToSelect = '';
         if (stored && list.some(c => c.name === stored)) {
-          setSelectedCompanyState(stored);
-          document.cookie = `empresa_activa=${encodeURIComponent(stored)}; path=/; max-age=315360000`;
-          document.cookie = `craze_selected_company=${encodeURIComponent(stored)}; path=/; max-age=315360000`;
+          compToSelect = stored;
         } else if (defaultCompany) {
-          setSelectedCompanyState(defaultCompany);
-          localStorage.setItem('empresa_activa', defaultCompany);
-          document.cookie = `empresa_activa=${encodeURIComponent(defaultCompany)}; path=/; max-age=315360000`;
-          document.cookie = `craze_selected_company=${encodeURIComponent(defaultCompany)}; path=/; max-age=315360000`;
+          compToSelect = defaultCompany;
+        }
+
+        if (compToSelect) {
+          setSelectedCompanyState(compToSelect);
+          localStorage.setItem('empresa_activa', compToSelect);
+          document.cookie = `empresa_activa=${encodeURIComponent(compToSelect)}; path=/; max-age=315360000`;
+          document.cookie = `craze_selected_company=${encodeURIComponent(compToSelect)}; path=/; max-age=315360000`;
+          fetch('/api/company/active', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ company: compToSelect }),
+          }).catch(console.error);
         } else {
           setSelectedCompanyState('');
         }
@@ -98,6 +106,13 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('empresa_activa', company);
     document.cookie = `empresa_activa=${encodeURIComponent(company)}; path=/; max-age=31536000`;
     document.cookie = `craze_selected_company=${encodeURIComponent(company)}; path=/; max-age=31536000`;
+
+    // Notificar y sincronizar inmediatamente con el backend y la base de datos
+    fetch('/api/company/active', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ company }),
+    }).catch(console.error);
   };
 
   if (!isMounted) {
