@@ -22,7 +22,7 @@ interface VendorComboboxProps {
   loading?: boolean;
   disabled?: boolean;
   onSelect: (vendorNumber: string) => void;
-  onOpenNewVendor?: () => void;
+  onOpenNewVendor?: (query?: string) => void;
   onRefreshVendors?: () => Promise<void> | void;
   isRefreshingVendors?: boolean;
   className?: string;

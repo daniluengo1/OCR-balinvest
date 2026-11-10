@@ -16,10 +16,17 @@ export async function GET(req: NextRequest) {
   try {
     const url = new URL(req.url);
     const company = url.searchParams.get('company') || undefined;
+    const refresh = url.searchParams.get('refresh') === 'true';
     const ctx = await getBcContext(company);
 
     const cacheKey = `ocr:vendor-dropdowns:${ctx.companyName}`;
-    const result = await cached(cacheKey, 2 * HOUR, async () => {
+    if (refresh) {
+      try {
+        await prisma.apiConfig.delete({ where: { key: cacheKey } }).catch(() => {});
+      } catch {}
+    }
+
+    const result = await cached(cacheKey, 5 * 60 * 1000, async () => {
       // 1. Obtener información y régimen fiscal de la empresa
       const fiscalSetup = await getCompanyFiscalSetup(ctx);
       const companyCountry = fiscalSetup.country;
@@ -76,7 +83,7 @@ export async function GET(req: NextRequest) {
       const vendorPostMap = new Map<string, string>();
 
       // Gen Business Posting Groups
-      for (const ep of ['GenBusinessPostingGroups', 'Gen_Bus_Posting_Groups', 'General_Business_Posting_Groups']) {
+      for (const ep of ['GenBusinessPostingGroups', 'Gen_Bus_Posting_Groups', 'General_Business_Posting_Groups', 'GenBusinessPostingGroup', 'GeneralBusinessPostingGroups']) {
         try {
           const rows = await bcFetchAll(`${ctx.odataCompanyBase}/${ep}`, ctx.token);
           for (const r of rows) {
@@ -88,7 +95,7 @@ export async function GET(req: NextRequest) {
       }
 
       // VAT / IGI Business Posting Groups
-      for (const ep of ['VATBusinessPostingGroups', 'VAT_Bus_Posting_Groups', 'IGIBusinessPostingGroups']) {
+      for (const ep of ['VATBusinessPostingGroups', 'VAT_Bus_Posting_Groups', 'VAT_Business_Posting_Groups', 'IGIBusinessPostingGroups', 'TaxBusinessPostingGroups', 'VATBusinessPostingGroup']) {
         try {
           const rows = await bcFetchAll(`${ctx.odataCompanyBase}/${ep}`, ctx.token);
           for (const r of rows) {
@@ -100,7 +107,7 @@ export async function GET(req: NextRequest) {
       }
 
       // Vendor Posting Groups
-      for (const ep of ['VendorPostingGroups', 'Vendor_Posting_Groups']) {
+      for (const ep of ['VendorPostingGroups', 'Vendor_Posting_Groups', 'Vendor_Posting_Group', 'VendorPostingGroup']) {
         try {
           const rows = await bcFetchAll(`${ctx.odataCompanyBase}/${ep}`, ctx.token);
           for (const r of rows) {
@@ -114,30 +121,27 @@ export async function GET(req: NextRequest) {
       // 5. Extraer valores reales configurados en los proveedores existentes en la empresa en BC
       // Consultamos tanto OData como API v2.0 para garantizar que capturamos los grupos reales de esta empresa
       const inspectVendor = (v: any) => {
-        const gen = (v.Gen_Bus_Posting_Group || v.genBusPostingGroup || '').trim().toUpperCase();
+        const gen = (v.Gen_Bus_Posting_Group || v.genBusPostingGroup || v.GenBusinessPostingGroup || '').trim().toUpperCase();
         if (gen && !genBusMap.has(gen)) genBusMap.set(gen, gen);
 
-        const vat = (v.VAT_Bus_Posting_Group || v.vatBusPostingGroup || '').trim().toUpperCase();
+        const vat = (v.VAT_Bus_Posting_Group || v.vatBusPostingGroup || v.VATBusinessPostingGroup || v.Tax_Bus_Posting_Group || '').trim().toUpperCase();
         if (vat && !vatBusMap.has(vat)) vatBusMap.set(vat, vat);
 
-        const vpg = (v.Vendor_Posting_Group || v.vendorPostingGroup || '').trim().toUpperCase();
+        const vpg = (v.Vendor_Posting_Group || v.vendorPostingGroup || v.VendorPostingGroup || '').trim().toUpperCase();
         if (vpg && !vendorPostMap.has(vpg)) vendorPostMap.set(vpg, vpg);
 
-        const pm = (v.Payment_Method_Code || v.paymentMethodCode || '').trim().toUpperCase();
+        const pm = (v.Payment_Method_Code || v.paymentMethodCode || v.PaymentMethodCode || '').trim().toUpperCase();
         if (pm && !pmMap.has(pm)) pmMap.set(pm, pm);
 
-        const pt = (v.Payment_Terms_Code || v.paymentTermsCode || '').trim().toUpperCase();
+        const pt = (v.Payment_Terms_Code || v.paymentTermsCode || v.PaymentTermsCode || '').trim().toUpperCase();
         if (pt && !ptMap.has(pt)) ptMap.set(pt, pt);
       };
 
-      // 5a. Probar OData Vendors
-      for (const ep of ['Vendors', 'VendorList', 'VendorCard']) {
+      // 5a. Probar OData Vendors (sin $select rígido para soportar cualquier página OData personalizada)
+      for (const ep of ['Vendors', 'VendorList', 'Vendor_List', 'VendorCard', 'Vendor_Card']) {
         try {
           const odataVendors = await bcFetchAll(
-            odataUrl(`${ctx.odataCompanyBase}/${ep}`, {
-              $select: 'Gen_Bus_Posting_Group,VAT_Bus_Posting_Group,Vendor_Posting_Group,Payment_Method_Code,Payment_Terms_Code',
-              $top: '250',
-            }),
+            odataUrl(`${ctx.odataCompanyBase}/${ep}`, { $top: '100' }),
             ctx.token
           );
           if (Array.isArray(odataVendors) && odataVendors.length > 0) {

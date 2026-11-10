@@ -115,6 +115,7 @@ export default function OcrPage() {
   const [rows, setRows] = useState<Row[]>([emptyRow()]);
   const [notice, setNotice] = useState<string | null>(null);
   const [modalVendorDoc, setModalVendorDoc] = useState<Doc | null>(null);
+  const [modalVendorInitialOverride, setModalVendorInitialOverride] = useState<{ name?: string; vat?: string } | null>(null);
   const [companyCountry, setCompanyCountry] = useState<string>('ES');
   const [companyVendors, setCompanyVendors] = useState<BcVendor[]>([]);
   const [isRefreshingVendors, setIsRefreshingVendors] = useState<boolean>(false);
@@ -263,7 +264,12 @@ export default function OcrPage() {
       const form = new FormData();
       form.append('file', file);
       if (vendor) form.append('vendor', vendor);
-      const res = await fetch('/api/ocr/parse', { method: 'POST', body: form });
+      if (selectedCompany) form.append('company', selectedCompany);
+      const res = await fetch(`/api/ocr/parse?company=${encodeURIComponent(selectedCompany || '')}`, {
+        method: 'POST',
+        body: form,
+        headers: selectedCompany ? { 'x-bc-company': selectedCompany } : {},
+      });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || 'Error al leer el PDF');
 
@@ -482,7 +488,9 @@ export default function OcrPage() {
     setStatus(s => ({ ...s, [d.file]: { saving: true } }));
     try {
       const form = new FormData();
+      if (selectedCompany) form.append('company', selectedCompany);
       form.append('data', JSON.stringify({
+        company: selectedCompany,
         documentType: f.documentType,
         vendor: d.vendor.number, invoiceNo: f.invoiceNo.trim(), invoiceDate: f.invoiceDate, postingDate: f.postingDate, dueDate: f.dueDate,
         currency: d.suggestion?.currency || d.currency || d.vendor?.currency || 'EUR',
@@ -491,7 +499,11 @@ export default function OcrPage() {
       }));
       const pdf = files.find(x => x.name === d.file);
       if (pdf) form.append('pdf', pdf);
-      const res = await fetch('/api/ocr/create', { method: 'POST', body: form });
+      const res = await fetch(`/api/ocr/create?company=${encodeURIComponent(selectedCompany || '')}`, {
+        method: 'POST',
+        body: form,
+        headers: selectedCompany ? { 'x-bc-company': selectedCompany } : {},
+      });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || `Error al crear ${docLabel}`);
       const docNo = json.no || json.number || json.id || '';
@@ -661,7 +673,19 @@ export default function OcrPage() {
             onRefreshVendors={refreshCompanyVendors} isRefreshingVendors={isRefreshingVendors}
             onAttachNow={() => status[d.file]?.created && uploadAttachments(d.file, status[d.file].created!.id)} st={status[d.file] || {}} selected={selected.has(d.file)}
             onToggle={() => toggle(d.file)} onRemove={() => remove(d.file)} onVendor={v => changeVendor(d, v)}
-            onOpenNewVendor={() => setModalVendorDoc(d)}
+            onOpenNewVendor={(q?: string) => {
+              if (q && q.trim()) {
+                const trimmed = q.trim();
+                if (/^[ADEFLU]?[ -]?\d{6,7}[ -]?[A-Z0-9]?$/i.test(trimmed) || (/^[A-Z0-9-]{7,12}$/i.test(trimmed) && /\d/.test(trimmed))) {
+                  setModalVendorInitialOverride({ vat: trimmed });
+                } else {
+                  setModalVendorInitialOverride({ name: trimmed });
+                }
+              } else {
+                setModalVendorInitialOverride(null);
+              }
+              setModalVendorDoc(d);
+            }}
             onCreate={() => create(d)}
             setField={(k, v) => setField(d.file, k, v)} setLine={(i, k, v) => setLine(d.file, i, k, v)}
             addLine={l => addLine(d.file, l)} removeLine={i => removeLine(d.file, i)} />
@@ -696,14 +720,29 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   companyVendors?: BcVendor[]; fiscalSetup?: any;
   onRefreshVendors?: () => Promise<void> | void; isRefreshingVendors?: boolean;
   onAttachNow: () => void; st: Status; selected: boolean;
-  onToggle: () => void; onRemove: () => void; onVendor: (v: string) => void; onOpenNewVendor: () => void; onCreate: () => void;
+  onToggle: () => void; onRemove: () => void; onVendor: (v: string) => void; onOpenNewVendor: (query?: string) => void; onCreate: () => void;
   setField: (k: Exclude<keyof Form, 'lines'>, v: string) => void; setLine: (i: number, k: keyof FormLine, v: string) => void;
   addLine: (l?: Line) => void; removeLine: (i: number) => void;
 }) {
-  const { selectedCompany } = useCompany();
+  const { selectedCompany, setSelectedCompany, companies, tenantId, environment } = useCompany() as any;
   const [showHistory, setShowHistory] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [locating, setLocating] = useState(false);
+  const [locationData, setLocationData] = useState<any>(null);
+
+  const handleLocateInvoice = async (invoiceNo: string) => {
+    try {
+      setLocating(true);
+      const res = await fetch(`/api/bc/locate-invoice?invoiceNo=${encodeURIComponent(invoiceNo)}&vendorInvoiceNo=${encodeURIComponent(f?.invoiceNo || '')}`);
+      const json = await res.json();
+      setLocationData(json);
+    } catch (e: any) {
+      alert('Error localizando documento: ' + e.message);
+    } finally {
+      setLocating(false);
+    }
+  };
 
   useEffect(() => {
     if (!fileObj) return;
@@ -946,7 +985,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
               </div>
               <button
                 type="button"
-                onClick={onOpenNewVendor}
+                onClick={() => onOpenNewVendor()}
                 className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-xs shrink-0 transition-colors cursor-pointer text-xs"
               >
                 <Plus size={14} /> Dar de alta nuevo proveedor en BC
@@ -1247,7 +1286,96 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
         )}
         {s?.comment && <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2"><b>Propuesta:</b> {s.comment}</p>}
         {d.warnings.map(w => <p key={w} className="text-xs text-amber-800 flex items-center gap-1"><AlertCircle size={13} /> {w}</p>)}
-        {d.existing.map(e => <p key={e.no} className="text-xs text-amber-800 flex items-center gap-1"><AlertCircle size={13} /> Ya existe en BC: {e.no} ({e.status === 'Draft' ? 'pendiente' : 'registrada'})<DocPdfLink documentNo={e.no} /></p>)}
+        {d.existing.map(e => {
+          const listUrl = tenantId
+            ? `https://businesscentral.dynamics.com/${tenantId}/${environment || 'Production'}?company=${encodeURIComponent(selectedCompany)}&page=9307&filter=%27No.%27%20IS%20%27${e.no}%27`
+            : `https://businesscentral.dynamics.com/?company=${encodeURIComponent(selectedCompany)}&page=9307&filter=%27No.%27%20IS%20%27${e.no}%27`;
+          const allInvoicesUrl = tenantId
+            ? `https://businesscentral.dynamics.com/${tenantId}/${environment || 'Production'}?company=${encodeURIComponent(selectedCompany)}&page=9307`
+            : `https://businesscentral.dynamics.com/?company=${encodeURIComponent(selectedCompany)}&page=9307`;
+
+          return (
+            <div key={e.no} className="text-xs text-amber-800 bg-amber-50/70 p-3 rounded-lg border border-amber-200/80 my-1 space-y-2">
+              <div className="flex items-center gap-2 flex-wrap justify-between">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <AlertCircle size={15} className="text-amber-600 shrink-0" />
+                  <span>Ya existe en BC: <strong className="font-mono text-slate-900 bg-white px-1.5 py-0.5 rounded border border-amber-300">{e.no}</strong> ({e.status === 'Draft' ? 'borrador sin registrar' : 'registrada'})</span>
+                </span>
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <DocPdfLink documentNo={e.no} />
+                  <a
+                    href={listUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold bg-white text-indigo-700 hover:text-indigo-900 hover:bg-indigo-50 border border-indigo-300 rounded-md shadow-2xs transition-all cursor-pointer"
+                    title={`Abrir factura ${e.no} en la lista de facturas de compra de Business Central`}
+                  >
+                    <ExternalLink size={11} />
+                    <span>Ver Factura {e.no} en BC ↗</span>
+                  </a>
+                  <a
+                    href={allInvoicesUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-slate-100 text-slate-700 hover:bg-slate-200 border border-slate-300 rounded-md transition-all cursor-pointer"
+                    title="Ver todas las facturas de compra en esta empresa"
+                  >
+                    <span>Ver Lista Completa ↗</span>
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => handleLocateInvoice(e.no)}
+                    disabled={locating}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold bg-indigo-600 hover:bg-indigo-700 text-white rounded-md transition-all shadow-2xs cursor-pointer disabled:opacity-50"
+                  >
+                    <Search size={11} />
+                    <span>{locating ? 'Localizando...' : 'Diagnosticar Ubicación'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {locationData && (
+                <div className="text-xs bg-slate-900 text-slate-100 p-3 rounded-lg space-y-1.5 shadow-md mt-2">
+                  <div className="font-bold text-amber-300 flex items-center justify-between border-b border-slate-800 pb-1">
+                    <span>Diagnóstico de Ubicación en Microsoft Business Central</span>
+                    <button type="button" onClick={() => setLocationData(null)} className="text-slate-400 hover:text-white text-xs">✕ Cerrar</button>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                    <div><b>Tenant ID activo:</b> <code className="text-cyan-300">{locationData.activeConfig?.tenantId}</code></div>
+                    <div><b>Entorno:</b> <code className="text-cyan-300">{locationData.activeConfig?.environment}</code></div>
+                    <div><b>Empresa seleccionada en la web:</b> <span className="text-amber-200 font-semibold">{selectedCompany}</span></div>
+                    <div><b>Empresas en este Business Central:</b> {locationData.companiesList?.map((c: any) => c.name).join(', ')}</div>
+                  </div>
+                  {locationData.foundInvoices?.length > 0 ? (
+                    <div className="bg-emerald-950/80 border border-emerald-500/50 p-2.5 rounded mt-2">
+                      <div className="text-emerald-300 font-semibold text-xs mb-1">¡Factura localizada en el sistema!</div>
+                      {locationData.foundInvoices.map((inv: any) => (
+                        <div key={inv.id || inv.number} className="mt-1 flex items-center justify-between gap-2 flex-wrap text-[11px] border-t border-emerald-800/40 pt-1">
+                          <span>
+                            Empresa exacta: <strong className="text-white font-mono bg-emerald-900/60 px-1 py-0.5 rounded">{inv.companyName}</strong> | Doc: <strong>{inv.number}</strong> ({inv.status}) | Factura Prov: <strong>{inv.vendorInvoiceNumber}</strong> | Importe: <strong>{inv.totalAmountIncludingTax || '-'} EUR</strong>
+                          </span>
+                          <a
+                            href={inv.bcWebUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1 bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold rounded text-[11px] inline-flex items-center gap-1 shadow-xs"
+                          >
+                            <ExternalLink size={11} />
+                            Abrir directamente en {inv.companyName} ↗
+                          </a>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="bg-rose-950/80 border border-rose-500/50 p-2.5 rounded mt-2 text-rose-300 text-xs">
+                      No se encontró la factura {e.no} en ninguna empresa de este Tenant ({locationData.activeConfig?.tenantId}). Es posible que pertenezca a otro Tenant o haya sido eliminada de BC.
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          );
+        })}
 
         {d.history.length > 0 && (
           <div className="border border-gray-200 rounded-lg">
@@ -1362,7 +1490,7 @@ function VendorPicker({
       </div>
       <button
         type="button"
-        onClick={onOpenNewVendor}
+        onClick={() => onOpenNewVendor()}
         className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors shadow-2xs cursor-pointer h-[38px]"
         title="Crear y dar de alta nuevo proveedor en Business Central"
       >

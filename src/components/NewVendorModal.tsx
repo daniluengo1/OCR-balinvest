@@ -37,6 +37,7 @@ interface NewVendorModalProps {
   };
   companyCountry?: string;
   company?: string;
+  isScanned?: boolean;
 }
 
 const EU_COUNTRIES = new Set([
@@ -59,6 +60,7 @@ export function NewVendorModal({
   initialData = {},
   companyCountry = 'ES',
   company,
+  isScanned = false,
 }: NewVendorModalProps) {
   const [effectiveCompanyCountry, setEffectiveCompanyCountry] = useState(companyCountry || 'ES');
   const [isAndorra, setIsAndorra] = useState(companyCountry === 'AD');
@@ -66,7 +68,7 @@ export function NewVendorModal({
   // Campos del proveedor
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
-  const [country, setCountry] = useState('ES');
+  const [country, setCountry] = useState(companyCountry === 'AD' ? 'AD' : 'ES');
   const [city, setCity] = useState('');
   const [postalCode, setPostalCode] = useState('');
   const [phone, setPhone] = useState('');
@@ -142,8 +144,9 @@ export function NewVendorModal({
           });
         }
 
-        if (isAd && !initialData.country) {
+        if (isAd && (!initialData.country || initialData.country === 'ES')) {
           setCountry('AD');
+          applyPostingGroupDefaults('AD', 'AD');
         }
       })
       .catch(err => {
@@ -164,7 +167,8 @@ export function NewVendorModal({
       setError(null);
       setName(initialData.name || '');
       setAddress(initialData.address || '');
-      const initialCountry = (initialData.country || effectiveCompanyCountry || companyCountry || 'ES').toUpperCase();
+      const isAd = Boolean(isAndorra || effectiveCompanyCountry === 'AD' || companyCountry === 'AD');
+      const initialCountry = (initialData.country || (isAd ? 'AD' : 'ES')).toUpperCase();
       setCountry(initialCountry);
       setCity(initialData.city || '');
       setPostalCode(initialData.postalCode || '');
@@ -188,9 +192,9 @@ export function NewVendorModal({
     const cNorm = c.trim().toUpperCase();
     const compNorm = compC.trim().toUpperCase();
 
-    const isAd = compNorm === 'AD' || isAndorra;
-    if (cNorm === compNorm) {
-      // Mismo país que la empresa
+    const isAd = compNorm === 'AD' || isAndorra || effectiveCompanyCountry === 'AD';
+    if (cNorm === compNorm || (isAd && cNorm === 'AD')) {
+      // Mismo país que la empresa (Local / Nacional)
       const defGen = pickBestOption(genBusPostingGroupOptions, isAd ? [/^AND/i, /^LOC/i, /^NAC/i] : [/^NAC/i, /^ESP/i, /^LOC/i], isAd ? 'AND' : 'NAC');
       const defVat = pickBestOption(vatBusPostingGroupOptions, isAd ? [/^IGI/i, /^AND/i, /^LOC/i, /^NAC/i] : [/^NAC/i, /^IVA/i, /^LOC/i], isAd ? 'IGI' : 'NAC');
       setGenBusPostingGroup(defGen);
@@ -280,6 +284,19 @@ export function NewVendorModal({
     <div className="fixed inset-0 z-[99999] flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs animate-in fade-in duration-150">
       <div className="bg-white border border-gray-200 rounded-2xl shadow-2xl max-w-2xl w-full max-h-[92vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
         
+        {/* Banner si el documento era escaneado */}
+        {isScanned && (
+          <div className="mx-6 mt-4 p-3 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-2.5">
+            <AlertCircle size={16} className="text-amber-600 shrink-0 mt-0.5" />
+            <div>
+              <span className="font-bold">Documento escaneado / sin capa de texto:</span>
+              <span className="ml-1 text-amber-800">
+                Este archivo es una imagen escaneada sin texto seleccionable, por lo que no se pudieron autocompletar los campos. Puedes consultar los datos fiscales en el visor lateral del PDF a la izquierda para introducirlos fácilmente.
+              </span>
+            </div>
+          </div>
+        )}
+
         {/* Cabecera de la modal */}
         <div className="px-6 py-4 bg-gradient-to-r from-gray-50 via-indigo-50/30 to-white border-b border-gray-200 flex items-center justify-between shrink-0">
           <div className="flex items-center gap-2.5">

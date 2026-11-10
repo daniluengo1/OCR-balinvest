@@ -1699,17 +1699,56 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     }
   }
 
-  // 6. Extraer receptor / cliente
-  const recMatch1 = rawText.match(/([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J])\s*\n\s*([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}(?:S\.?[LA]\.?|S\.?[LA]\.?U\.?|S\.?[CL]\.?P\.?))/i);
-  if (recMatch1 && recMatch1[1].replace(/[^A-Z0-9]/g, '') !== vendorVat) {
-    recipientVat = recMatch1[1].trim();
-    recipientName = recMatch1[2].trim();
+  // 6. Extraer receptor / cliente (multilingüe: ES, CAT, EN, FR y soporte NRT Andorra)
+  const lines = rawText.split('\n').map(l => l.trim()).filter(Boolean);
+
+  // 6a. Detección por etiquetas explícitas de cliente/receptor
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const labelMatch = line.match(/^(?:nom\s+(?:del\s+)?client|dades\s+del\s+client|destinatari(?:o)?|factura[rt]\s+a|bill\s+to|oferta\s+comercial\s+per\s+a|client|cliente|customer|titular|per\s+a)[:\s]*(.*)$/i);
+    if (labelMatch) {
+      const restOfLine = labelMatch[1].trim();
+      if (restOfLine && restOfLine.length > 3 && !/^(?:n[º°o]|data|fecha|cif|nif|nrt|tel|adre[çc]a|matricula|estaci[oó]|total)/i.test(restOfLine)) {
+        recipientName = restOfLine.replace(/^(?:sr\.?|sra\.?|senyor\.?|se[ñn]or(?:es)?\.?)\s+/i, '').trim();
+        break;
+      }
+      for (let j = i + 1; j <= Math.min(i + 4, lines.length - 1); j++) {
+        const next = lines[j];
+        if (!/^(?:nif|cif|nrt|tel|adre[çc]a|matricula|estaci[oó]|data|factura|ruta|tarifa|pot[èe]ncia|contracte|e-?mail)/i.test(next) && next.length > 3) {
+          recipientName = next.replace(/^(?:sr\.?|sra\.?|senyor\.?|se[ñn]or(?:es)?\.?)\s+/i, '').trim();
+          break;
+        }
+      }
+      if (recipientName) break;
+    }
   }
 
+  // 6b. Si no se encontró por etiqueta de línea, probar expresiones en bloques de texto
   if (!recipientName) {
-    const recMatch2 = rawText.match(/(?:cliente|customer|destinatario|comprador|facturar\s+a|bill\s+to|se[ñn]or(?:es)?:?)[\s\S]{0,50}?([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}(?:S\.?[LA]\.?|S\.?[LA]\.?U\.?|S\.?[CL]\.?P\.?))/i);
-    if (recMatch2) recipientName = recMatch2[1].trim();
+    const multiMatch = rawText.match(/(?:nom\s+(?:del\s+)?client|dades\s+del\s+client|destinatari(?:o)?|factura[rt]\s+a|bill\s+to|oferta\s+comercial\s+per\s+a|client|cliente|customer|titular|per\s+a)[\s\S]{0,100}?\b([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'()-]{4,60})/iu);
+    if (multiMatch && multiMatch[1].trim().length > 3 && !/^(?:n[º°o]|data|fecha|cif|nif|nrt|total)/i.test(multiMatch[1].trim())) {
+      recipientName = multiMatch[1].trim();
+    }
   }
+
+  // 6c. Detección por NIF/CIF o NRT explícito de cliente
+  const clientNifMatch = rawText.match(/(?:nif\s+client|nrt\s+client|cif\s+client|cif\s+cliente|nif\s+cliente|nrt\s+cliente|dades\s+del\s+client[\s\S]{0,80}?(?:nif|nrt|cif))[\s\S]{0,30}?\b([ADEFLU]?[ -]?\d{6,7}[ -]?[A-Z0-9]|[A-Z]\d{6,7}[A-Z0-9]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|\d{8}[A-Z]|[XYZ]\d{7}[A-Z])\b/iu);
+  if (clientNifMatch) {
+    const cand = squash(clientNifMatch[1]);
+    if (cand !== squash(vendorVat || '')) {
+      recipientVat = cand;
+    }
+  }
+
+  if (!recipientVat) {
+    const recMatch1 = rawText.match(/([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|[ADEFLU][ -]?\d{6,7}[ -]?[A-Z])\s*\n\s*([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}(?:S\.?[LA]\.?|S\.?[LA]\.?U\.?|S\.?[CL]\.?P\.?|SA|SL|SLU)?)/i);
+    if (recMatch1 && squash(recMatch1[1]) !== squash(vendorVat || '')) {
+      recipientVat = squash(recMatch1[1]);
+      if (!recipientName) recipientName = recMatch1[2].trim();
+    }
+  }
+
+  recipientName = recipientName.replace(/\s*\([^)]*$/, '').trim();
 
   // 7. Extraer IBAN de la factura / proveedor
   let vendorIban = '';
@@ -1743,21 +1782,34 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   }
 
   // Comprobar coincidencia con la empresa activa
-  const normActive = norm(activeCompanyName || '');
-  const normRec = norm(recipientName || '');
-  const activeVatSquash = squash(activeCompanyVat || '').replace(/^ES/, '');
-  const recVatSquash = squash(recipientVat || '').replace(/^ES/, '');
+  const cleanComp = (name: string) =>
+    (name || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/\b(?:s\.?[la]\.?u?\.?|s\.?[cl]\.?p\.?|sociedad\s+limitada|andorra|sucursal|espana|trade)\b/gi, ' ')
+      .replace(/[^a-z0-9]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const cActive = cleanComp(activeCompanyName || '');
+  const cRec = cleanComp(recipientName || '');
+  const activeVatSquash = squash(activeCompanyVat || '').replace(/^(?:ES|AD)/, '');
+  const recVatSquash = squash(recipientVat || '').replace(/^(?:ES|AD)/, '');
 
   let isMismatch = false;
-  if (recipientName && normRec.length > 3) {
-    const nameMatches = normActive.includes(normRec) || normRec.includes(normActive) ||
-      normActive.split(/\s+/).filter(w => w.length > 3).some(w => normRec.includes(w));
-    const vatMatches = Boolean(activeVatSquash && recVatSquash && (activeVatSquash === recVatSquash));
+  if (cRec.length >= 3 && cActive.length >= 3) {
+    const activeTokens = cActive.split(' ').filter(w => w.length > 2);
+    const recTokens = cRec.split(' ').filter(w => w.length > 2);
+    
+    const commonTokens = activeTokens.filter(t => recTokens.includes(t));
+    const tokenMatch = commonTokens.length >= Math.min(2, Math.max(1, activeTokens.length));
+    const stringMatch = cActive.includes(cRec) || cRec.includes(cActive);
 
-    if (!nameMatches && (!activeVatSquash || !vatMatches)) {
+    if (!tokenMatch && !stringMatch) {
       isMismatch = true;
     }
-  } else if (recipientVat && activeVatSquash && recVatSquash && activeVatSquash !== recVatSquash) {
+  } else if (recVatSquash && activeVatSquash && recVatSquash !== activeVatSquash) {
     isMismatch = true;
   }
 
