@@ -3,6 +3,7 @@ import { getBcContext, bcFetchAll, odataUrl } from '@/lib/bcClient';
 import { bcRequest } from '@/lib/bcWrite';
 import { cached, HOUR } from '@/lib/cache';
 import prisma from '@/lib/prisma';
+import { getCompanyFiscalSetup } from '@/lib/companySetup';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,19 +20,9 @@ export async function GET(req: NextRequest) {
 
     const cacheKey = `ocr:vendor-dropdowns:${ctx.companyName}`;
     const result = await cached(cacheKey, 2 * HOUR, async () => {
-      // 1. Obtener información de la empresa (país por defecto)
-      let companyCountry = 'ES';
-      try {
-        const compInfo = await bcFetchAll(
-          odataUrl(`${ctx.apiBase}/companyInformation`, { $select: 'country,taxRegistrationNumber' }),
-          ctx.token
-        );
-        if (compInfo[0]?.country) {
-          companyCountry = compInfo[0].country.trim().toUpperCase();
-        } else if (compInfo[0]?.taxRegistrationNumber?.toUpperCase().startsWith('AD')) {
-          companyCountry = 'AD';
-        }
-      } catch {}
+      // 1. Obtener información y régimen fiscal de la empresa
+      const fiscalSetup = await getCompanyFiscalSetup(ctx);
+      const companyCountry = fiscalSetup.country;
 
       // 2. Formas de pago disponibles en BC (API v2.0 y OData)
       const pmMap = new Map<string, string>();
@@ -96,8 +87,8 @@ export async function GET(req: NextRequest) {
         } catch {}
       }
 
-      // VAT Business Posting Groups
-      for (const ep of ['VATBusinessPostingGroups', 'VAT_Bus_Posting_Groups']) {
+      // VAT / IGI Business Posting Groups
+      for (const ep of ['VATBusinessPostingGroups', 'VAT_Bus_Posting_Groups', 'IGIBusinessPostingGroups']) {
         try {
           const rows = await bcFetchAll(`${ctx.odataCompanyBase}/${ep}`, ctx.token);
           for (const r of rows) {
@@ -120,48 +111,77 @@ export async function GET(req: NextRequest) {
         } catch {}
       }
 
-      // 5. Extraer valores reales configurados en los proveedores existentes en BC
+      // 5. Extraer valores reales configurados en los proveedores existentes en la empresa en BC
+      // Consultamos tanto OData como API v2.0 para garantizar que capturamos los grupos reales de esta empresa
+      const inspectVendor = (v: any) => {
+        const gen = (v.Gen_Bus_Posting_Group || v.genBusPostingGroup || '').trim().toUpperCase();
+        if (gen && !genBusMap.has(gen)) genBusMap.set(gen, gen);
+
+        const vat = (v.VAT_Bus_Posting_Group || v.vatBusPostingGroup || '').trim().toUpperCase();
+        if (vat && !vatBusMap.has(vat)) vatBusMap.set(vat, vat);
+
+        const vpg = (v.Vendor_Posting_Group || v.vendorPostingGroup || '').trim().toUpperCase();
+        if (vpg && !vendorPostMap.has(vpg)) vendorPostMap.set(vpg, vpg);
+
+        const pm = (v.Payment_Method_Code || v.paymentMethodCode || '').trim().toUpperCase();
+        if (pm && !pmMap.has(pm)) pmMap.set(pm, pm);
+
+        const pt = (v.Payment_Terms_Code || v.paymentTermsCode || '').trim().toUpperCase();
+        if (pt && !ptMap.has(pt)) ptMap.set(pt, pt);
+      };
+
+      // 5a. Probar OData Vendors
+      for (const ep of ['Vendors', 'VendorList', 'VendorCard']) {
+        try {
+          const odataVendors = await bcFetchAll(
+            odataUrl(`${ctx.odataCompanyBase}/${ep}`, {
+              $select: 'Gen_Bus_Posting_Group,VAT_Bus_Posting_Group,Vendor_Posting_Group,Payment_Method_Code,Payment_Terms_Code',
+              $top: '250',
+            }),
+            ctx.token
+          );
+          if (Array.isArray(odataVendors) && odataVendors.length > 0) {
+            for (const v of odataVendors) inspectVendor(v);
+            break;
+          }
+        } catch {}
+      }
+
+      // 5b. Probar API v2.0 /vendors
       try {
-        const existingVendors = await bcFetchAll(
-          odataUrl(`${ctx.odataCompanyBase}/Vendors`, {
-            $select: 'Gen_Bus_Posting_Group,VAT_Bus_Posting_Group,Vendor_Posting_Group,Payment_Method_Code,Payment_Terms_Code',
-            $top: '250',
+        const apiVendors = await bcFetchAll(
+          odataUrl(`${ctx.apiBase}/vendors`, {
+            $select: 'paymentMethodId,paymentTermsId',
+            $top: '100',
           }),
           ctx.token
         );
-        for (const v of existingVendors) {
-          if (v.Gen_Bus_Posting_Group?.trim()) {
-            const c = v.Gen_Bus_Posting_Group.trim().toUpperCase();
-            if (!genBusMap.has(c)) genBusMap.set(c, c);
-          }
-          if (v.VAT_Bus_Posting_Group?.trim()) {
-            const c = v.VAT_Bus_Posting_Group.trim().toUpperCase();
-            if (!vatBusMap.has(c)) vatBusMap.set(c, c);
-          }
-          if (v.Vendor_Posting_Group?.trim()) {
-            const c = v.Vendor_Posting_Group.trim().toUpperCase();
-            if (!vendorPostMap.has(c)) vendorPostMap.set(c, c);
-          }
-          if (v.Payment_Method_Code?.trim()) {
-            const c = v.Payment_Method_Code.trim().toUpperCase();
-            if (!pmMap.has(c)) pmMap.set(c, c);
-          }
-          if (v.Payment_Terms_Code?.trim()) {
-            const c = v.Payment_Terms_Code.trim().toUpperCase();
-            if (!ptMap.has(c)) ptMap.set(c, c);
-          }
+        if (Array.isArray(apiVendors)) {
+          for (const v of apiVendors) inspectVendor(v);
         }
       } catch {}
 
-      // 6. Valores predeterminados estándar de fallback SOLO si la empresa no devolvió ninguna opción
+      // 6. Valores predeterminados según el país de la empresa SOLO si no devolvió opciones
       if (genBusMap.size === 0) {
-        ['NAC', 'UE', 'EXTRAC', 'GENERAL', 'EXPORT'].forEach(d => genBusMap.set(d, d));
+        if (fiscalSetup.isAndorra) {
+          ['NAC', 'LOCAL', 'AND', 'UE', 'EXTRAC', 'IMPORT'].forEach(d => genBusMap.set(d, d));
+        } else {
+          ['NAC', 'UE', 'EXTRAC', 'GENERAL', 'EXPORT'].forEach(d => genBusMap.set(d, d));
+        }
       }
       if (vatBusMap.size === 0) {
-        ['NAC', 'UE', 'EXTRAC', 'EXENTO', 'EXPORT'].forEach(d => vatBusMap.set(d, d));
+        if (fiscalSetup.isAndorra) {
+          ['NAC', 'LOCAL', 'AND', 'IGI', 'UE', 'EXTRAC', 'EXENTO'].forEach(d => vatBusMap.set(d, d));
+        } else {
+          ['NAC', 'UE', 'EXTRAC', 'EXENTO', 'EXPORT'].forEach(d => vatBusMap.set(d, d));
+        }
       }
       if (vendorPostMap.size === 0) {
-        ['ACREEDOR', 'NAC', 'UE', 'EXTR', 'PROV'].forEach(d => vendorPostMap.set(d, d));
+        if (fiscalSetup.isAndorra) {
+          ['ACREEDOR', 'PROV', 'NAC', 'LOCAL', 'EXTR'].forEach(d => vendorPostMap.set(d, d));
+        } else {
+          ['ACREEDOR', 'NAC', 'UE', 'EXTR', 'PROV'].forEach(d => vendorPostMap.set(d, d));
+        }
       }
       if (pmMap.size === 0) {
         ['TRANSF', 'GP BBVA', 'BANCO', 'RECIBO', 'PAGARE', 'CONFIRMING', 'TARJETA', 'EFECTIVO'].forEach(d => pmMap.set(d, d));
@@ -172,6 +192,9 @@ export async function GET(req: NextRequest) {
 
       return {
         companyCountry,
+        isAndorra: fiscalSetup.isAndorra,
+        taxLabel: fiscalSetup.taxLabel,
+        idLabel: fiscalSetup.idLabel,
         companyName: ctx.companyName,
         paymentMethods: Array.from(pmMap.entries()).map(([code, name]) => ({ code, name })),
         paymentTerms: Array.from(ptMap.entries()).map(([code, name]) => ({ code, name })),

@@ -43,6 +43,15 @@ const EU_COUNTRIES = new Set([
   'AT', 'BE', 'BG', 'HR', 'CY', 'CZ', 'DK', 'EE', 'FI', 'FR', 'DE', 'GR', 'HU', 'IE', 'IT', 'LV', 'LT', 'LU', 'MT', 'NL', 'PL', 'PT', 'RO', 'SK', 'SI', 'ES', 'SE'
 ]);
 
+function pickBestOption(options: DropdownOption[], patterns: RegExp[], fallback: string = ''): string {
+  if (!options || options.length === 0) return fallback;
+  for (const pat of patterns) {
+    const found = options.find(o => pat.test(o.code) || (o.name && pat.test(o.name)));
+    if (found) return found.code;
+  }
+  return options[0]?.code || fallback;
+}
+
 export function NewVendorModal({
   isOpen,
   onClose,
@@ -51,6 +60,9 @@ export function NewVendorModal({
   companyCountry = 'ES',
   company,
 }: NewVendorModalProps) {
+  const [effectiveCompanyCountry, setEffectiveCompanyCountry] = useState(companyCountry || 'ES');
+  const [isAndorra, setIsAndorra] = useState(companyCountry === 'AD');
+
   // Campos del proveedor
   const [name, setName] = useState('');
   const [address, setAddress] = useState('');
@@ -97,6 +109,11 @@ export function NewVendorModal({
       .then(res => res.json())
       .then(data => {
         if (!isMounted) return;
+        const compCountry = (data.companyCountry || companyCountry || 'ES').toUpperCase();
+        setEffectiveCompanyCountry(compCountry);
+        const isAd = Boolean(data.isAndorra || compCountry === 'AD');
+        setIsAndorra(isAd);
+
         if (Array.isArray(data.paymentMethods) && data.paymentMethods.length > 0) {
           setPaymentMethodOptions(data.paymentMethods);
         }
@@ -105,12 +122,28 @@ export function NewVendorModal({
         }
         if (Array.isArray(data.genBusPostingGroups) && data.genBusPostingGroups.length > 0) {
           setGenBusPostingGroupOptions(data.genBusPostingGroups);
+          setGenBusPostingGroup(prev => {
+            if (prev && data.genBusPostingGroups.some((o: DropdownOption) => o.code.toUpperCase() === prev.toUpperCase())) return prev;
+            return pickBestOption(data.genBusPostingGroups, isAd ? [/^AND/i, /^LOC/i, /^NAC/i] : [/^NAC/i, /^ESP/i, /^LOC/i], data.genBusPostingGroups[0].code);
+          });
         }
         if (Array.isArray(data.vatBusPostingGroups) && data.vatBusPostingGroups.length > 0) {
           setVatBusPostingGroupOptions(data.vatBusPostingGroups);
+          setVatBusPostingGroup(prev => {
+            if (prev && data.vatBusPostingGroups.some((o: DropdownOption) => o.code.toUpperCase() === prev.toUpperCase())) return prev;
+            return pickBestOption(data.vatBusPostingGroups, isAd ? [/^IGI/i, /^AND/i, /^LOC/i, /^NAC/i] : [/^NAC/i, /^IVA/i, /^LOC/i], data.vatBusPostingGroups[0].code);
+          });
         }
         if (Array.isArray(data.vendorPostingGroups) && data.vendorPostingGroups.length > 0) {
           setVendorPostingGroupOptions(data.vendorPostingGroups);
+          setVendorPostingGroup(prev => {
+            if (prev && data.vendorPostingGroups.some((o: DropdownOption) => o.code.toUpperCase() === prev.toUpperCase())) return prev;
+            return pickBestOption(data.vendorPostingGroups, [/^ACREED/i, /^PROVEED/i, /^PROV/i, /^NAC/i], data.vendorPostingGroups[0].code);
+          });
+        }
+
+        if (isAd && !initialData.country) {
+          setCountry('AD');
         }
       })
       .catch(err => {
@@ -131,7 +164,7 @@ export function NewVendorModal({
       setError(null);
       setName(initialData.name || '');
       setAddress(initialData.address || '');
-      const initialCountry = (initialData.country || companyCountry || 'ES').toUpperCase();
+      const initialCountry = (initialData.country || effectiveCompanyCountry || companyCountry || 'ES').toUpperCase();
       setCountry(initialCountry);
       setCity(initialData.city || '');
       setPostalCode(initialData.postalCode || '');
@@ -155,18 +188,25 @@ export function NewVendorModal({
     const cNorm = c.trim().toUpperCase();
     const compNorm = compC.trim().toUpperCase();
 
+    const isAd = compNorm === 'AD' || isAndorra;
     if (cNorm === compNorm) {
-      // Mismo país que la empresa -> Por defecto "NAC"
-      setGenBusPostingGroup('NAC');
-      setVatBusPostingGroup('NAC');
+      // Mismo país que la empresa
+      const defGen = pickBestOption(genBusPostingGroupOptions, isAd ? [/^AND/i, /^LOC/i, /^NAC/i] : [/^NAC/i, /^ESP/i, /^LOC/i], isAd ? 'AND' : 'NAC');
+      const defVat = pickBestOption(vatBusPostingGroupOptions, isAd ? [/^IGI/i, /^AND/i, /^LOC/i, /^NAC/i] : [/^NAC/i, /^IVA/i, /^LOC/i], isAd ? 'IGI' : 'NAC');
+      setGenBusPostingGroup(defGen);
+      setVatBusPostingGroup(defVat);
     } else if (EU_COUNTRIES.has(cNorm)) {
       // Intracomunitario
-      setGenBusPostingGroup('UE');
-      setVatBusPostingGroup('UE');
+      const defGen = pickBestOption(genBusPostingGroupOptions, [/^UE/i, /^INTRA/i, /^CEE/i], 'UE');
+      const defVat = pickBestOption(vatBusPostingGroupOptions, [/^UE/i, /^INTRA/i, /^CEE/i], 'UE');
+      setGenBusPostingGroup(defGen);
+      setVatBusPostingGroup(defVat);
     } else {
       // Extracomunitario
-      setGenBusPostingGroup('EXTRAC');
-      setVatBusPostingGroup('EXTRAC');
+      const defGen = pickBestOption(genBusPostingGroupOptions, [/^EXTRA/i, /^EXP/i, /^IMPORT/i], 'EXTRAC');
+      const defVat = pickBestOption(vatBusPostingGroupOptions, [/^EXTRA/i, /^EXP/i, /^IMPORT/i], 'EXTRAC');
+      setGenBusPostingGroup(defGen);
+      setVatBusPostingGroup(defVat);
     }
   };
 
@@ -295,12 +335,14 @@ export function NewVendorModal({
                 />
               </div>
               <div>
-                <label className={labelStyle}>7. CIF / NIF / Tax ID</label>
+                <label className={labelStyle}>
+                  {(country === 'AD' || isAndorra || effectiveCompanyCountry === 'AD') ? '7. NRT / Tax ID (Andorra)' : '7. CIF / NIF / Tax ID'}
+                </label>
                 <input
                   type="text"
                   value={vat}
                   onChange={e => setVat(e.target.value)}
-                  placeholder="ej. B25572231"
+                  placeholder={(country === 'AD' || isAndorra || effectiveCompanyCountry === 'AD') ? 'ej. A-700142-B' : 'ej. B25572231'}
                   className={`${inputStyle} font-mono uppercase`}
                 />
               </div>
@@ -336,14 +378,14 @@ export function NewVendorModal({
                     className="w-16 h-8 text-xs border border-gray-300 rounded-lg font-mono font-bold uppercase text-center focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 bg-white"
                   />
                   <span className={`inline-flex items-center px-2 py-1 rounded-md text-[11px] font-medium whitespace-nowrap border shrink-0 ${
-                    country.toUpperCase() === companyCountry.toUpperCase()
+                    country.toUpperCase() === effectiveCompanyCountry.toUpperCase()
                       ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
                       : EU_COUNTRIES.has(country.toUpperCase())
                       ? 'text-blue-700 bg-blue-50 border-blue-200'
                       : 'text-amber-700 bg-amber-50 border-amber-200'
                   }`}>
-                    {country.toUpperCase() === companyCountry.toUpperCase()
-                      ? '🇪🇸 Nacional'
+                    {country.toUpperCase() === effectiveCompanyCountry.toUpperCase()
+                      ? (effectiveCompanyCountry === 'AD' ? '🇦🇩 Nacional (Andorra)' : '🇪🇸 Nacional')
                       : EU_COUNTRIES.has(country.toUpperCase())
                       ? '🇪🇺 Intracomunitario (UE)'
                       : '🌐 Extracomunitario'}
@@ -543,7 +585,7 @@ export function NewVendorModal({
                 Grupos Contables en Business Central
               </h3>
               <span className="text-[10px] font-medium text-gray-500 bg-white px-2 py-0.5 rounded border border-gray-200">
-                {country === companyCountry ? 'Grupos Neg. e IVA: "NAC"' : `Grupos Neg. e IVA: "${genBusPostingGroup}"`}
+                {isAndorra || effectiveCompanyCountry === 'AD' ? `Grupos Neg. e IGI: "${genBusPostingGroup}"` : `Grupos Neg. e IVA: "${genBusPostingGroup}"`}
               </span>
             </div>
 
@@ -593,8 +635,8 @@ export function NewVendorModal({
               {/* 11. Grupo Contable IVA Negocio */}
               <div>
                 <div className="flex items-center justify-between mb-1 h-5">
-                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider truncate" title="11. Grupo Contable IVA Negocio">
-                    11. Grupo IVA Neg.
+                  <label className="text-[11px] font-bold text-gray-700 uppercase tracking-wider truncate" title={`11. Grupo Contable ${isAndorra || effectiveCompanyCountry === 'AD' ? 'IGI' : 'IVA'} Negocio`}>
+                    11. Grupo {isAndorra || effectiveCompanyCountry === 'AD' ? 'IGI' : 'IVA'} Neg.
                   </label>
                   <button
                     type="button"

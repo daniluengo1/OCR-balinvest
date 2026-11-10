@@ -7,13 +7,24 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(req: Request) {
   try {
+    const url = new URL(req.url);
+    const companyParam = url.searchParams.get('company');
+    const headerCompany = req.headers.get('x-bc-company');
     const cookieStore = await cookies();
-    const company = cookieStore.get('empresa_activa')?.value || cookieStore.get('craze_selected_company')?.value || '';
-    const term = new URL(req.url).searchParams.get('q') || '';
-    const ctx = await getBcContext(company);
+    const company = companyParam || headerCompany || cookieStore.get('empresa_activa')?.value || cookieStore.get('craze_selected_company')?.value || '';
+    const term = url.searchParams.get('q') || '';
+    
+    const ctx = await getBcContext(company || undefined);
     const vendors = await searchVendors(ctx, term);
-    return NextResponse.json({ vendors });
+    
+    return NextResponse.json({ 
+      ok: true,
+      vendors, 
+      companyName: ctx.companyName,
+      companyId: ctx.companyId 
+    });
   } catch (error: any) {
-    return NextResponse.json({ error: error.message, vendors: [] }, { status: 500 });
+    console.error('Error en /api/ocr/vendors:', error.message);
+    return NextResponse.json({ ok: false, error: error.message, vendors: [] }, { status: 500 });
   }
 }

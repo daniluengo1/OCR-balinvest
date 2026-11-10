@@ -197,7 +197,7 @@ export async function getBcContext(companyName?: string): Promise<BcContext> {
     companyName: company.name,
     apiBase: `${root}/api/v2.0/companies(${company.id})`,
     customApiBase: `${root}/api/craze/integrations/v1.0/companies(${company.id})`,
-    odataCompanyBase: `${root}/ODataV4/Company('${encodeURIComponent(escapedName)}')`,
+    odataCompanyBase: `${root}/ODataV4/Company('${encodeURIComponent(escapedName).replace(/%2C/gi, ',')}')`,
     root,
   };
 }

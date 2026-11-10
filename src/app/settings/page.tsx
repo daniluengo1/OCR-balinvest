@@ -45,6 +45,48 @@ export default function SettingsPage() {
   const [postingSuccess, setPostingSuccess] = useState<boolean>(false);
   const [postingError, setPostingError] = useState<string | null>(null);
 
+  // Configuración fiscal por empresa (España / Andorra)
+  const [companyFiscalMap, setCompanyFiscalMap] = useState<Record<string, { country: 'ES' | 'AD'; isAndorra: boolean; taxLabel: string; idLabel: string }>>({});
+  const [savingCompanyFiscal, setSavingCompanyFiscal] = useState<string | null>(null);
+  const [companyFiscalSaved, setCompanyFiscalSaved] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!companies || companies.length === 0) return;
+    companies.forEach((c: any) => {
+      const compName = c.name || c.displayName;
+      if (!compName) return;
+      fetch(`/api/company-setup?company=${encodeURIComponent(compName)}`)
+        .then(r => r.json())
+        .then(data => {
+          if (data.setup) {
+            setCompanyFiscalMap(prev => ({ ...prev, [compName]: data.setup }));
+          }
+        })
+        .catch(console.error);
+    });
+  }, [companies]);
+
+  const handleSetCompanyCountry = async (companyName: string, country: 'ES' | 'AD') => {
+    setSavingCompanyFiscal(companyName);
+    try {
+      const res = await fetch('/api/company-setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company: companyName, country }),
+      });
+      const data = await res.json();
+      if (data.ok && data.setup) {
+        setCompanyFiscalMap(prev => ({ ...prev, [companyName]: data.setup }));
+        setCompanyFiscalSaved(companyName);
+        setTimeout(() => setCompanyFiscalSaved(null), 3000);
+      }
+    } catch (e) {
+      console.error('Error guardando régimen fiscal:', e);
+    } finally {
+      setSavingCompanyFiscal(null);
+    }
+  };
+
   // Guardar en localStorage para que nunca se pierda en el navegador
   const saveToLocalStorage = (t: string, c: string, s: string, env: string) => {
     if (typeof window === 'undefined') return;
@@ -642,6 +684,113 @@ export default function SettingsPage() {
             )}
           </button>
         </div>
+      </div>
+
+      {/* Régimen Fiscal por Empresa (España / Andorra) */}
+      <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-5">
+        <div className="flex items-start justify-between border-b border-gray-100 pb-4">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
+              <Building2 size={20} />
+            </div>
+            <div>
+              <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                Régimen Fiscal por Empresa (España 🇪🇸 / Andorra 🇦🇩)
+                <span className="text-xs px-2 py-0.5 rounded-full font-medium bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  Setup Multi-País
+                </span>
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Define si cada empresa opera bajo normativa fiscal de <b>España (IVA 21% / CIF-NIF)</b> o de <b>Andorra (IGI 4.5% / NRT)</b>.
+                En Andorra se activa automáticamente el reconocimiento de proveedores por NRT y los tipos de impuesto IGI.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {companies.length === 0 ? (
+          <div className="py-6 text-center text-xs text-gray-500 bg-gray-50 rounded-xl border border-dashed border-gray-200">
+            Conecta primero con Business Central arriba para cargar las empresas del tenant.
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {companies.map((c) => {
+              const compName = c.name || c.displayName;
+              const setup = companyFiscalMap[compName];
+              const isAndorra = setup ? setup.isAndorra : /STRATEGOS|ANDORRA|PRODSTR|HEREU/i.test(compName);
+              const isSaving = savingCompanyFiscal === compName;
+              const isSaved = companyFiscalSaved === compName;
+
+              return (
+                <div
+                  key={c.id || compName}
+                  className="p-4 rounded-xl border border-gray-200 bg-gray-50/60 hover:bg-white hover:border-indigo-200 transition-all flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                >
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-bold text-gray-900">
+                        🏢 {c.displayName || compName}
+                      </span>
+                      <span
+                        className={`text-[11px] font-semibold px-2 py-0.5 rounded-md border ${
+                          isAndorra
+                            ? 'bg-amber-50 text-amber-800 border-amber-200'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        }`}
+                      >
+                        {isAndorra ? '🇦🇩 Andorra (IGI 4.5% · NRT)' : '🇪🇸 España (IVA 21% · CIF/NIF)'}
+                      </span>
+                      {isSaved && (
+                        <span className="text-[11px] font-bold text-emerald-600 bg-emerald-100 px-2 py-0.5 rounded animate-fade-in flex items-center gap-1">
+                          <Check size={12} /> Guardado
+                        </span>
+                      )}
+                      {isSaving && (
+                        <span className="text-[11px] text-indigo-600 flex items-center gap-1">
+                          <RefreshCw size={12} className="animate-spin" /> Guardando...
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-xs text-gray-500">
+                      ID BC: <span className="font-mono text-[11px] text-gray-600">{c.id}</span>
+                      {' · '}
+                      Identificador: <b className="text-gray-700">{isAndorra ? 'NRT' : 'CIF / NIF'}</b>
+                      {' · '}
+                      Impuesto por defecto: <b className="text-gray-700">{isAndorra ? 'IGI 4.5% (General)' : 'IVA 21%'}</b>
+                    </p>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => handleSetCompanyCountry(compName, 'ES')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                        !isAndorra
+                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                          : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
+                      }`}
+                    >
+                      🇪🇸 España (IVA)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSaving}
+                      onClick={() => handleSetCompanyCountry(compName, 'AD')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-all cursor-pointer ${
+                        isAndorra
+                          ? 'bg-amber-600 text-white border-amber-600 shadow-xs'
+                          : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
+                      }`}
+                    >
+                      🇦🇩 Andorra (IGI)
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Guía Paso a Paso para obtener las credenciales */}

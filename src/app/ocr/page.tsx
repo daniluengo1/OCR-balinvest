@@ -1,5 +1,7 @@
 'use client';
 
+import { VendorCombobox, type BcVendor } from '@/components/VendorCombobox';
+
 import { Fragment, useState, useEffect } from 'react';
 import Link from 'next/link';
 import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Trash2, TrendingUp, Upload, X } from 'lucide-react';
@@ -114,6 +116,8 @@ export default function OcrPage() {
   const [notice, setNotice] = useState<string | null>(null);
   const [modalVendorDoc, setModalVendorDoc] = useState<Doc | null>(null);
   const [companyCountry, setCompanyCountry] = useState<string>('ES');
+  const [companyVendors, setCompanyVendors] = useState<BcVendor[]>([]);
+  const [fiscalSetup, setFiscalSetup] = useState<{ country: 'ES' | 'AD'; isAndorra: boolean; taxLabel: 'IVA' | 'IGI'; idLabel: 'CIF / NIF' | 'NRT'; defaultTaxCode: string } | null>(null);
   // Cuadro sobre el que se está arrastrando ("<fila>:invoice" / "<fila>:att")
   const [dragOver, setDragOver] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<BcAccount[]>([]);
@@ -167,6 +171,25 @@ export default function OcrPage() {
       .then(data => {
         if (active && Array.isArray(data.taxGroups) && data.taxGroups.length > 0) {
           setTaxGroups(data.taxGroups);
+        }
+      })
+      .catch(console.error);
+
+    fetch(`/api/company-setup?company=${encodeURIComponent(selectedCompany)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (active && data.setup) {
+          setFiscalSetup(data.setup);
+          if (data.setup.country) setCompanyCountry(data.setup.country);
+        }
+      })
+      .catch(console.error);
+
+    fetch(`/api/ocr/vendors?company=${encodeURIComponent(selectedCompany)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (active && Array.isArray(data.vendors)) {
+          setCompanyVendors(data.vendors);
         }
       })
       .catch(console.error);
@@ -313,7 +336,7 @@ export default function OcrPage() {
           ...f[file].lines,
           from
             ? { ...from, description: initialDesc, quantity: toText(from.quantity), unitCost: toText(from.unitCost), vatAmount: toText(from.vatAmount ?? 0) }
-            : { ...blank },
+            : { ...blank, taxCode: (companyCountry === 'AD' || fiscalSetup?.isAndorra) ? 'IGI4.5' : 'IVA21' },
         ],
       },
     }));
@@ -616,6 +639,7 @@ export default function OcrPage() {
         {docs.map(d => (
           <DocCard key={d.file} d={d} f={forms[d.file]} fileObj={files.find(x => x.name === d.file)} attachments={attachments.filter(a => a.target === d.file)}
             accounts={accounts} loadingAccounts={loadingAccounts} items={items} loadingItems={loadingItems} taxGroups={taxGroups}
+            companyVendors={companyVendors} fiscalSetup={fiscalSetup}
             onAttachNow={() => status[d.file]?.created && uploadAttachments(d.file, status[d.file].created!.id)} st={status[d.file] || {}} selected={selected.has(d.file)}
             onToggle={() => toggle(d.file)} onRemove={() => remove(d.file)} onVendor={v => changeVendor(d, v)}
             onOpenNewVendor={() => setModalVendorDoc(d)}
@@ -633,12 +657,12 @@ export default function OcrPage() {
             company={selectedCompany !== 'ALL' ? selectedCompany : undefined}
             initialData={{
               name: modalVendorDoc.suggestedVendor?.name || '',
-              vat: modalVendorDoc.suggestedVendor?.vat || modalVendorDoc.ids?.find(id => id.startsWith('cif:') || id.startsWith('vat:'))?.split(':')[1]?.replace(/^ES/i, '') || '',
+              vat: modalVendorDoc.suggestedVendor?.vat || modalVendorDoc.ids?.find(id => id.startsWith('nrt:') || id.startsWith('cif:') || id.startsWith('vat:'))?.split(':')[1]?.replace(/^(?:ES|AD)/i, '') || '',
               address: modalVendorDoc.suggestedVendor?.address || '',
               postalCode: modalVendorDoc.suggestedVendor?.postalCode || '',
               city: modalVendorDoc.suggestedVendor?.city || '',
               phone: modalVendorDoc.suggestedVendor?.phone || '',
-              country: modalVendorDoc.suggestedVendor?.country || (modalVendorDoc.ids?.some(id => id.startsWith('cif:AD') || id.startsWith('vat:AD')) ? 'AD' : companyCountry || 'ES'),
+              country: modalVendorDoc.suggestedVendor?.country || (modalVendorDoc.ids?.some(id => id.startsWith('nrt:') || id.startsWith('cif:AD') || id.startsWith('vat:AD')) ? 'AD' : companyCountry || 'ES'),
               iban: modalVendorDoc.suggestedVendor?.iban || modalVendorDoc.ids?.find(id => id.startsWith('iban:'))?.replace('iban:', '') || '',
             }}
           />
@@ -648,8 +672,10 @@ export default function OcrPage() {
   );
 }
 
-function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine }: {
-  d: Doc; f?: Form; fileObj?: File; attachments: Attachment[]; accounts: BcAccount[]; loadingAccounts?: boolean; items: BcItem[]; loadingItems?: boolean; taxGroups: TaxGroup[]; onAttachNow: () => void; st: Status; selected: boolean;
+function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine }: {
+  d: Doc; f?: Form; fileObj?: File; attachments: Attachment[]; accounts: BcAccount[]; loadingAccounts?: boolean; items: BcItem[]; loadingItems?: boolean; taxGroups: TaxGroup[];
+  companyVendors?: BcVendor[]; fiscalSetup?: any;
+  onAttachNow: () => void; st: Status; selected: boolean;
   onToggle: () => void; onRemove: () => void; onVendor: (v: string) => void; onOpenNewVendor: () => void; onCreate: () => void;
   setField: (k: Exclude<keyof Form, 'lines'>, v: string) => void; setLine: (i: number, k: keyof FormLine, v: string) => void;
   addLine: (l?: Line) => void; removeLine: (i: number) => void;
@@ -907,7 +933,14 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             </div>
           )}
 
-          <VendorPicker d={d} onVendor={onVendor} onOpenNewVendor={onOpenNewVendor} />
+          <VendorPicker
+            d={d}
+            onVendor={onVendor}
+            onOpenNewVendor={onOpenNewVendor}
+            companyName={selectedCompany}
+            idLabel={fiscalSetup?.idLabel || (isIgi ? 'NRT' : 'CIF / NIF')}
+            companyVendors={companyVendors}
+          />
           <div className="flex flex-wrap gap-2.5 items-end">
             <label className="text-xs font-semibold text-gray-500">
               {isCredit ? 'Nº abono / rectificativa (Vendor Cr. Memo No.)' : 'Nº factura proveedor (Vendor Invoice No.)'}
@@ -1266,50 +1299,46 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   );
 }
 
-// Proveedor: los candidatos reconocidos en el PDF o uno buscado por nº/nombre (vuelve a proponer las líneas)
-function VendorPicker({ d, onVendor, onOpenNewVendor }: { d: Doc; onVendor: (v: string) => void; onOpenNewVendor: () => void }) {
-  const [term, setTerm] = useState('');
-  const [results, setResults] = useState<{ number: string; name: string; currency: string; invoices: number }[]>([]);
-  const [searching, setSearching] = useState(false);
-  const search = async () => {
-    if (term.trim().length < 2) return;
-    setSearching(true);
-    try {
-      const json = await (await fetch(`/api/ocr/vendors?q=${encodeURIComponent(term.trim())}`)).json();
-      setResults(json.vendors || []);
-    } finally {
-      setSearching(false);
-    }
-  };
+// Proveedor: los candidatos reconocidos en el PDF o uno buscado en la empresa
+function VendorPicker({
+  d,
+  onVendor,
+  onOpenNewVendor,
+  companyName,
+  idLabel = 'CIF / NIF',
+  companyVendors = [],
+}: {
+  d: Doc;
+  onVendor: (v: string) => void;
+  onOpenNewVendor: () => void;
+  companyName?: string;
+  idLabel?: 'CIF / NIF' | 'NRT';
+  companyVendors?: BcVendor[];
+}) {
   return (
     <div className="flex flex-wrap items-end gap-3">
-      <label className="text-xs font-semibold text-gray-500">Proveedor
-        <select value={d.vendor?.number || ''} onChange={e => onVendor(e.target.value)} className={`${input} block mt-1 max-w-[520px]`}>
-          {!d.vendor && <option value="">— elige un proveedor —</option>}
-          {d.vendor && !d.candidates.some(c => c.number === d.vendor!.number) && <option value={d.vendor.number}>{d.vendor.number} · {d.vendor.name}</option>}
-          {d.candidates.map(c => (
-            <option key={c.number} value={c.number}>{c.number} · {c.name} ({c.currency}, {c.invoices} fact./año) — {c.reasons.join(', ')}</option>
-          ))}
-          {results.filter(r => r.number !== d.vendor?.number && !d.candidates.some(c => c.number === r.number)).map(r => (
-            <option key={r.number} value={r.number}>{r.number} · {r.name} ({r.currency}, {r.invoices} fact./año)</option>
-          ))}
-        </select>
-      </label>
-      <div className="flex items-center gap-1">
-        <input value={term} onChange={e => setTerm(e.target.value)} onKeyDown={e => e.key === 'Enter' && search()} placeholder="Buscar otro proveedor (nº o nombre)" className={`${input} w-64`} />
-        <button onClick={search} className="p-2 rounded-lg border border-gray-300 bg-white hover:bg-gray-50 cursor-pointer" title="Buscar">
-          {searching ? <RefreshCw size={14} className="animate-spin" /> : <Search size={14} />}
-        </button>
+      <div className="flex-1 min-w-[320px] max-w-[620px]">
+        <label className="block text-xs font-semibold text-gray-500 mb-1">
+          Proveedor de la factura
+        </label>
+        <VendorCombobox
+          value={d.vendor?.number || ''}
+          candidates={d.candidates}
+          vendors={companyVendors}
+          companyName={companyName}
+          idLabel={idLabel}
+          onSelect={onVendor}
+          onOpenNewVendor={onOpenNewVendor}
+        />
       </div>
       <button
         type="button"
         onClick={onOpenNewVendor}
-        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors shadow-2xs cursor-pointer"
+        className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded-lg hover:bg-indigo-100 transition-colors shadow-2xs cursor-pointer h-[38px]"
         title="Crear y dar de alta nuevo proveedor en Business Central"
       >
         <Plus size={14} /> Nuevo proveedor
       </button>
-      {results.length > 0 && <span className="text-xs text-gray-500">{results.length} encontrados: elígelo en el desplegable</span>}
     </div>
   );
 }

@@ -3,6 +3,7 @@ import { bcFetchAll, BcContext, odataUrl } from '@/lib/bcClient';
 import { attachFile, bcRequest } from '@/lib/bcWrite';
 import { cached, readSetting, writeSetting, HOUR } from '@/lib/cache';
 import { determinePostingDate } from '@/lib/bcPostingPeriod';
+import { getCompanyFiscalSetup } from '@/lib/companySetup';
 import { extractDeliveryNoteReferences, extractOrderReferences } from '@/lib/receiptMatcher';
 
 // OCR de facturas de compra: del PDF de un proveedor a una Purchase Invoice sin registrar en BC.
@@ -121,7 +122,9 @@ export async function pdfText(data: Uint8Array): Promise<string> {
 // ---------- Identificadores del PDF ----------
 const VAT_RE = /\b(ATU ?\d{8}|BE ?0?\d{9}|CHE[- ]?\d{3}\.?\d{3}\.?\d{3}|CZ ?\d{8,10}|DE ?\d{3} ?\d{3} ?\d{3}|DK ?\d{8}|ES ?[A-Z0-9]\d{7}[A-Z0-9]|FR ?[A-Z0-9]{2} ?\d{9}|GB ?\d{3} ?\d{4} ?\d{2}(?:\d{3})?|IE ?\d[A-Z0-9]\d{5}[A-Z]{1,2}|IT ?\d{11}|LU ?\d{8}|NL ?\d{9}B\d{2}|PL ?\d{10}|PT ?\d{9}|SE ?\d{12})\b/g;
 const ES_NIF_RE = /\b(?:ES[- ]?)?([ABCDEFGHJNPQRSUVW][ -]?\d{7}[ -]?[0-9A-J]|\d{8}[ -]?[A-Z]|[XYZ][ -]?\d{7}[ -]?[A-Z])\b/gi;
-const AD_NRT_RE = /\b(?:AD[- ]?)?([ADEFLU][ -]?\d{6}[ -]?[A-Z])\b/gi;
+// NRT de Andorra (6 o 7 dígitos con o sin guiones, ej. A-700142-B, U123456Z)
+const AD_NRT_RE = /\b(?:AD[- ]?)?([ADEFLU][ -]?\d{6,7}[ -]?[A-Z])\b/gi;
+const NRT_LABEL_RE = /(?:N\.?R\.?T\.?|Registre\s+Tributari|Tributari)[:\s]+(?:AD[- ]?)?([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9]|\d{6,7}[ -]?[A-Z])/gi;
 const IBAN_RE = /\b([A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?)\b/g;
 const MAIL_RE = /[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})/gi;
 const WEB_RE = /\bwww\.((?:[\w-]+\.)+[a-z]{2,})/gi;
@@ -130,12 +133,13 @@ const GENERIC_DOMAINS = /^(gmail|googlemail|outlook|hotmail|yahoo|gmx|web|icloud
 export function identifiers(text: string): string[] {
   const ids = new Set<string>();
 
-  // Detección de NIF/CIF que pertenezcan explícitamente al cliente / receptor (no al proveedor)
+  // Detección de NIF/CIF o NRT que pertenezcan explícitamente al cliente / receptor (no al proveedor)
   const clientNifs = new Set<string>();
-  for (const cm of text.matchAll(/(?:cliente|customer|destinatario|comprador|facturar\s+a|bill\s+to)[\s\S]{0,80}?\b([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|\d{8}[A-Z]|[XYZ]\d{7}[A-Z])\b/giu)) {
+  for (const cm of text.matchAll(/(?:cliente|client|customer|destinatari|destinatario|comprador|facturar\s+a|bill\s+to|nom\s+client|nif\s+client|nrt\s+client)[\s\S]{0,120}?\b([ADEFLU][ -]?\d{6,7}[ -]?[A-Z]|[A-Z]\d{6,7}[A-Z0-9]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|\d{8}[A-Z]|[XYZ]\d{7}[A-Z])\b/giu)) {
     const raw = squash(cm[1]);
     clientNifs.add(raw);
     clientNifs.add(raw.replace(/^ES/, ''));
+    clientNifs.add(raw.replace(/^AD/, ''));
   }
 
   for (const m of text.matchAll(VAT_RE)) {
@@ -158,14 +162,24 @@ export function identifiers(text: string): string[] {
       ids.add(`vat:ES${v}`);
     }
   }
-  for (const m of text.matchAll(AD_NRT_RE)) {
-    const v = squash(m[0]);
+
+  // Registro de NRTs de Andorra
+  const addNrt = (raw: string) => {
+    const v = squash(raw);
+    const vNoAd = v.replace(/^AD/, '');
+    if (clientNifs.has(v) || clientNifs.has(vNoAd)) return;
     ids.add(`vat:${v}`);
-    if (v.startsWith('AD')) {
-      ids.add(`vat:${v.slice(2)}`);
-    } else {
-      ids.add(`vat:AD${v}`);
-    }
+    ids.add(`vat:${vNoAd}`);
+    ids.add(`vat:AD${vNoAd}`);
+    ids.add(`nrt:${v}`);
+    ids.add(`nrt:${vNoAd}`);
+  };
+
+  for (const m of text.matchAll(AD_NRT_RE)) {
+    addNrt(m[1] || m[0]);
+  }
+  for (const m of text.matchAll(NRT_LABEL_RE)) {
+    addNrt(m[1]);
   }
   for (const m of text.matchAll(IBAN_RE)) {
     const iban = squash(m[1]);
@@ -239,24 +253,96 @@ type VendorRow = {
 async function vendorIndex(ctx: BcContext): Promise<{ vendors: VendorRow[]; ownVat: string }> {
   return cached(`ocr:vendors:${ctx.companyName}`, 6 * HOUR, async () => {
     const since = new Date(Date.now() - 365 * 24 * HOUR).toISOString().substring(0, 10);
-    const [vendors, invoices, info] = await Promise.all([
-      bcFetchAll(odataUrl(`${ctx.apiBase}/vendors`, { $select: 'number,displayName,email,website,taxRegistrationNumber,currencyCode,blocked' }), ctx.token),
-      bcFetchAll(odataUrl(`${ctx.apiBase}/purchaseInvoices`, { $filter: `postingDate ge ${since}`, $select: 'vendorNumber' }), ctx.token).catch(() => []),
-      bcFetchAll(odataUrl(`${ctx.apiBase}/companyInformation`, { $select: 'taxRegistrationNumber' }), ctx.token).catch(() => []),
+    const vendorsMap = new Map<string, any>();
+
+    // 1. Cargar desde API v2.0 (/vendors)
+    try {
+      const v2List = await bcFetchAll(
+        odataUrl(`${ctx.apiBase}/vendors`, {
+          $select: 'number,displayName,email,website,taxRegistrationNumber,currencyCode,blocked',
+        }),
+        ctx.token
+      );
+      for (const v of v2List) {
+        if (v.number) vendorsMap.set(v.number, v);
+      }
+    } catch (err: any) {
+      console.warn(`Aviso leyendo /vendors vía API v2 en ${ctx.companyName}:`, err.message);
+    }
+
+    // 2. Fallback / enriquecimiento desde OData (Vendors, VendorList, VendorCard)
+    // Especialmente importante para leer VAT_Registration_No / NRT y grupos contables
+    for (const ep of ['Vendors', 'VendorList', 'VendorCard']) {
+      try {
+        const odataList = await bcFetchAll(`${ctx.odataCompanyBase}/${ep}`, ctx.token);
+        if (Array.isArray(odataList) && odataList.length > 0) {
+          for (const ov of odataList) {
+            const num = ov.No || ov.number || ov.Code;
+            if (!num) continue;
+            const existing = vendorsMap.get(num) || {};
+            vendorsMap.set(num, {
+              ...existing,
+              number: num,
+              displayName: existing.displayName || ov.Name || ov.displayName || '',
+              email: existing.email || ov.E_Mail || ov.email || '',
+              website: existing.website || ov.Home_Page || ov.website || '',
+              taxRegistrationNumber:
+                existing.taxRegistrationNumber ||
+                ov.VAT_Registration_No ||
+                ov.Registration_No ||
+                ov.Fiscal_Identification_Code ||
+                ov.Tax_Registration_No ||
+                '',
+              currencyCode: existing.currencyCode || ov.Currency_Code || '',
+              blocked:
+                existing.blocked !== undefined
+                  ? existing.blocked
+                  : ov.Blocked && ov.Blocked !== ' ' && ov.Blocked !== '_x0020_',
+            });
+          }
+          break;
+        }
+      } catch {}
+    }
+
+    const [invoices, info] = await Promise.all([
+      bcFetchAll(
+        odataUrl(`${ctx.apiBase}/purchaseInvoices`, {
+          $filter: `postingDate ge ${since}`,
+          $select: 'vendorNumber',
+        }),
+        ctx.token
+      ).catch(() => []),
+      bcFetchAll(
+        odataUrl(`${ctx.apiBase}/companyInformation`, { $select: 'taxRegistrationNumber' }),
+        ctx.token
+      ).catch(() => []),
     ]);
+
     const count = new Map<string, number>();
     for (const i of invoices) count.set(i.vendorNumber, (count.get(i.vendorNumber) || 0) + 1);
-    const rows = vendors.map((v: any) => ({
+
+    const rows = Array.from(vendorsMap.values()).map((v: any) => ({
       number: v.number,
-      name: v.displayName || '',
-      email: v.email || '',
-      website: v.website || '',
-      vat: squash(v.taxRegistrationNumber || ''),
-      currency: v.currencyCode || '',
-      blocked: !!v.blocked && v.blocked.trim?.() !== '' && v.blocked !== '_x0020_',
+      name: v.displayName || v.Name || '',
+      email: v.email || v.E_Mail || '',
+      website: v.website || v.Home_Page || '',
+      vat: squash(
+        v.taxRegistrationNumber ||
+        v.VAT_Registration_No ||
+        v.Registration_No ||
+        v.Fiscal_Identification_Code ||
+        ''
+      ),
+      currency: v.currencyCode || v.Currency_Code || '',
+      blocked: !!v.blocked && v.blocked !== ' ' && v.blocked !== '_x0020_',
       invoices: count.get(v.number) || 0,
     }));
-    return { vendors: rows, ownVat: squash(info[0]?.taxRegistrationNumber || '') };
+
+    return {
+      vendors: rows,
+      ownVat: squash(info[0]?.taxRegistrationNumber || info[0]?.VAT_Registration_No || ''),
+    };
   });
 }
 
@@ -278,7 +364,17 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
   const [{ vendors, ownVat }, hints] = await Promise.all([vendorIndex(ctx), readSetting<Hints>(hintsKey(ctx.companyName), {})]);
   const ownVatSquashed = squash(ownVat || '');
   const ownVatNoEs = ownVatSquashed.replace(/^ES/, '');
-  ids = ids.filter(id => id !== `vat:${ownVatSquashed}` && id !== `vat:${ownVatNoEs}` && id !== `vat:ES${ownVatNoEs}`);
+  const ownVatNoAd = ownVatSquashed.replace(/^AD/, '');
+  ids = ids.filter(
+    id =>
+      id !== `vat:${ownVatSquashed}` &&
+      id !== `vat:${ownVatNoEs}` &&
+      id !== `vat:${ownVatNoAd}` &&
+      id !== `vat:ES${ownVatNoEs}` &&
+      id !== `vat:AD${ownVatNoAd}` &&
+      id !== `nrt:${ownVatSquashed}` &&
+      id !== `nrt:${ownVatNoAd}`
+  );
   
   // Sanitizar texto para búsqueda de nombre de proveedor:
   // En facturas de compra, las secciones de DIRECCIÓN DE ENTREGA, DIRECCIÓN DE FACTURACIÓN (del cliente),
@@ -306,23 +402,28 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
     }
     const vClean = squash(v.vat || '');
     const vNoEs = vClean.replace(/^ES/, '');
-    const vatHit = (vClean.length >= 8 && ids.includes(`vat:${vClean}`)) ||
-                   (vNoEs.length >= 8 && ids.includes(`vat:${vNoEs}`)) ||
+    const vNoAd = vClean.replace(/^AD/, '');
+    const isAndorraNrt = /^[ADEFLU]\d{6,7}[A-Z]$/i.test(vClean) || /^[ADEFLU]\d{6,7}[A-Z]$/i.test(vNoAd);
+
+    const vatHit = (vClean.length >= 7 && (ids.includes(`vat:${vClean}`) || ids.includes(`nrt:${vClean}`))) ||
+                   (vNoEs.length >= 7 && (ids.includes(`vat:${vNoEs}`) || ids.includes(`nrt:${vNoEs}`))) ||
+                   (vNoAd.length >= 7 && (ids.includes(`vat:${vNoAd}`) || ids.includes(`nrt:${vNoAd}`) || ids.includes(`vat:AD${vNoAd}`))) ||
                    (vNoEs.length >= 8 && ids.includes(`vat:ES${vNoEs}`));
     if (vatHit) {
       score += 4;
-      reasons.push(`NIF/CIF ${v.vat}`);
+      reasons.push(isAndorraNrt ? `NRT ${v.vat}` : `NIF/CIF ${v.vat}`);
     }
 
-    // Comprobación si el código de proveedor en BC coincide con el NIF/CIF
+    // Comprobación si el código de proveedor en BC coincide con el NRT o CIF
     const numClean = squash(v.number || '');
     const numNoEs = numClean.replace(/^ES/, '');
-    const numHit = (numClean.length >= 8 && ids.includes(`vat:${numClean}`)) ||
-                   (numNoEs.length >= 8 && ids.includes(`vat:${numNoEs}`)) ||
-                   (numNoEs.length >= 8 && ids.includes(`vat:ES${numNoEs}`));
+    const numNoAd = numClean.replace(/^AD/, '');
+    const numHit = (numClean.length >= 7 && (ids.includes(`vat:${numClean}`) || ids.includes(`nrt:${numClean}`))) ||
+                   (numNoEs.length >= 7 && (ids.includes(`vat:${numNoEs}`) || ids.includes(`nrt:${numNoEs}`))) ||
+                   (numNoAd.length >= 7 && (ids.includes(`vat:${numNoAd}`) || ids.includes(`nrt:${numNoAd}`)));
     if (numHit && !vatHit) {
       score += 4;
-      reasons.push(`Nº proveedor es NIF/CIF ${v.number}`);
+      reasons.push(`Nº proveedor es NRT/CIF ${v.number}`);
     }
 
     const doms = [v.email.split('@')[1], v.website.replace(/^https?:\/\//, '').replace(/^www\./, '').split('/')[0]]
@@ -339,11 +440,11 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
       reasons.push(`dominio web/email ${dom}`);
     }
     const nw = nameWords(v.name);
-    // Cada palabra debe ser una palabra exacta en el documento (no un substring arbitrario)
-    const hit = nw.filter(w => w.length >= 3 && !STOP.has(w) && (words.has(w) || new RegExp(`\\b${w}\\b`, 'i').test(vendorSearchText)));
+    // Cada palabra debe ser una palabra exacta en el documento (buscamos en vendorSearchText y en text general)
+    const hit = nw.filter(w => w.length >= 3 && !STOP.has(w) && (words.has(w) || new RegExp(`\\b${w}\\b`, 'i').test(vendorSearchText) || new RegExp(`\\b${w}\\b`, 'i').test(text)));
     if (hit.length) {
       const full = norm(v.name.replace(/\([^)]*\)/g, ' ')).replace(/[^a-z0-9]+/g, ' ').trim();
-      const hasFullName = full.split(' ').length > 1 && new RegExp(`\\b${full.replace(/\s+/g, '\\s+')}\\b`, 'i').test(vendorSearchText);
+      const hasFullName = full.split(' ').length > 1 && (new RegExp(`\\b${full.replace(/\s+/g, '\\s+')}\\b`, 'i').test(vendorSearchText) || new RegExp(`\\b${full.replace(/\s+/g, '\\s+')}\\b`, 'i').test(text));
       if (hasFullName) {
         score += 3.5;
         reasons.push(`nombre completo [${v.name}]`);
@@ -388,13 +489,40 @@ export async function vendorByNumber(ctx: BcContext, number: string): Promise<Ve
 
 export async function searchVendors(ctx: BcContext, term: string) {
   const t = norm(term.trim());
-  if (t.length < 2) return [];
+  const allVendors = (await vendorIndex(ctx)).vendors;
+
+  if (!t) {
+    // Si no hay término de búsqueda, devolver los 50 proveedores principales ordenados por volumen
+    return allVendors
+      .slice()
+      .sort((a, b) => b.invoices - a.invoices || a.name.localeCompare(b.name))
+      .slice(0, 50)
+      .map(v => ({
+        number: v.number,
+        name: v.name,
+        vat: v.vat,
+        currency: vendorCurrency(v) || companyCurrency(ctx.companyName),
+        invoices: v.invoices,
+      }));
+  }
+
   const tSquashed = squash(term.trim());
-  return (await vendorIndex(ctx)).vendors
-    .filter(v => v.number.toLowerCase().includes(t) || norm(v.name).includes(t) || (tSquashed.length >= 3 && squash(v.vat || '').includes(tSquashed)))
-    .sort((a, b) => b.invoices - a.invoices)
-    .slice(0, 20)
-    .map(v => ({ number: v.number, name: v.name, currency: vendorCurrency(v) || companyCurrency(ctx.companyName), invoices: v.invoices }));
+  return allVendors
+    .filter(
+      v =>
+        v.number.toLowerCase().includes(t) ||
+        norm(v.name).includes(t) ||
+        (tSquashed.length >= 2 && squash(v.vat || '').includes(tSquashed))
+    )
+    .sort((a, b) => b.invoices - a.invoices || a.name.localeCompare(b.name))
+    .slice(0, 50)
+    .map(v => ({
+      number: v.number,
+      name: v.name,
+      vat: v.vat,
+      currency: vendorCurrency(v) || companyCurrency(ctx.companyName),
+      invoices: v.invoices,
+    }));
 }
 
 // ---------- Facturas anteriores del proveedor ----------
@@ -1281,7 +1409,8 @@ export function propose(
   history: HistoryInvoice[],
   filename?: string,
   vendor?: VendorCandidate | null,
-  detectedCurr?: string
+  detectedCurr?: string,
+  isCompanyAndorra?: boolean
 ): OcrSuggestion | null {
   const t = flat(text);
   const warnings: string[] = [];
@@ -1313,7 +1442,7 @@ export function propose(
     (isReverseCharge || (isEuVendor && (!absVat || absVat === 0))) && (!absVat || absVat === 0)
   );
 
-  const isIgiDoc = /\b(igi|i\.g\.i\.|impost\s+general\s+indirecte|andorra|principat)\b/iu.test(t);
+  const isIgiDoc = Boolean(isCompanyAndorra || /\b(igi|i\.g\.i\.|impost\s+general\s+indirecte|andorra|principat)\b/iu.test(t));
 
   let defaultTaxCode = isIgiDoc ? 'IGI4.5' : 'IVA21';
   if (reverseChargeEffective) {
@@ -1477,16 +1606,37 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   const phoneMatch = rawText.match(/(?:tel[ée\.]?|telf|phone|[(\s])(\d{3}\s*\d{3}\s*\d{3}|\d{2}\s*\d{3}\s*\d{2}\s*\d{2}|\d{9})\b/i);
   if (phoneMatch) vendorPhone = phoneMatch[1].replace(/\s+/g, ' ');
 
-  // 2. Extraer bloques fiscales completos de emisor con CIF
-  const vendorMatch = rawText.match(/([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}?(?:S\.?L\.?|S\.?A\.?|S\.?L\.?U\.?|S\.?C\.?P\.?|GMBH|LTD|S\.?R\.?L\.?|S\.?A\.?S\.?))\s*[,.-]?\s*(?:C\/|Calle|Avda|Avinguda|Pol[ií]\.?\s*Ind\.?)?\s*([^-\n]{4,50}?)?\s*[-–]\s*(\d{5})\s*[-–]?\s*([A-Za-zÁÉÍÓÚÀÈÒÑ\s()]+?)?\s*[-–]?\s*(?:CIF|NIF)?\s*[-–:]?\s*([ABCDEFGHJNPQRSUVW]\-?\d{7}[0-9A-J])/i);
-  if (vendorMatch) {
-    const rawName = vendorMatch[1].trim();
-    const lines = rawName.split('\n');
-    vendorName = lines[lines.length - 1].replace(/^(?:ref|descripci[óo]n?|uts|preu|dte|total|factura|data|fecha|cif|nif)[\s.:,-]*/gi, '').trim();
-    vendorAddress = (vendorMatch[2] ? 'C/ ' + vendorMatch[2].replace(/^C\/\s*/i, '').trim() : '').trim();
-    vendorPostal = vendorMatch[3] ? vendorMatch[3].trim() : '';
-    vendorCity = vendorMatch[4] ? vendorMatch[4].trim() : '';
-    vendorVat = vendorMatch[5] ? vendorMatch[5].replace(/[^A-Z0-9]/g, '').trim() : '';
+  // 2. Extraer bloques fiscales de emisor con CIF (España) o NRT (Andorra)
+  // 2a. Bloque Andorrano con NRT y población/código postal AD
+  const adVendorMatch = rawText.match(/([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}?(?:S\.?[LA]\.?|S\.?[LA]\.?U\.?|SA|SL|SLU)?)\s*[,|.-]?\s*(?:Av\.?|Avda|Avinguda|Carrer|C\/|Ed\.)?\s*([^|\n]{3,60}?)?\s*[,|.-]?\s*(AD\d{3})\s*([^|\n]{3,40}?)?\s*[,|.-]?\s*(?:N\.?R\.?T\.?:?|NRT:?)\s*([ADEFLU][ -]?\d{6,7}[ -]?[A-Z])/i);
+  if (adVendorMatch) {
+    vendorName = adVendorMatch[1].replace(/^[|\s,.-]+|[|\s,.-]+$/g, '').trim();
+    vendorAddress = (adVendorMatch[2] || '').trim();
+    vendorPostal = adVendorMatch[3] ? adVendorMatch[3].trim() : '';
+    vendorCity = adVendorMatch[4] ? adVendorMatch[4].trim() : '';
+    vendorVat = adVendorMatch[5] ? squash(adVendorMatch[5]) : '';
+  }
+
+  // 2b. Bloque estándar español con CIF
+  if (!vendorVat) {
+    const vendorMatch = rawText.match(/([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}?(?:S\.?[LA]\.?|S\.?[LA]\.?U\.?|S\.?[CL]\.?P\.?|GMBH|LTD|S\.?[RA]\.?L\.?|S\.?[AS]\.?S\.?))\s*[,.-]?\s*(?:C\/|Calle|Avda|Avinguda|Pol[ií]\.?\s*Ind\.?)?\s*([^-\n]{4,50}?)?\s*[-–]\s*(\d{5})\s*[-–]?\s*([A-Za-zÁÉÍÓÚÀÈÒÑ\s()]+?)?\s*[-–]?\s*(?:CIF|NIF)?\s*[-–:]?\s*([ABCDEFGHJNPQRSUVW]\-?\d{7}[0-9A-J])/i);
+    if (vendorMatch) {
+      const rawName = vendorMatch[1].trim();
+      const nameLines = rawName.split('\n');
+      vendorName = nameLines[nameLines.length - 1].replace(/^(?:ref|descripci[óo]n?|uts|preu|dte|total|factura|data|fecha|cif|nif)[\s.:,-]*/gi, '').trim();
+      vendorAddress = (vendorMatch[2] ? 'C/ ' + vendorMatch[2].replace(/^C\/\s*/i, '').trim() : '').trim();
+      vendorPostal = vendorMatch[3] ? vendorMatch[3].trim() : '';
+      vendorCity = vendorMatch[4] ? vendorMatch[4].trim() : '';
+      vendorVat = vendorMatch[5] ? vendorMatch[5].replace(/[^A-Z0-9]/g, '').trim() : '';
+    }
+  }
+
+  // 2c. Búsqueda explícita de NRT en cabecera o lateral de la factura
+  if (!vendorVat) {
+    const nrtMatch = rawText.match(/(?:N\.?R\.?T\.?|Registre\s+Tributari)[:\s]*([ADEFLU][ -]?\d{6,7}[ -]?[A-Z])/i);
+    if (nrtMatch) {
+      vendorVat = squash(nrtMatch[1]);
+    }
   }
 
   // 3. Extraer receptor / cliente
@@ -1620,7 +1770,7 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
   // Solo auto-asignar vendor si el candidato tiene alta certeza (NIF/CIF, dominio web, regla aprendida o nombre completo)
   const best = candidates[0];
   const hasStrongMatch = Boolean(best && (
-    best.reasons.some(r => r.startsWith('NIF/CIF') || r.startsWith('reconocido por') || r.startsWith('dominio web')) ||
+    best.reasons.some(r => r.startsWith('NIF/CIF') || r.startsWith('NRT') || r.startsWith('reconocido por') || r.startsWith('dominio web')) ||
     (best.score >= 3.5 && best.reasons.some(r => r.startsWith('nombre completo')))
   ));
   const vendor = vendorNo ? await vendorByNumber(ctx, vendorNo) : (hasStrongMatch ? best : null);
@@ -1645,7 +1795,9 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
   }
   if (finalCurrency === 'EU') finalCurrency = 'EUR';
 
-  const suggestion = propose(text, history, file, vendor, finalCurrency);
+  const fiscalSetup = await getCompanyFiscalSetup(ctx).catch(() => null);
+  const isCompanyAndorra = Boolean(fiscalSetup?.isAndorra || /andorra|strategos|hereu/i.test(ctx.companyName));
+  const suggestion = propose(text, history, file, vendor, finalCurrency, isCompanyAndorra);
   if (suggestion) {
     if (suggestion.documentType === 'credit_note') {
       warnings.push('El documento ha sido detectado como abono / factura rectificativa.');
