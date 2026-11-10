@@ -680,6 +680,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   setField: (k: Exclude<keyof Form, 'lines'>, v: string) => void; setLine: (i: number, k: keyof FormLine, v: string) => void;
   addLine: (l?: Line) => void; removeLine: (i: number) => void;
 }) {
+  const { selectedCompany } = useCompany();
   const [showHistory, setShowHistory] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);

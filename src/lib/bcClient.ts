@@ -8,6 +8,7 @@ export type BcContext = {
   customApiBase: string;        // API custom si existe
   odataCompanyBase: string;     // ODataV4, con /Company('nombre')
   root: string;
+  environment?: string;
 };
 
 // Obtiene el token OAuth 2.0 mediante Microsoft Entra ID
@@ -199,6 +200,7 @@ export async function getBcContext(companyName?: string): Promise<BcContext> {
     customApiBase: `${root}/api/craze/integrations/v1.0/companies(${company.id})`,
     odataCompanyBase: `${root}/ODataV4/Company('${encodeURIComponent(escapedName).replace(/%2C/gi, ',')}')`,
     root,
+    environment: config.environment || DEFAULT_ENVIRONMENT,
   };
 }
 
