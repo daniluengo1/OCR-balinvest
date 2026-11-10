@@ -30,14 +30,13 @@ export async function POST(req: NextRequest) {
     try {
       // @ts-ignore
       const authMod = await import('@/lib/auth').catch(() => null);
-      if (authMod && typeof authMod.getCurrentUser === 'function') {
-        const user = await authMod.getCurrentUser();
-        if (user?.id) {
-          await prisma.user.update({
-            where: { id: user.id },
-            data: { bcCompanyId: company },
-          });
-        }
+      const user = authMod && typeof authMod.getCurrentUser === 'function' ? await authMod.getCurrentUser() : null;
+      const p = prisma as any;
+      if (user?.id && p.user && typeof p.user.update === 'function') {
+        await p.user.update({
+          where: { id: user.id },
+          data: { bcCompanyId: company },
+        });
       }
     } catch {}
 

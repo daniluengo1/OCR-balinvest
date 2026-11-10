@@ -87,15 +87,16 @@ export async function getEffectiveBcConfig() {
     const authMod = await import('@/lib/auth').catch(() => null);
     const user = authMod && typeof authMod.getCurrentUser === 'function' ? await authMod.getCurrentUser() : null;
     let targetUser = user;
+    const p = prisma as any;
 
     // Si el usuario es ADMIN, comprobar qué cliente tiene activo
-    if (user?.role === 'ADMIN') {
+    if (user?.role === 'ADMIN' && p.user) {
       const { cookies } = await import('next/headers');
       const cookieStore = await cookies();
       const adminActiveClientId = cookieStore.get('admin_active_client_id')?.value;
 
       if (adminActiveClientId && adminActiveClientId !== 'GLOBAL') {
-        const clientUser = await prisma.user.findUnique({
+        const clientUser = await p.user.findUnique({
           where: { id: adminActiveClientId },
         });
         if (clientUser) {
@@ -104,7 +105,7 @@ export async function getEffectiveBcConfig() {
         }
       } else if (!adminActiveClientId) {
         // Por defecto para el Admin: si hay un cliente con BC dedicado, conectarse automáticamente a él
-        const firstClient = await prisma.user.findFirst({
+        const firstClient = await p.user.findFirst({
           where: {
             role: 'USER',
             bcTenantId: { not: null },
@@ -120,8 +121,8 @@ export async function getEffectiveBcConfig() {
     }
 
     // Si el usuario pertenece a una cuenta cliente (sub-usuario), heredar credenciales del cliente titular
-    if (targetUser?.clientAccountId) {
-      const parent = await prisma.user.findUnique({
+    if (targetUser?.clientAccountId && p.user) {
+      const parent = await p.user.findUnique({
         where: { id: targetUser.clientAccountId },
       });
       if (parent) {
@@ -213,11 +214,18 @@ export async function getEffectiveBcConfig() {
   return { tenantId, clientId, clientSecret, environment, companyId, isDedicated: false };
 }
 
-// Obtiene la lista de empresas registradas en Business Central
-export async function getBcCompanies(): Promise<Array<{ id: string; name: string; displayName: string }>> {
+let cachedCompanies: { data: Array<{ id: string; name: string; displayName: string }>; timestamp: number; tenantId: string } | null = null;
+
+// Obtiene la lista de empresas registradas en Business Central (con caché en memoria de 5 min)
+export async function getBcCompanies(forceRefresh = false): Promise<Array<{ id: string; name: string; displayName: string }>> {
   const config = await getEffectiveBcConfig();
   if (!config.tenantId || !config.clientId || !config.clientSecret) {
     return [];
+  }
+
+  const now = Date.now();
+  if (!forceRefresh && cachedCompanies && cachedCompanies.tenantId === config.tenantId && (now - cachedCompanies.timestamp < 5 * 60 * 1000)) {
+    return cachedCompanies.data;
   }
 
   const token = await getAccessToken(config.tenantId, config.clientId, config.clientSecret);
@@ -234,11 +242,14 @@ export async function getBcCompanies(): Promise<Array<{ id: string; name: string
   }
 
   const data = await res.json();
-  return (data.value || []).map((c: any) => ({
+  const list = (data.value || []).map((c: any) => ({
     id: c.id,
     name: c.name,
     displayName: c.displayName || c.name,
   }));
+
+  cachedCompanies = { data: list, timestamp: now, tenantId: config.tenantId };
+  return list;
 }
 
 // Prepara token y URLs base de BC para la empresa seleccionada

@@ -61,7 +61,23 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
           } catch {}
         }
 
-        setCompanies(list);
+        if (list.length > 0) {
+          setCompanies(list);
+          if (typeof window !== 'undefined') {
+            try { localStorage.setItem('bc_companies_cache', JSON.stringify(list)); } catch {}
+          }
+        } else if (typeof window !== 'undefined') {
+          try {
+            const cached = localStorage.getItem('bc_companies_cache');
+            if (cached) {
+              const parsed = JSON.parse(cached);
+              if (Array.isArray(parsed) && parsed.length > 0) {
+                list = parsed;
+                setCompanies(parsed);
+              }
+            }
+          } catch {}
+        }
 
         const stored = localStorage.getItem('empresa_activa');
         const defaultCompany = (data.config?.companyId && list.some(c => c.name === data.config.companyId))
@@ -98,6 +114,20 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     setIsMounted(true);
+    if (typeof window !== 'undefined') {
+      try {
+        const cached = localStorage.getItem('bc_companies_cache');
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setCompanies(parsed);
+            setIsLoading(false);
+          }
+        }
+        const stored = localStorage.getItem('empresa_activa');
+        if (stored) setSelectedCompanyState(stored);
+      } catch {}
+    }
     fetchCompanies();
   }, []);
 

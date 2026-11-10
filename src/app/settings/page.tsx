@@ -22,7 +22,7 @@ import {
 import { useCompany } from '@/contexts/CompanyContext';
 
 export default function SettingsPage() {
-  const { refreshCompanies } = useCompany();
+  const { companies: ctxCompanies, refreshCompanies } = useCompany();
   const [tenantId, setTenantId] = useState('e9cf8bf3-1d78-4f23-94f9-9a494d01dc4e');
   const [clientId, setClientId] = useState('6b5e0661-54fc-407e-8c2b-b447b79a9a23');
   const [clientSecret, setClientSecret] = useState('');
@@ -52,18 +52,15 @@ export default function SettingsPage() {
 
   useEffect(() => {
     if (!companies || companies.length === 0) return;
-    companies.forEach((c: any) => {
-      const compName = c.name || c.displayName;
-      if (!compName) return;
-      fetch(`/api/company-setup?company=${encodeURIComponent(compName)}`)
-        .then(r => r.json())
-        .then(data => {
-          if (data.setup) {
-            setCompanyFiscalMap(prev => ({ ...prev, [compName]: data.setup }));
-          }
-        })
-        .catch(console.error);
-    });
+    // Carga masiva ultra-rápida en 1 sola llamada (<10ms) en vez de saturar con 100+ peticiones
+    fetch('/api/company-setup?all=true')
+      .then(r => r.json())
+      .then(data => {
+        if (data.setups) {
+          setCompanyFiscalMap(data.setups);
+        }
+      })
+      .catch(console.error);
   }, [companies]);
 
   const handleSetCompanyCountry = async (companyName: string, country: 'ES' | 'AD') => {
@@ -145,6 +142,10 @@ export default function SettingsPage() {
           setCompanies(data.companies);
           setStatus('success');
           setMessage(`Conectado. Se han detectado ${data.companies.length} empresa(s) en Business Central.`);
+          if (typeof window !== 'undefined') {
+            try { localStorage.setItem('bc_companies_cache', JSON.stringify(data.companies)); } catch {}
+          }
+          await refreshCompanies();
         } else if (data.errorMessage) {
           setStatus('error');
           setMessage(data.errorMessage);
@@ -311,7 +312,7 @@ export default function SettingsPage() {
           <div>
             <h3 className="text-sm font-semibold text-emerald-900">Conexión activa con Business Central</h3>
             <p className="text-xs text-emerald-700 mt-0.5">{message}</p>
-            {companies.length > 0 && (
+            {((companies.length > 0 ? companies : ctxCompanies) || []).length > 0 && (
               <div className="mt-2 flex flex-wrap gap-2">
                 {companies.map((c) => (
                   <span key={c.id} className="text-[11px] font-medium bg-emerald-100/70 text-emerald-800 px-2.5 py-1 rounded-md border border-emerald-200">
