@@ -1604,6 +1604,19 @@ export function propose(
   };
 }
 
+const INVALID_RECIPIENT_WORDS = /\b(tarifa|plana|dom[eè]stica|blava|pot[eè]ncia|subministrament|suministro|electricitat|energia|kwh|kw|aigua|gasoil|calefacci[oó]|activa|reactiva|punta|val|vall|pla|fibra|m[oò]bil|factura|albar[aà]|comanda|pedido|abono|rectificativa|total|import|importe|base|impost|impostos|imponible|rebut|domiciliat|venciment|emissi[oó]|per[ií]ode|data|fecha|matricula|estaci[oó]|lectura|anterior|actual|cmd|hist[oò]ric)\b/i;
+
+function isLikelyPersonOrCompanyName(str: string): boolean {
+  if (!str) return false;
+  const s = str.trim();
+  if (s.length < 4 || s.length > 70) return false;
+  if (INVALID_RECIPIENT_WORDS.test(s)) return false;
+  if (/^[A-Z]?\d+[A-Z0-9-]*$/i.test(s) || (/^[A-Z0-9-]{1,12}$/i.test(s) && !s.includes(' '))) return false;
+  if (!s.includes(' ') && !s.includes(',') && !/\b(?:sl|sa|slu|sau)\b/i.test(s)) return false;
+  if (/^(?:n[º°o]|data|fecha|cif|nif|nrt|tel|adre[çc]a|matricula|estaci[oó]|total)/i.test(s)) return false;
+  return true;
+}
+
 export function extractInvoiceParties(rawText: string, activeCompanyName: string, activeCompanyVat?: string) {
   let vendorName = '';
   let vendorVat = '';
@@ -1708,14 +1721,15 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     const labelMatch = line.match(/^(?:nom\s+(?:del\s+)?client|dades\s+del\s+client|destinatari(?:o)?|factura[rt]\s+a|bill\s+to|oferta\s+comercial\s+per\s+a|client|cliente|customer|titular|per\s+a)[:\s]*(.*)$/i);
     if (labelMatch) {
       const restOfLine = labelMatch[1].trim();
-      if (restOfLine && restOfLine.length > 3 && !/^(?:n[º°o]|data|fecha|cif|nif|nrt|tel|adre[çc]a|matricula|estaci[oó]|total)/i.test(restOfLine)) {
-        recipientName = restOfLine.replace(/^(?:sr\.?|sra\.?|senyor\.?|se[ñn]or(?:es)?\.?)\s+/i, '').trim();
+      const cand = restOfLine.replace(/^(?:sr\.?|sra\.?|senyor\.?|se[ñn]or(?:es)?\.?)\s+/i, '').trim();
+      if (isLikelyPersonOrCompanyName(cand)) {
+        recipientName = cand;
         break;
       }
-      for (let j = i + 1; j <= Math.min(i + 4, lines.length - 1); j++) {
-        const next = lines[j];
-        if (!/^(?:nif|cif|nrt|tel|adre[çc]a|matricula|estaci[oó]|data|factura|ruta|tarifa|pot[èe]ncia|contracte|e-?mail)/i.test(next) && next.length > 3) {
-          recipientName = next.replace(/^(?:sr\.?|sra\.?|senyor\.?|se[ñn]or(?:es)?\.?)\s+/i, '').trim();
+      for (let j = i + 1; j <= Math.min(i + 5, lines.length - 1); j++) {
+        const next = lines[j].replace(/^(?:sr\.?|sra\.?|senyor\.?|se[ñn]or(?:es)?\.?)\s+/i, '').trim();
+        if (isLikelyPersonOrCompanyName(next)) {
+          recipientName = next;
           break;
         }
       }
@@ -1723,11 +1737,23 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     }
   }
 
-  // 6b. Si no se encontró por etiqueta de línea, probar expresiones en bloques de texto
+  // 6b. Si no se encontró por etiqueta de línea, buscar en bloques de dirección / cabecera (formato ventana de sobre)
   if (!recipientName) {
-    const multiMatch = rawText.match(/(?:nom\s+(?:del\s+)?client|dades\s+del\s+client|destinatari(?:o)?|factura[rt]\s+a|bill\s+to|oferta\s+comercial\s+per\s+a|client|cliente|customer|titular|per\s+a)[\s\S]{0,100}?\b([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'()-]{4,60})/iu);
-    if (multiMatch && multiMatch[1].trim().length > 3 && !/^(?:n[º°o]|data|fecha|cif|nif|nrt|total)/i.test(multiMatch[1].trim())) {
-      recipientName = multiMatch[1].trim();
+    for (let i = 1; i < Math.min(12, lines.length - 2); i++) {
+      const line = lines[i];
+      if (isLikelyPersonOrCompanyName(line) &&
+          !line.includes('|') &&
+          !line.includes('@') &&
+          (!vendorName || !line.toLowerCase().includes(vendorName.toLowerCase().slice(0, 8)))) {
+        
+        const nextLine = lines[i + 1] || '';
+        const isNextAddressLike = /(?:apartaments|carrer|c\/|av\.?|avinguda|edifici|pla[çc]a|crta|carretera|\bad\d{3}\b|\b\d{5}\b)/i.test(nextLine);
+
+        if (isNextAddressLike) {
+          recipientName = line.trim();
+          break;
+        }
+      }
     }
   }
 
@@ -1741,10 +1767,13 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   }
 
   if (!recipientVat) {
-    const recMatch1 = rawText.match(/([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|[ADEFLU][ -]?\d{6,7}[ -]?[A-Z])\s*\n\s*([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}(?:S\.?[LA]\.?|S\.?[LA]\.?U\.?|S\.?[CL]\.?P\.?|SA|SL|SLU)?)/i);
-    if (recMatch1 && squash(recMatch1[1]) !== squash(vendorVat || '')) {
-      recipientVat = squash(recMatch1[1]);
-      if (!recipientName) recipientName = recMatch1[2].trim();
+    // Buscar en el texto cualquier NRT que no sea el del proveedor
+    for (const m of rawText.matchAll(/\b([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J])\b/gi)) {
+      const cand = squash(m[1]);
+      if (cand !== squash(vendorVat || '') && cand.length >= 7) {
+        recipientVat = cand;
+        break;
+      }
     }
   }
 
