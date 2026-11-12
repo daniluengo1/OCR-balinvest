@@ -1604,16 +1604,27 @@ export function propose(
   };
 }
 
-const INVALID_RECIPIENT_WORDS = /\b(tarifa|plana|dom[eè]stica|blava|pot[eè]ncia|subministrament|suministro|electricitat|energia|kwh|kw|aigua|gasoil|calefacci[oó]|activa|reactiva|punta|val|vall|pla|fibra|m[oò]bil|factura|albar[aà]|comanda|pedido|abono|rectificativa|total|import|importe|base|impost|impostos|imponible|rebut|domiciliat|venciment|emissi[oó]|per[ií]ode|data|fecha|matricula|estaci[oó]|lectura|anterior|actual|cmd|hist[oò]ric)\b/i;
+const INVALID_RECIPIENT_WORDS = /\b(tarifa|plana|dom[eè]stica|blava|pot[eè]ncia|subministrament|suministro|electricitat|energia|kwh|kw|aigua|gasoil|calefacci[oó]|activa|reactiva|punta|val|vall|pla|fibra|m[oò]bil|factura|albar[aà]|comanda|pedido|abono|rectificativa|total|import|importe|base|impost|impostos|imponible|rebut|domiciliat|venciment|emissi[oó]|per[ií]ode|data|fecha|matricula|estaci[oó]|lectura|anterior|actual|cmd|hist[oò]ric|quota|manteniment|periode|descripci[oó]|quantitat|preu|brut|despatx|planta|porta|pis)\b/i;
 
 function isLikelyPersonOrCompanyName(str: string): boolean {
   if (!str) return false;
   const s = str.trim();
   if (s.length < 4 || s.length > 70) return false;
   if (INVALID_RECIPIENT_WORDS.test(s)) return false;
+  // Descartar si contiene importes o cantidades con decimales o moneda (ej. "1,00 512,63 512,63" o "30,39 €")
+  if (/\d+[,.]\d{2}/.test(s) || /€|\bEUR\b/i.test(s)) return false;
+  // Descartar códigos postales
+  if (/\b(?:AD\d{3}|\d{5})\b/i.test(s)) return false;
+  // Descartar si empieza por tipo de vía / dirección
+  if (/^(?:av\.?|avda\.?|avinguda|carrer|c\/|c\.|pla[çc]a|pl\.|pg\.|passeig|carretera|crta\.?|cam[ií]|pol[ií]gon|partida|edifici|despatx)\b/i.test(s)) return false;
+  // Descartar si es únicamente un país o ciudad conocida
+  if (/^(?:andorra|andorra\s+la\s+vella|espanya|españa|spain|francia|france|portugal)$/i.test(s)) return false;
+  // Descartar códigos alfanuméricos tipo C000236, F-020952-Z, números puros
   if (/^[A-Z]?\d+[A-Z0-9-]*$/i.test(s) || (/^[A-Z0-9-]{1,12}$/i.test(s) && !s.includes(' '))) return false;
-  if (!s.includes(' ') && !s.includes(',') && !/\b(?:sl|sa|slu|sau)\b/i.test(s)) return false;
-  if (/^(?:n[º°o]|data|fecha|cif|nif|nrt|tel|adre[çc]a|matricula|estaci[oó]|total)/i.test(s)) return false;
+  // Debe contener al menos un espacio o coma o forma jurídica
+  if (!s.includes(' ') && !s.includes(',') && !/\b(?:sl|sa|slu|sau|scp)\b/i.test(s)) return false;
+  // Descartar si son cabeceras conocidas
+  if (/^(?:n[º°o]|data|fecha|cif|nif|nrt|tel|telf|adre[çc]a|matricula|estaci[oó]|total|base|albar[aà]|num|núm)/i.test(s)) return false;
   return true;
 }
 
@@ -1737,27 +1748,8 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     }
   }
 
-  // 6b. Si no se encontró por etiqueta de línea, buscar en bloques de dirección / cabecera (formato ventana de sobre)
-  if (!recipientName) {
-    for (let i = 1; i < Math.min(12, lines.length - 2); i++) {
-      const line = lines[i];
-      if (isLikelyPersonOrCompanyName(line) &&
-          !line.includes('|') &&
-          !line.includes('@') &&
-          (!vendorName || !line.toLowerCase().includes(vendorName.toLowerCase().slice(0, 8)))) {
-        
-        const nextLine = lines[i + 1] || '';
-        const isNextAddressLike = /(?:apartaments|carrer|c\/|av\.?|avinguda|edifici|pla[çc]a|crta|carretera|\bad\d{3}\b|\b\d{5}\b)/i.test(nextLine);
-
-        if (isNextAddressLike) {
-          recipientName = line.trim();
-          break;
-        }
-      }
-    }
-  }
-
-  // 6c. Detección por NIF/CIF o NRT explícito de cliente
+  // 6b. Detección por NIF/CIF o NRT explícito de cliente y guardar su posición
+  let nrtLineIndex = -1;
   const clientNifMatch = rawText.match(/(?:nif\s+client|nrt\s+client|cif\s+client|cif\s+cliente|nif\s+cliente|nrt\s+cliente|dades\s+del\s+client[\s\S]{0,80}?(?:nif|nrt|cif))[\s\S]{0,30}?\b([ADEFLU]?[ -]?\d{6,7}[ -]?[A-Z0-9]|[A-Z]\d{6,7}[A-Z0-9]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|\d{8}[A-Z]|[XYZ]\d{7}[A-Z])\b/iu);
   if (clientNifMatch) {
     const cand = squash(clientNifMatch[1]);
@@ -1767,12 +1759,59 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   }
 
   if (!recipientVat) {
-    // Buscar en el texto cualquier NRT que no sea el del proveedor
-    for (const m of rawText.matchAll(/\b([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J])\b/gi)) {
-      const cand = squash(m[1]);
-      if (cand !== squash(vendorVat || '') && cand.length >= 7) {
-        recipientVat = cand;
+    // Buscar en las líneas cualquier NRT/CIF que no sea el del proveedor
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      for (const m of l.matchAll(/\b([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J])\b/gi)) {
+        const cand = squash(m[1]);
+        if (cand !== squash(vendorVat || '') && cand.length >= 7) {
+          recipientVat = cand;
+          nrtLineIndex = i;
+          break;
+        }
+      }
+      if (recipientVat) break;
+    }
+  } else {
+    // Localizar la línea donde está el NRT/CIF del cliente
+    for (let i = 0; i < lines.length; i++) {
+      if (squash(lines[i]).includes(recipientVat)) {
+        nrtLineIndex = i;
         break;
+      }
+    }
+  }
+
+  // 6c. Si encontramos el NRT del cliente en nrtLineIndex y aún no tenemos nombre, buscar 1 a 6 líneas ARRIBA del NRT
+  if (!recipientName && nrtLineIndex > 0) {
+    for (let j = nrtLineIndex - 1; j >= Math.max(0, nrtLineIndex - 6); j--) {
+      const lineAbove = lines[j];
+      if (isLikelyPersonOrCompanyName(lineAbove) &&
+          !lineAbove.includes('|') &&
+          !lineAbove.includes('@') &&
+          (!vendorName || !lineAbove.toLowerCase().includes(vendorName.toLowerCase().slice(0, 8)))) {
+        recipientName = lineAbove;
+        break;
+      }
+    }
+  }
+
+  // 6d. Si aún no hay recipientName, buscar en bloques de dirección / cabecera (formato ventana de sobre)
+  if (!recipientName) {
+    for (let i = 1; i < Math.min(15, lines.length - 2); i++) {
+      const line = lines[i];
+      if (isLikelyPersonOrCompanyName(line) &&
+          !line.includes('|') &&
+          !line.includes('@') &&
+          (!vendorName || !line.toLowerCase().includes(vendorName.toLowerCase().slice(0, 8)))) {
+        
+        const nextLine = lines[i + 1] || '';
+        const isNextAddressLike = /(?:apartaments|carrer|c\/|av\.?|avda|avinguda|edifici|pla[çc]a|crta|carretera|\bad\d{3}\b|\b\d{5}\b)/i.test(nextLine);
+
+        if (isNextAddressLike) {
+          recipientName = line.trim();
+          break;
+        }
       }
     }
   }
@@ -1827,19 +1866,27 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   const recVatSquash = squash(recipientVat || '').replace(/^(?:ES|AD)/, '');
 
   let isMismatch = false;
-  if (cRec.length >= 3 && cActive.length >= 3) {
+
+  // REGLA DE ORO: Si el CIF / NRT coincide exactamente con la empresa activa, ¡NUNCA es mismatch!
+  const isVatMatch = Boolean(recVatSquash && activeVatSquash && recVatSquash === activeVatSquash);
+
+  if (isVatMatch) {
+    isMismatch = false;
+  } else if (recVatSquash && activeVatSquash && recVatSquash !== activeVatSquash) {
+    // Si ambos NIFs/NRTs están identificados y son diferentes, es mismatch seguro
+    isMismatch = true;
+  } else if (cRec.length >= 3 && cActive.length >= 3) {
+    // Si no tenemos ambos CIFs o alguno no está informado, comparar nombres
     const activeTokens = cActive.split(' ').filter(w => w.length > 2);
     const recTokens = cRec.split(' ').filter(w => w.length > 2);
     
     const commonTokens = activeTokens.filter(t => recTokens.includes(t));
-    const tokenMatch = commonTokens.length >= Math.min(2, Math.max(1, activeTokens.length));
+    const tokenMatch = commonTokens.length >= 1 && (commonTokens.length >= Math.min(2, activeTokens.length) || activeTokens.some(t => recTokens.includes(t) && t.length >= 5));
     const stringMatch = cActive.includes(cRec) || cRec.includes(cActive);
 
     if (!tokenMatch && !stringMatch) {
       isMismatch = true;
     }
-  } else if (recVatSquash && activeVatSquash && recVatSquash !== activeVatSquash) {
-    isMismatch = true;
   }
 
   return {
