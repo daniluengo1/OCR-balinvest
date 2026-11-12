@@ -22,6 +22,9 @@ export type OcrLine = {
   unitCost: number;
   taxCode: string;
   vatAmount?: number;
+  shortcutDimension1Code?: string;
+  shortcutDimension2Code?: string;
+  dimensionSet?: Record<string, string>;
 };
 
 export type VendorCandidate = {
@@ -44,6 +47,8 @@ export type HistoryInvoice = {
   net: number;
   total: number;
   postingDescription: string;
+  shortcutDimension1Code?: string;
+  shortcutDimension2Code?: string;
   lines: OcrLine[];
 };
 
@@ -560,6 +565,8 @@ export const toLine = (l: any): OcrLine => ({
   quantity: l.quantity || 1,
   unitCost: l.directUnitCost ?? l.unitCost ?? 0,
   taxCode: l.vatProdPostingGroup || l.taxCode || '',
+  shortcutDimension1Code: String(l.shortcutDimension1Code || l.Shortcut_Dimension_1_Code || l.ShortcutDimension1Code || l.Dimension_1_Code || l.dimension1Code || '').trim() || undefined,
+  shortcutDimension2Code: String(l.shortcutDimension2Code || l.Shortcut_Dimension_2_Code || l.ShortcutDimension2Code || l.Dimension_2_Code || l.dimension2Code || '').trim() || undefined,
 });
 
 async function bcGet(ctx: BcContext, url: string) {
@@ -603,7 +610,12 @@ export async function itemNamesMap(ctx: BcContext): Promise<Map<string, string>>
   }).then(obj => new Map(Object.entries(obj)));
 }
 
-function parseBcLines(rawLines: any[], itmMap: Map<string, string>, accMap: Map<string, string>): OcrLine[] {
+function parseBcLines(
+  rawLines: any[],
+  itmMap: Map<string, string>,
+  accMap: Map<string, string>,
+  headerDims?: { dim1?: string; dim2?: string }
+): OcrLine[] {
   return rawLines.map((l: any) => {
     const rawType = String(l.Type || l.type || l.FilteredTypeField || '').trim();
     let lineType: 'Account' | 'Item' | 'Resource' | 'Fixed Asset' | 'Charge' | 'Comment' = 'Account';
@@ -632,6 +644,12 @@ function parseBcLines(rawLines: any[], itmMap: Map<string, string>, accMap: Map<
     const cost = Math.abs(parseFloat(l.Direct_Unit_Cost || l.directUnitCost || l.Unit_Cost || l.unitCost || '0')) || 0;
     const taxCode = String(l.VAT_Prod_Posting_Group || l.vatProdPostingGroup || l.taxCode || 'IVA21').trim();
 
+    const lineDim1 = String(l.Shortcut_Dimension_1_Code || l.shortcutDimension1Code || l.ShortcutDimension1Code || l.Dimension_1_Code || l.dimension1Code || '').trim();
+    const lineDim2 = String(l.Shortcut_Dimension_2_Code || l.shortcutDimension2Code || l.ShortcutDimension2Code || l.Dimension_2_Code || l.dimension2Code || '').trim();
+
+    const shortcutDimension1Code = lineDim1 || headerDims?.dim1 || undefined;
+    const shortcutDimension2Code = lineDim2 || headerDims?.dim2 || undefined;
+
     return {
       lineType,
       number,
@@ -641,6 +659,8 @@ function parseBcLines(rawLines: any[], itmMap: Map<string, string>, accMap: Map<
       unitCost: cost,
       taxCode,
       vatAmount: Math.round(cost * (taxCode === 'IVA21' ? 0.21 : 0.10) * 100) / 100,
+      shortcutDimension1Code,
+      shortcutDimension2Code,
     };
   }).filter((l: OcrLine) => l.number || l.description);
 }
@@ -692,13 +712,17 @@ export async function vendorHistory(ctx: BcContext, vendor: string) {
         const docNo = inv.No;
         let lines: OcrLine[] = [];
 
+        const headerDim1 = String(inv.Shortcut_Dimension_1_Code || inv.shortcutDimension1Code || inv.ShortcutDimension1Code || inv.Dimension_1_Code || '').trim();
+        const headerDim2 = String(inv.Shortcut_Dimension_2_Code || inv.shortcutDimension2Code || inv.ShortcutDimension2Code || inv.Dimension_2_Code || '').trim();
+        const headerDims = { dim1: headerDim1, dim2: headerDim2 };
+
         // 1. Consultar las Líneas de Factura de Compra Registradas (Purch. Inv. Line - Tabla 123)
         // Probamos primero por la propiedad de navegación directa de la factura:
         try {
           const navUrl = `${targetOData}/Hist%C3%B3rico_facturas_compra_Excel('${encodeURIComponent(docNo)}')/Hist%C3%B3rico_facturas_compra_ExcelPurchInvLines`;
           const navRes = await bcGet(ctx, navUrl);
           if (navRes.value && navRes.value.length > 0) {
-            lines = parseBcLines(navRes.value, itmMap, accMap);
+            lines = parseBcLines(navRes.value, itmMap, accMap, headerDims);
           }
         } catch {}
 
@@ -719,7 +743,7 @@ export async function vendorHistory(ctx: BcContext, vendor: string) {
                 $filter: `Document_No eq '${q(docNo)}'`,
               }));
               if (lRes.value && lRes.value.length > 0) {
-                lines = parseBcLines(lRes.value, itmMap, accMap);
+                lines = parseBcLines(lRes.value, itmMap, accMap, headerDims);
                 if (lines.length > 0) break;
               }
             } catch {}
@@ -812,6 +836,8 @@ export async function vendorHistory(ctx: BcContext, vendor: string) {
           net,
           total: net + vat,
           postingDescription: inv.OperationDescription || '',
+          shortcutDimension1Code: headerDim1 || undefined,
+          shortcutDimension2Code: headerDim2 || undefined,
           lines,
         });
       }
@@ -1542,6 +1568,8 @@ export function propose(
       unitCost: effectiveNet || 0,
       taxCode: defaultTaxCode,
       vatAmount: reverseChargeEffective ? 0 : (absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * defaultVatRate) : 0)),
+      shortcutDimension1Code: histAccount?.shortcutDimension1Code || model?.shortcutDimension1Code || undefined,
+      shortcutDimension2Code: histAccount?.shortcutDimension2Code || model?.shortcutDimension2Code || undefined,
     }];
   }
 
@@ -2056,7 +2084,7 @@ export async function createOcrInvoice(ctx: BcContext, input: OcrCreateInput, pd
     // Añadir líneas revisadas
     for (const l of input.lines) {
       const comment = l.lineType === 'Comment';
-      await bcRequest('POST', `${headUrl}/purchaseInvoiceLines`, ctx.token, comment
+      const linePayload: any = comment
         ? { lineType: 'Comment', description: l.description }
         : {
           lineType: l.lineType,
@@ -2066,7 +2094,38 @@ export async function createOcrInvoice(ctx: BcContext, input: OcrCreateInput, pd
           ...(l.description ? { description: l.description } : {}),
           ...(l.description2 ? { description2: l.description2 } : {}),
           ...(l.taxCode ? { taxCode: l.taxCode } : {}),
-        });
+          ...(l.shortcutDimension1Code ? { shortcutDimension1Code: l.shortcutDimension1Code } : {}),
+          ...(l.shortcutDimension2Code ? { shortcutDimension2Code: l.shortcutDimension2Code } : {}),
+        };
+
+      try {
+        await bcRequest('POST', `${headUrl}/purchaseInvoiceLines`, ctx.token, linePayload);
+      } catch (lineErr: any) {
+        if (l.shortcutDimension1Code || l.shortcutDimension2Code) {
+          const fallbackPayload = { ...linePayload };
+          delete fallbackPayload.shortcutDimension1Code;
+          delete fallbackPayload.shortcutDimension2Code;
+          const created = await bcRequest('POST', `${headUrl}/purchaseInvoiceLines`, ctx.token, fallbackPayload);
+          if (created?.id) {
+            await bcRequest('PATCH', `${headUrl}/purchaseInvoiceLines(${created.id})`, ctx.token, {
+              ...(l.shortcutDimension1Code ? { shortcutDimension1Code: l.shortcutDimension1Code } : {}),
+              ...(l.shortcutDimension2Code ? { shortcutDimension2Code: l.shortcutDimension2Code } : {}),
+            }).catch(() => {});
+          }
+        } else {
+          throw lineErr;
+        }
+      }
+    }
+
+    // Asignar dimensiones a cabecera si están presentes
+    const headDim1 = input.lines.find(l => l.shortcutDimension1Code)?.shortcutDimension1Code;
+    const headDim2 = input.lines.find(l => l.shortcutDimension2Code)?.shortcutDimension2Code;
+    if (headDim1 || headDim2) {
+      await bcRequest('PATCH', headUrl, ctx.token, {
+        ...(headDim1 ? { shortcutDimension1Code: headDim1 } : {}),
+        ...(headDim2 ? { shortcutDimension2Code: headDim2 } : {}),
+      }).catch(() => {});
     }
   } catch (e) {
     await bcRequest('DELETE', headUrl, ctx.token).catch(() => {});
@@ -2160,6 +2219,8 @@ export async function createOcrCreditMemo(ctx: BcContext, input: OcrCreateInput,
               quantity: Math.abs(l.quantity),
               directUnitCost: Math.abs(l.unitCost),
               ...(l.taxCode ? { vatProdPostingGroup: l.taxCode } : {}),
+              ...(l.shortcutDimension1Code ? { shortcutDimension1Code: l.shortcutDimension1Code } : {}),
+              ...(l.shortcutDimension2Code ? { shortcutDimension2Code: l.shortcutDimension2Code } : {}),
             }),
       };
       await bcRequest('POST', `${ctx.odataCompanyBase}/purchaseDocumentLines`, ctx.token, linePayload);

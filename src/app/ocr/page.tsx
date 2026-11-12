@@ -4,7 +4,7 @@ import { VendorCombobox, type BcVendor } from '@/components/VendorCombobox';
 
 import { Fragment, useState, useEffect } from 'react';
 import Link from 'next/link';
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Trash2, TrendingUp, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Tag, Trash2, TrendingUp, Upload, X } from 'lucide-react';
 import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
@@ -12,13 +12,14 @@ import { NewVendorModal } from '@/components/NewVendorModal';
 import ReceiptsMatchingSection from '@/components/ReceiptsMatchingSection';
 import type { VendorCandidate } from '@/lib/ocr';
 import type { BcItem } from '@/app/api/items/route';
+import type { BcDimensionsResponse } from '@/lib/bcDimensions';
 import { useCompany } from '@/contexts/CompanyContext';
 import { ACCEPT, droppedFiles, expandFiles, isPdf, pickInvoice } from './emailFiles';
 
 export type TaxGroup = { code: string; name: string; rate: number };
-type Line = { lineType: string; number: string; description: string; description2: string; quantity: number; unitCost: number; taxCode: string; vatAmount?: number };
+type Line = { lineType: string; number: string; description: string; description2: string; quantity: number; unitCost: number; taxCode: string; vatAmount?: number; shortcutDimension1Code?: string; shortcutDimension2Code?: string };
 type Candidate = { number: string; name: string; currency: string; score: number; reasons: string[]; invoices: number };
-type HistoryInvoice = { number: string; vendorInvoiceNumber: string; invoiceDate: string; postingDate: string; currency: string; net: number; total: number; postingDescription: string; lines: Line[] };
+type HistoryInvoice = { number: string; vendorInvoiceNumber: string; invoiceDate: string; postingDate: string; currency: string; net: number; total: number; postingDescription: string; shortcutDimension1Code?: string; shortcutDimension2Code?: string; lines: Line[] };
 type Suggestion = {
   documentType: string; invoiceNo: string; invoiceDate: string; postingDate: string; dueDate: string; postingDescription: string;
   currency: string; net: number | null; vat: number | null; total: number | null; lines: Line[]; comment: string;
@@ -53,7 +54,7 @@ type Doc = {
   };
 };
 // Valores editables de cada factura antes de crearla (importes como texto, formato es-ES)
-type FormLine = Omit<Line, 'quantity' | 'unitCost' | 'vatAmount'> & { quantity: string; unitCost: string; vatAmount: string };
+type FormLine = Omit<Line, 'quantity' | 'unitCost' | 'vatAmount'> & { quantity: string; unitCost: string; vatAmount: string; shortcutDimension1Code?: string; shortcutDimension2Code?: string };
 type Form = {
   documentType: 'invoice' | 'credit_note';
   invoiceNo: string;
@@ -71,7 +72,7 @@ const toNum = (s: string) => parseFloat(String(s).replace(/\./g, '').replace(','
 const toText = (v: number) => String(v).replace('.', ',');
 const input = 'border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white';
 const LINE_TYPES = ['Item', 'Account', 'Resource', 'Fixed Asset', 'Charge', 'Comment'];
-const blank: FormLine = { lineType: 'Account', number: '', description: '', description2: '', quantity: '1', unitCost: '0', taxCode: 'IVA21', vatAmount: '0' };
+const blank: FormLine = { lineType: 'Account', number: '', description: '', description2: '', quantity: '1', unitCost: '0', taxCode: 'IVA21', vatAmount: '0', shortcutDimension1Code: '', shortcutDimension2Code: '' };
 
 // Adjunto (no se lee): va a su factura (target = nombre del PDF de la factura) al enviarla a BC
 type Attachment = { file: File; target: string; done?: string; error?: string };
@@ -96,6 +97,8 @@ const toForm = (s: Suggestion | null, accountsMap?: Map<string, string>, itemsMa
       quantity: toText(l.quantity),
       unitCost: toText(l.unitCost),
       vatAmount: s?.isReverseCharge ? '0,00' : (l.vatAmount != null ? toText(l.vatAmount) : '0,00'),
+      shortcutDimension1Code: l.shortcutDimension1Code || '',
+      shortcutDimension2Code: l.shortcutDimension2Code || '',
     };
   }),
 });
@@ -142,6 +145,8 @@ export default function OcrPage() {
   const [loadingAccounts, setLoadingAccounts] = useState<boolean>(false);
   const [items, setItems] = useState<BcItem[]>([]);
   const [loadingItems, setLoadingItems] = useState<boolean>(false);
+  const [dimensionsData, setDimensionsData] = useState<BcDimensionsResponse | null>(null);
+  const [loadingDimensions, setLoadingDimensions] = useState<boolean>(false);
   const [taxGroups, setTaxGroups] = useState<TaxGroup[]>([
     { code: 'IVA21', name: 'IVA 21%', rate: 21 },
     { code: 'IVA10', name: 'IVA 10%', rate: 10 },
@@ -183,6 +188,19 @@ export default function OcrPage() {
       .catch(console.error)
       .finally(() => {
         if (active) setLoadingItems(false);
+      });
+
+    setLoadingDimensions(true);
+    fetch(`/api/dimensions?company=${encodeURIComponent(selectedCompany)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (active && data && Array.isArray(data.dimensions)) {
+          setDimensionsData(data);
+        }
+      })
+      .catch(err => console.warn('Error cargando dimensiones:', err))
+      .finally(() => {
+        if (active) setLoadingDimensions(false);
       });
 
     fetch(`/api/tax-groups?company=${encodeURIComponent(selectedCompany)}`)
@@ -669,7 +687,7 @@ export default function OcrPage() {
         {docs.map(d => (
           <DocCard key={d.file} d={d} f={forms[d.file]} fileObj={files.find(x => x.name === d.file)} attachments={attachments.filter(a => a.target === d.file)}
             accounts={accounts} loadingAccounts={loadingAccounts} items={items} loadingItems={loadingItems} taxGroups={taxGroups}
-            companyVendors={companyVendors} fiscalSetup={fiscalSetup}
+            companyVendors={companyVendors} fiscalSetup={fiscalSetup} dimensionsData={dimensionsData} loadingDimensions={loadingDimensions}
             onRefreshVendors={refreshCompanyVendors} isRefreshingVendors={isRefreshingVendors}
             onAttachNow={() => status[d.file]?.created && uploadAttachments(d.file, status[d.file].created!.id)} st={status[d.file] || {}} selected={selected.has(d.file)}
             onToggle={() => toggle(d.file)} onRemove={() => remove(d.file)} onVendor={v => changeVendor(d, v)}
@@ -715,7 +733,7 @@ export default function OcrPage() {
   );
 }
 
-function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine }: {
+function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine, dimensionsData, loadingDimensions }: {
   d: Doc; f?: Form; fileObj?: File; attachments: Attachment[]; accounts: BcAccount[]; loadingAccounts?: boolean; items: BcItem[]; loadingItems?: boolean; taxGroups: TaxGroup[];
   companyVendors?: BcVendor[]; fiscalSetup?: any;
   onRefreshVendors?: () => Promise<void> | void; isRefreshingVendors?: boolean;
@@ -723,9 +741,46 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   onToggle: () => void; onRemove: () => void; onVendor: (v: string) => void; onOpenNewVendor: (query?: string) => void; onCreate: () => void;
   setField: (k: Exclude<keyof Form, 'lines'>, v: string) => void; setLine: (i: number, k: keyof FormLine, v: string) => void;
   addLine: (l?: Line) => void; removeLine: (i: number) => void;
+  dimensionsData?: BcDimensionsResponse | null; loadingDimensions?: boolean;
 }) {
   const { selectedCompany, setSelectedCompany, companies, tenantId, environment } = useCompany() as any;
   const [showHistory, setShowHistory] = useState(false);
+  const [showDimensionsModal, setShowDimensionsModal] = useState(false);
+  const [bulkDim1, setBulkDim1] = useState('');
+  const [bulkDim2, setBulkDim2] = useState('');
+
+  const dim1Name = dimensionsData?.globalDimension1Name || 'Dimensión 1';
+  const dim1Code = dimensionsData?.globalDimension1Code || dimensionsData?.dimensions?.[0]?.code || 'DIM1';
+  const dim1Obj = dimensionsData?.dimensions?.find(dim => dim.code.toUpperCase() === dim1Code.toUpperCase()) || dimensionsData?.dimensions?.[0];
+  const dim1Values = dim1Obj?.values || [];
+
+  const dim2Name = dimensionsData?.globalDimension2Name || 'Dimensión 2';
+  const dim2Code = dimensionsData?.globalDimension2Code || dimensionsData?.dimensions?.[1]?.code || 'DIM2';
+  const dim2Obj = dimensionsData?.dimensions?.find(dim => dim.code.toUpperCase() === dim2Code.toUpperCase()) || dimensionsData?.dimensions?.[1];
+  const dim2Values = dim2Obj?.values || [];
+
+  // Extraer valores de dimensión encontrados en el historial
+  const historyDim1Values = Array.from(new Set(
+    (d.history || []).flatMap(h => [h.shortcutDimension1Code, ...(h.lines || []).map(l => l.shortcutDimension1Code)]).filter(Boolean)
+  )) as string[];
+
+  const historyDim2Values = Array.from(new Set(
+    (d.history || []).flatMap(h => [h.shortcutDimension2Code, ...(h.lines || []).map(l => l.shortcutDimension2Code)]).filter(Boolean)
+  )) as string[];
+
+  const allDim1Options = [...dim1Values];
+  for (const hCode of historyDim1Values) {
+    if (!allDim1Options.some(o => o.code.toUpperCase() === hCode.toUpperCase())) {
+      allDim1Options.push({ code: hCode, name: `${hCode} (histórico)`, dimensionCode: dim1Code });
+    }
+  }
+
+  const allDim2Options = [...dim2Values];
+  for (const hCode of historyDim2Values) {
+    if (!allDim2Options.some(o => o.code.toUpperCase() === hCode.toUpperCase())) {
+      allDim2Options.push({ code: hCode, name: `${hCode} (histórico)`, dimensionCode: dim2Code });
+    }
+  }
   const [showPreview, setShowPreview] = useState(false);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [locating, setLocating] = useState(false);
@@ -1102,8 +1157,22 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                 <tr>
                   <th className="p-2 text-left w-24">Tipo</th>
                   <th className="p-2 text-left w-36">Nº</th>
-                  <th className="p-2 text-left min-w-[200px]">Descripción</th>
-                  <th className="p-2 text-left min-w-[110px]">Description 2</th>
+                  <th className="p-2 text-left min-w-[180px]">Descripción</th>
+                  <th className="p-2 text-left min-w-[100px]">Description 2</th>
+                  <th className="p-2 text-left min-w-[130px]" title={`Dimensión 1: ${dim1Name} (${dim1Code})`}>
+                    <div className="flex items-center gap-1">
+                      <Tag size={12} className="text-indigo-600 shrink-0" />
+                      <span className="truncate">{dim1Name}</span>
+                    </div>
+                  </th>
+                  {allDim2Options.length > 0 && (
+                    <th className="p-2 text-left min-w-[120px]" title={`Dimensión 2: ${dim2Name} (${dim2Code})`}>
+                      <div className="flex items-center gap-1">
+                        <Tag size={12} className="text-purple-600 shrink-0" />
+                        <span className="truncate">{dim2Name}</span>
+                      </div>
+                    </th>
+                  )}
                   <th className="p-2 text-right w-16">Cantidad</th>
                   <th className="p-2 text-right w-24">Coste unit. ({s?.currency || d.currency || d.vendor?.currency || 'EUR'})</th>
                   <th className="p-2 text-right w-20">Neto línea</th>
@@ -1168,6 +1237,60 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                     </td>
                     <td className="p-1.5"><input value={l.description} maxLength={100} onChange={e => setLine(i, 'description', e.target.value)} className={`${input} w-full min-w-[180px] text-xs py-1`} /></td>
                     <td className="p-1.5"><input value={l.description2} maxLength={50} onChange={e => setLine(i, 'description2', e.target.value)} disabled={l.lineType === 'Comment'} className={`${input} w-full min-w-[100px] text-xs py-1`} /></td>
+                    <td className="p-1.5">
+                      {l.lineType === 'Comment' ? (
+                        <span className="text-gray-400 text-xs px-2">—</span>
+                      ) : (
+                        <div className="relative min-w-[130px] max-w-[160px]">
+                          <select
+                            value={l.shortcutDimension1Code || ''}
+                            onChange={e => setLine(i, 'shortcutDimension1Code', e.target.value)}
+                            className={`${input} w-full text-xs py-1 ${l.shortcutDimension1Code ? 'bg-indigo-50/70 border-indigo-300 text-indigo-900 font-semibold' : 'text-gray-600'}`}
+                            title={l.shortcutDimension1Code ? `${dim1Name}: ${l.shortcutDimension1Code}` : `Seleccionar ${dim1Name}`}
+                          >
+                            <option value="">— {dim1Name} —</option>
+                            {l.shortcutDimension1Code && !allDim1Options.some(o => o.code === l.shortcutDimension1Code) && (
+                              <option value={l.shortcutDimension1Code}>
+                                {l.shortcutDimension1Code}
+                              </option>
+                            )}
+                            {allDim1Options.map(opt => (
+                              <option key={opt.code} value={opt.code}>
+                                {opt.code} {opt.name && opt.name !== opt.code ? `· ${opt.name}` : ''}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      )}
+                    </td>
+                    {allDim2Options.length > 0 && (
+                      <td className="p-1.5">
+                        {l.lineType === 'Comment' ? (
+                          <span className="text-gray-400 text-xs px-2">—</span>
+                        ) : (
+                          <div className="relative min-w-[120px] max-w-[150px]">
+                            <select
+                              value={l.shortcutDimension2Code || ''}
+                              onChange={e => setLine(i, 'shortcutDimension2Code', e.target.value)}
+                              className={`${input} w-full text-xs py-1 ${l.shortcutDimension2Code ? 'bg-purple-50/70 border-purple-300 text-purple-900 font-semibold' : 'text-gray-600'}`}
+                              title={l.shortcutDimension2Code ? `${dim2Name}: ${l.shortcutDimension2Code}` : `Seleccionar ${dim2Name}`}
+                            >
+                              <option value="">— {dim2Name} —</option>
+                              {l.shortcutDimension2Code && !allDim2Options.some(o => o.code === l.shortcutDimension2Code) && (
+                                <option value={l.shortcutDimension2Code}>
+                                  {l.shortcutDimension2Code}
+                                </option>
+                              )}
+                              {allDim2Options.map(opt => (
+                                <option key={opt.code} value={opt.code}>
+                                  {opt.code} {opt.name && opt.name !== opt.code ? `· ${opt.name}` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </td>
+                    )}
                     <td className="p-1.5"><input value={l.quantity} onChange={e => { setLine(i, 'quantity', e.target.value); updateVat(i, e.target.value, l.unitCost, l.taxCode); }} disabled={l.lineType === 'Comment'} className={`${input} w-16 text-right tabular-nums text-xs py-1`} /></td>
                     <td className="p-1.5"><input value={l.unitCost} onChange={e => { setLine(i, 'unitCost', e.target.value); updateVat(i, l.quantity, e.target.value, l.taxCode); }} disabled={l.lineType === 'Comment'} className={`${input} w-20 text-right tabular-nums text-xs py-1`} /></td>
                     <td className="p-1.5 text-right tabular-nums whitespace-nowrap font-medium text-gray-700 text-xs">{l.lineType === 'Comment' ? '' : fmt(toNum(l.quantity) * toNum(l.unitCost))}</td>
@@ -1209,8 +1332,23 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                   </tr>
                 ))}
                 <tr className="border-t border-gray-200 bg-gray-50/70 font-semibold text-xs text-gray-700">
-                  <td colSpan={6} className="p-2">
-                    <button onClick={() => addLine()} className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline"><Plus size={13} /> Añadir línea</button>
+                  <td colSpan={allDim2Options.length > 0 ? 8 : 7} className="p-2">
+                    <div className="flex items-center gap-3">
+                      <button onClick={() => addLine()} className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline"><Plus size={13} /> Añadir línea</button>
+                      <span className="text-gray-300">|</span>
+                      <button
+                        type="button"
+                        onClick={() => setShowDimensionsModal(true)}
+                        className="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-md bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 transition-colors shadow-2xs"
+                        title="Ver y asignar las dimensiones de todas las líneas de la tabla"
+                      >
+                        <Tag size={13} className="text-indigo-600" />
+                        <span>Previsualizar dimensiones de la tabla</span>
+                        <span className="ml-1 px-1.5 py-0.2 bg-white text-indigo-700 font-mono text-[10px] rounded-full border border-indigo-200 font-bold">
+                          {f.lines.filter(l => l.lineType !== 'Comment' && (l.shortcutDimension1Code || l.shortcutDimension2Code)).length}/{f.lines.filter(l => l.lineType !== 'Comment').length}
+                        </span>
+                      </button>
+                    </div>
                   </td>
                   <td className="p-2 text-right tabular-nums whitespace-nowrap text-gray-900 font-bold" title="Total Neto">
                     {fmt(sumNet)}
@@ -1226,6 +1364,221 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
               </tbody>
             </table>
           </div>
+
+          {/* Modal para previsualizar y editar todas las dimensiones de la tabla */}
+          {showDimensionsModal && (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-2xs flex items-center justify-center p-4 animate-in fade-in">
+              <div className="bg-white rounded-2xl shadow-2xl border border-gray-200 max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden">
+                <div className="p-4 border-b border-gray-200 flex items-center justify-between bg-gradient-to-r from-gray-50 to-indigo-50/40">
+                  <div className="flex items-center gap-2.5">
+                    <div className="p-2 bg-indigo-600 text-white rounded-xl shadow-xs">
+                      <Tag size={18} />
+                    </div>
+                    <div>
+                      <h3 className="font-bold text-gray-900 text-base">
+                        Dimensiones Analíticas de la Tabla
+                      </h3>
+                      <p className="text-xs text-gray-500">
+                        {d.file} · {d.vendor?.name || 'Factura'} · Empresa: {selectedCompany}
+                      </p>
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => setShowDimensionsModal(false)}
+                    className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors"
+                  >
+                    <X size={18} />
+                  </button>
+                </div>
+
+                <div className="p-3.5 bg-indigo-50/60 border-b border-indigo-100 flex flex-wrap items-center justify-between gap-3 text-xs">
+                  <span className="font-semibold text-indigo-950 flex items-center gap-1.5">
+                    <span>⚡ Asignación rápida en bloque:</span>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-indigo-200 shadow-2xs">
+                      <span className="font-medium text-gray-700">{dim1Name}:</span>
+                      <select
+                        value={bulkDim1}
+                        onChange={e => setBulkDim1(e.target.value)}
+                        className="text-xs border-0 bg-transparent font-semibold text-indigo-900 focus:ring-0 py-0.5"
+                      >
+                        <option value="">— Elegir valor —</option>
+                        {allDim1Options.map(opt => (
+                          <option key={opt.code} value={opt.code}>
+                            {opt.code} · {opt.name}
+                          </option>
+                        ))}
+                      </select>
+                      <button
+                        type="button"
+                        disabled={!bulkDim1}
+                        onClick={() => {
+                          f.lines.forEach((_, idx) => {
+                            if (f.lines[idx].lineType !== 'Comment') {
+                              setLine(idx, 'shortcutDimension1Code', bulkDim1);
+                            }
+                          });
+                        }}
+                        className="px-2 py-0.5 rounded bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-[11px] disabled:opacity-40 transition-colors"
+                      >
+                        Aplicar a todas
+                      </button>
+                    </div>
+
+                    {allDim2Options.length > 0 && (
+                      <div className="flex items-center gap-1.5 bg-white px-2.5 py-1 rounded-lg border border-purple-200 shadow-2xs">
+                        <span className="font-medium text-gray-700">{dim2Name}:</span>
+                        <select
+                          value={bulkDim2}
+                          onChange={e => setBulkDim2(e.target.value)}
+                          className="text-xs border-0 bg-transparent font-semibold text-purple-900 focus:ring-0 py-0.5"
+                        >
+                          <option value="">— Elegir valor —</option>
+                          {allDim2Options.map(opt => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.code} · {opt.name}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={!bulkDim2}
+                          onClick={() => {
+                            f.lines.forEach((_, idx) => {
+                              if (f.lines[idx].lineType !== 'Comment') {
+                                setLine(idx, 'shortcutDimension2Code', bulkDim2);
+                              }
+                            });
+                          }}
+                          className="px-2 py-0.5 rounded bg-purple-600 hover:bg-purple-700 text-white font-medium text-[11px] disabled:opacity-40 transition-colors"
+                        >
+                          Aplicar a todas
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-4 overflow-y-auto flex-1">
+                  <table className="w-full text-xs divide-y divide-gray-200">
+                    <thead className="bg-gray-50 text-[11px] uppercase tracking-wider text-gray-500 font-semibold sticky top-0">
+                      <tr>
+                        <th className="p-2 text-left w-8">#</th>
+                        <th className="p-2 text-left w-36">Tipo y Nº</th>
+                        <th className="p-2 text-left">Descripción</th>
+                        <th className="p-2 text-right w-24">Importe</th>
+                        <th className="p-2 text-left min-w-[200px]">{dim1Name} (Dim 1)</th>
+                        {allDim2Options.length > 0 && (
+                          <th className="p-2 text-left min-w-[180px]">{dim2Name} (Dim 2)</th>
+                        )}
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      {f.lines.map((l, idx) => {
+                        const isComment = l.lineType === 'Comment';
+                        const lineAmount = toNum(l.quantity) * toNum(l.unitCost);
+                        const dim1ValObj = allDim1Options.find(o => o.code === l.shortcutDimension1Code);
+                        const dim2ValObj = allDim2Options.find(o => o.code === l.shortcutDimension2Code);
+
+                        return (
+                          <tr key={idx} className="hover:bg-gray-50/70 transition-colors">
+                            <td className="p-2 text-gray-400 font-mono">{idx + 1}</td>
+                            <td className="p-2 font-mono">
+                              <span className="font-semibold text-gray-900">{l.lineType}</span>
+                              {l.number && <span className="text-gray-500 block">{l.number}</span>}
+                            </td>
+                            <td className="p-2 text-gray-800 font-medium">
+                              {l.description || '—'}
+                              {l.description2 && <span className="text-gray-500 block text-[11px]">{l.description2}</span>}
+                            </td>
+                            <td className="p-2 text-right font-mono tabular-nums text-gray-900 font-semibold">
+                              {isComment ? '—' : `${fmt(lineAmount)} EUR`}
+                            </td>
+                            <td className="p-2">
+                              {isComment ? (
+                                <span className="text-gray-400">—</span>
+                              ) : (
+                                <div className="space-y-1">
+                                  <select
+                                    value={l.shortcutDimension1Code || ''}
+                                    onChange={e => setLine(idx, 'shortcutDimension1Code', e.target.value)}
+                                    className="w-full text-xs font-semibold rounded-lg border border-gray-300 py-1.5 px-2 bg-white text-gray-900 shadow-2xs focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                                  >
+                                    <option value="">— Sin asignar —</option>
+                                    {l.shortcutDimension1Code && !allDim1Options.some(o => o.code === l.shortcutDimension1Code) && (
+                                      <option value={l.shortcutDimension1Code}>
+                                        {l.shortcutDimension1Code} (manual / histórico)
+                                      </option>
+                                    )}
+                                    {allDim1Options.map(opt => (
+                                      <option key={opt.code} value={opt.code}>
+                                        {opt.code} · {opt.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {dim1ValObj?.name && dim1ValObj.name !== dim1ValObj.code && (
+                                    <span className="text-[11px] text-indigo-700 block font-medium truncate">
+                                      ✓ {dim1ValObj.name}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+                            {allDim2Options.length > 0 && (
+                              <td className="p-2">
+                                {isComment ? (
+                                  <span className="text-gray-400">—</span>
+                                ) : (
+                                  <div className="space-y-1">
+                                    <select
+                                      value={l.shortcutDimension2Code || ''}
+                                      onChange={e => setLine(idx, 'shortcutDimension2Code', e.target.value)}
+                                      className="w-full text-xs font-semibold rounded-lg border border-gray-300 py-1.5 px-2 bg-white text-gray-900 shadow-2xs focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
+                                    >
+                                      <option value="">— Sin asignar —</option>
+                                      {l.shortcutDimension2Code && !allDim2Options.some(o => o.code === l.shortcutDimension2Code) && (
+                                        <option value={l.shortcutDimension2Code}>
+                                          {l.shortcutDimension2Code} (manual / histórico)
+                                        </option>
+                                      )}
+                                      {allDim2Options.map(opt => (
+                                        <option key={opt.code} value={opt.code}>
+                                          {opt.code} · {opt.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    {dim2ValObj?.name && dim2ValObj.name !== dim2ValObj.code && (
+                                      <span className="text-[11px] text-purple-700 block font-medium truncate">
+                                        ✓ {dim2ValObj.name}
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div className="p-3.5 bg-gray-50 border-t border-gray-200 flex items-center justify-between">
+                  <span className="text-xs text-gray-500">
+                    💡 Las dimensiones asignadas se registrarán en las líneas y en la cabecera en Business Central.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowDimensionsModal(false)}
+                    className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors"
+                  >
+                    Guardar y volver
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
         {isReceiptsLocked ? (
           <div className="flex flex-wrap items-center justify-between gap-4 p-3 rounded-lg text-xs border bg-emerald-50/80 border-emerald-300 text-emerald-950">
@@ -1399,6 +1752,16 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                           <td className="p-2 text-gray-500 whitespace-nowrap">{i ? '' : h.postingDate}</td>
                           <td className="p-2 font-mono text-xs whitespace-nowrap">{l.lineType} · {l.number}</td>
                           <td className="p-2">{l.description}{l.description2 && <span className="text-gray-500"> · {l.description2}</span>}</td>
+                          <td className="p-2 text-xs font-mono">
+                            {l.shortcutDimension1Code || h.shortcutDimension1Code ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold text-[10px]" title="Dimensión 1">
+                                <Tag size={10} />
+                                {l.shortcutDimension1Code || h.shortcutDimension1Code}
+                              </span>
+                            ) : (
+                              <span className="text-gray-400">—</span>
+                            )}
+                          </td>
                           <td className="p-2 text-right tabular-nums">{l.lineType === 'Comment' ? '' : l.quantity}</td>
                           <td className="p-2 text-right tabular-nums">{l.lineType === 'Comment' ? '' : `${fmt(l.unitCost)} ${h.currency}`}</td>
                           <td className="p-2 text-xs">{l.taxCode}</td>
