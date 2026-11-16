@@ -1733,16 +1733,45 @@ export function propose(
   const isDifferentItemsDoc = modelItemLines.length > 0 && itemsInCurrentText.length === 0;
 
   if (taxBreakdown && taxBreakdown.length > 1 && !isAmazonAds) {
-    const histAccount = model?.lines?.find(l => l.lineType === 'Account' && l.number && !/albar[áa]n/i.test(l.description || ''));
-    const defaultAccNumber = histAccount?.number || '';
-    const defaultAccDesc = histAccount?.description || 'Gasto / compra según factura';
+    let defaultAccType: 'Account' | 'Item' = 'Account';
+    let defaultAccNumber = '';
+    let defaultAccDesc = 'Gasto / compra según factura';
+    let defaultAccDim1 = model?.shortcutDimension1Code;
+    let defaultAccDim2 = model?.shortcutDimension2Code;
+    let defaultAccDimSet = model?.lines?.[0]?.dimensionSet;
+
+    const histLine = model?.lines?.find(l => l.number && !/albar[áa]n/i.test(l.description || '')) ||
+                     model?.lines?.find(l => l.number);
+    if (histLine) {
+      defaultAccType = histLine.lineType === 'Item' ? 'Item' : 'Account';
+      defaultAccNumber = histLine.number;
+      defaultAccDesc = histLine.description || defaultAccDesc;
+      defaultAccDim1 = histLine.shortcutDimension1Code || defaultAccDim1;
+      defaultAccDim2 = histLine.shortcutDimension2Code || defaultAccDim2;
+      defaultAccDimSet = histLine.dimensionSet || defaultAccDimSet;
+    } else {
+      for (const h of history) {
+        const l = h.lines?.find(line => line.number && !/albar[áa]n/i.test(line.description || '')) ||
+                  h.lines?.find(line => line.number);
+        if (l) {
+          defaultAccType = l.lineType === 'Item' ? 'Item' : 'Account';
+          defaultAccNumber = l.number;
+          defaultAccDesc = l.description || defaultAccDesc;
+          defaultAccDim1 = l.shortcutDimension1Code || h.shortcutDimension1Code || defaultAccDim1;
+          defaultAccDim2 = l.shortcutDimension2Code || h.shortcutDimension2Code || defaultAccDim2;
+          defaultAccDimSet = l.dimensionSet || defaultAccDimSet;
+          break;
+        }
+      }
+    }
 
     lines = taxBreakdown.map((tb, idx) => {
       const code = taxCodeForRate(tb.rate, isIgiDoc);
       const specificDesc = findDescriptionForRate(t, tb.rate) || (model?.lines?.[idx]?.description) || `${defaultAccDesc} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`;
-      const lineAccount = model?.lines?.[idx]?.lineType === 'Account' && model.lines[idx].number ? model.lines[idx].number : defaultAccNumber;
+      const lineAccount = model?.lines?.[idx]?.number ? model.lines[idx].number : defaultAccNumber;
+      const lineType = model?.lines?.[idx]?.lineType || defaultAccType;
       return {
-        lineType: 'Account',
+        lineType,
         number: lineAccount,
         description: specificDesc,
         description2: '',
@@ -1750,9 +1779,9 @@ export function propose(
         unitCost: tb.base,
         taxCode: code,
         vatAmount: reverseChargeEffective ? 0 : tb.vat,
-        shortcutDimension1Code: model?.lines?.[idx]?.shortcutDimension1Code || histAccount?.shortcutDimension1Code || model?.shortcutDimension1Code || undefined,
-        shortcutDimension2Code: model?.lines?.[idx]?.shortcutDimension2Code || histAccount?.shortcutDimension2Code || model?.shortcutDimension2Code || undefined,
-        dimensionSet: model?.lines?.[idx]?.dimensionSet || histAccount?.dimensionSet || undefined,
+        shortcutDimension1Code: model?.lines?.[idx]?.shortcutDimension1Code || defaultAccDim1,
+        shortcutDimension2Code: model?.lines?.[idx]?.shortcutDimension2Code || defaultAccDim2,
+        dimensionSet: model?.lines?.[idx]?.dimensionSet || defaultAccDimSet,
       };
     });
   } else if (model && model.lines.length && !hasHistoricalReceiptLines && !isDifferentItemsDoc) {
@@ -1778,23 +1807,53 @@ export function propose(
       }
     }
   } else {
-    // Si no hay histórico, o si el histórico era de un albarán anterior con artículos diferentes:
-    // Sugerimos una línea limpia de compra/gasto (usando la cuenta contable 600... del histórico si existía)
-    const histAccount = model?.lines?.find(l => l.lineType === 'Account' && l.number && !/albar[áa]n/i.test(l.description || ''));
-    const defaultAccNumber = histAccount?.number || '';
-    const defaultAccDesc = histAccount?.description || 'Gasto / compra según factura';
+    // Si no hay histórico directo sin albarán, buscar en el modelo o en todo el histórico el artículo o cuenta contable más adecuado
+    let defaultLineType: 'Account' | 'Item' = 'Account';
+    let defaultNumber = '';
+    let defaultDesc = 'Gasto / compra según factura';
+    let defaultDim1 = model?.shortcutDimension1Code;
+    let defaultDim2 = model?.shortcutDimension2Code;
+    let defaultDimSet = model?.lines?.[0]?.dimensionSet;
+
+    // 1. Probar en el modelo actual: cualquier línea con número (preferir sin albarán en descripción)
+    const modelCleanLine = model?.lines?.find(l => l.number && !/albar[áa]n/i.test(l.description || '')) ||
+                           model?.lines?.find(l => l.number);
+    if (modelCleanLine) {
+      defaultLineType = modelCleanLine.lineType === 'Item' ? 'Item' : 'Account';
+      defaultNumber = modelCleanLine.number;
+      defaultDesc = modelCleanLine.description || defaultDesc;
+      defaultDim1 = modelCleanLine.shortcutDimension1Code || defaultDim1;
+      defaultDim2 = modelCleanLine.shortcutDimension2Code || defaultDim2;
+      defaultDimSet = modelCleanLine.dimensionSet || defaultDimSet;
+    } else {
+      // 2. Si el modelo no tenía número, buscar en todo el historial el primer artículo o cuenta con número
+      for (const h of history) {
+        const anyLine = h.lines?.find(l => l.number && !/albar[áa]n/i.test(l.description || '')) ||
+                        h.lines?.find(l => l.number);
+        if (anyLine) {
+          defaultLineType = anyLine.lineType === 'Item' ? 'Item' : 'Account';
+          defaultNumber = anyLine.number;
+          defaultDesc = anyLine.description || defaultDesc;
+          defaultDim1 = anyLine.shortcutDimension1Code || h.shortcutDimension1Code || defaultDim1;
+          defaultDim2 = anyLine.shortcutDimension2Code || h.shortcutDimension2Code || defaultDim2;
+          defaultDimSet = anyLine.dimensionSet || defaultDimSet;
+          break;
+        }
+      }
+    }
 
     lines = [{
-      lineType: 'Account',
-      number: defaultAccNumber,
-      description: defaultAccDesc,
+      lineType: defaultLineType,
+      number: defaultNumber,
+      description: defaultDesc,
       description2: '',
       quantity: 1,
       unitCost: effectiveNet || 0,
       taxCode: defaultTaxCode,
       vatAmount: reverseChargeEffective ? 0 : (absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * defaultVatRate) : 0)),
-      shortcutDimension1Code: histAccount?.shortcutDimension1Code || model?.shortcutDimension1Code || undefined,
-      shortcutDimension2Code: histAccount?.shortcutDimension2Code || model?.shortcutDimension2Code || undefined,
+      shortcutDimension1Code: defaultDim1,
+      shortcutDimension2Code: defaultDim2,
+      dimensionSet: defaultDimSet,
     }];
   }
 
@@ -2266,6 +2325,19 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
   const existing = vendor && suggestion?.invoiceNo ? await existingFor(ctx, vendor.number, suggestion.invoiceNo, suggestion.documentType) : [];
   if (existing.length) warnings.push(`¡Aviso! Ya existe un documento en BC con este número: ${existing.map(e => e.no).join(', ')}`);
 
+  // Si la factura ya existe en BC (ej. FC26/3316), cargar directamente las líneas reales registradas en BC
+  if (suggestion && existing.length > 0) {
+    try {
+      const existingDocNo = existing[0].no;
+      const existingLines = await fetchBcDocumentLines(ctx, existingDocNo);
+      if (existingLines.length > 0) {
+        suggestion.lines = existingLines;
+      }
+    } catch (e: any) {
+      console.warn('Aviso cargando líneas de factura existente en BC:', e.message);
+    }
+  }
+
   if (!parties.vendor.iban) {
     const rawIbanId = ids.find(id => id.startsWith('iban:'))?.replace('iban:', '');
     if (rawIbanId) {
@@ -2276,8 +2348,8 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
   const detectedDeliveryNotes = extractDeliveryNoteReferences(text);
   const detectedOrders = extractOrderReferences(text);
 
-  // Enriquecer líneas con artículos de BC si la sugerencia solo tiene 1 línea genérica o vacía
-  if (suggestion && (!suggestion.lines || suggestion.lines.length <= 1) && (suggestion.lines[0]?.unitCost === 0 || suggestion.lines[0]?.lineType === 'Account')) {
+  // Enriquecer líneas con artículos de BC si la sugerencia está vacía o sin artículo/cuenta asignado
+  if (suggestion && (!suggestion.lines || suggestion.lines.length <= 1) && (!suggestion.lines[0]?.number || suggestion.lines[0]?.description === 'Gasto / compra según factura' || suggestion.lines[0]?.unitCost === 0)) {
     try {
       await enrichLinesWithBcItems(ctx, text, suggestion, detectedOrders, vendor?.number);
     } catch (e: any) {
@@ -2700,6 +2772,95 @@ export async function splitMultiDocumentPdf(originalName: string, data: Uint8Arr
     return [];
   }
 }
+async function fetchBcDocumentLines(ctx: BcContext, docNo: string): Promise<OcrLine[]> {
+  const [accMap, itmMap] = await Promise.all([
+    accountNamesMap(ctx).catch(() => new Map<string, string>()),
+    itemNamesMap(ctx).catch(() => new Map<string, string>()),
+  ]);
+
+  // 1. Probar en Líneas de Factura Registradas (Purch. Inv. Line - OData)
+  const lineServices = [
+    'Hist%C3%B3rico_facturas_compra_ExcelPurchInvLines',
+    'Hist%C3%B3rico_facturas_compra_l%C3%ADneas_Excel',
+    'Hist%C3%B3rico_facturas_compra_lineas_Excel',
+    'L%C3%ADneas_factura_compra_reg_Excel',
+    'Purch_Inv_Lines_Excel',
+  ];
+
+  for (const s of lineServices) {
+    try {
+      const res = await bcFetchAll(
+        odataUrl(`${ctx.odataCompanyBase}/${s}`, {
+          $filter: `Document_No eq '${q(docNo)}'`,
+        }),
+        ctx.token,
+        8000
+      );
+      if (Array.isArray(res) && res.length > 0) {
+        const parsed = parseBcLines(res, itmMap, accMap);
+        if (parsed.length > 0) return parsed;
+      }
+    } catch {}
+  }
+
+  // 2. Probar en Facturas de Compra no registradas (API v2.0 purchaseInvoices)
+  try {
+    const invRes = await bcFetchAll(
+      odataUrl(`${ctx.apiBase}/purchaseInvoices`, {
+        $filter: `number eq '${q(docNo)}'`,
+        $expand: 'purchaseInvoiceLines',
+      }),
+      ctx.token,
+      8000
+    );
+    if (Array.isArray(invRes) && invRes[0]?.purchaseInvoiceLines?.length > 0) {
+      const lines = invRes[0].purchaseInvoiceLines;
+      return lines.map((l: any) => ({
+        lineType: l.lineType === 'Item' || l.lineObjectNumber ? 'Item' : 'Account',
+        number: l.lineObjectNumber || l.accountNumber || '',
+        description: l.description || '',
+        description2: '',
+        quantity: Number(l.quantity || 1),
+        unitCost: Number(l.unitCost || 0),
+        taxCode: l.taxCode || 'IVA21',
+        vatAmount: 0,
+      }));
+    }
+  } catch {}
+
+  // 3. Probar en General Ledger Entries si la factura registrada no tiene líneas OData
+  try {
+    const gleRes = await bcFetchAll(
+      `${ctx.root}/api/v2.0/companies(${ctx.companyId})/generalLedgerEntries?$filter=documentNumber eq '${q(docNo)}'`,
+      ctx.token,
+      8000
+    );
+    if (Array.isArray(gleRes) && gleRes.length > 0) {
+      const expenseEntries = gleRes.filter((e: any) =>
+        e.debitAmount > 0 && (e.accountNumber.startsWith('6') || (!e.accountNumber.startsWith('4') && !e.accountNumber.startsWith('3')))
+      );
+      if (expenseEntries.length > 0) {
+        return expenseEntries.map((e: any) => {
+          const cost = Math.round(e.debitAmount * 100) / 100;
+          const accName = accMap.get(e.accountNumber);
+          return {
+            lineType: 'Account',
+            number: e.accountNumber,
+            description: accName || e.description || 'Gasto según factura registrada',
+            description2: '',
+            quantity: 1,
+            unitCost: cost,
+            taxCode: 'IVA21',
+            vatAmount: 0,
+          };
+        });
+      }
+    }
+  } catch {}
+
+  return [];
+}
+
 async function enrichLinesWithBcItems(
   ctx: BcContext,
   text: string,
@@ -2744,23 +2905,56 @@ async function enrichLinesWithBcItems(
     }
   }
 
-  // 2. Si hay referencias de material en la factura (ej. "1 EA767301 1 pcs 1.367,87 1.367,87")
-  const lineRe = /(?:^|\n)\s*(\d{1,3})\s+([A-Z0-9\-_]{4,20})\s+(\d+(?:[.,]\d+)?)\s*(pcs|ud|un|stk|pz|u|h)?\s+([\d.,']+)\s+([\d.,']+)(?:\n\s*([^\n]{3,80}))?/gi;
-  const lineMatches = [...text.matchAll(lineRe)];
-  if (lineMatches.length > 0) {
-    const candidateLines: OcrLine[] = [];
-    for (const m of lineMatches) {
-      const ref = m[2].trim();
-      const qty = parseAmount(m[3]) || 1;
-      const price = parseAmount(m[5]) || 0;
-      const lineTotal = parseAmount(m[6]) || 0;
-      const desc = (m[7] || '').trim();
+  // 2. Extraer líneas de detalle del texto del PDF
+  const extractedLines: Array<{ code: string; description: string; quantity: number; unitCost: number; total: number }> = [];
 
-      // Buscar si el artículo existe en BC por número o vendorItemNumber
+  // Patrón 1: Formato con código alfanumérico largo o referencia de material (ej. "1 EA767301 1 pcs 1.367,87 1.367,87")
+  const p1 = /(?:^|\n)\s*(\d{1,3})\s+([A-Z0-9\-_]{4,20})\s+(\d+(?:[.,]\d+)?)\s*(pcs|ud|un|stk|pz|u|h)?\s+([\d.,']+)\s+([\d.,']+)(?:\n\s*([^\n]{3,80}))?/gi;
+  for (const m of text.matchAll(p1)) {
+    extractedLines.push({
+      code: m[2].trim(),
+      description: m[7] ? m[7].trim() : '',
+      quantity: parseAmount(m[3]) || 1,
+      unitCost: parseAmount(m[5]) || 0,
+      total: parseAmount(m[6]) || 0,
+    });
+  }
+
+  // Patrón 2: Formato estándar español: Código corto + Descripción + Cantidad + Precio + Total (ej. "01 M.O.Oficial de 1ª 4,00 44,00 176,00")
+  if (extractedLines.length === 0) {
+    const p2 = /(?:^|\n)\s*([A-Za-z0-9\-_]{1,10})\s+([A-Za-zÁÉÍÓÚÀÈÒÑçÇ·\d\s\.\,\-\/\+\*\@\(\)\'\`\ª\º]{3,60}?)\s+(\d+(?:[.,]\d+)?)\s+([\d.,']+)\s+([\d.,']+)(?=\s|$|\n)/gi;
+    for (const m of text.matchAll(p2)) {
+      const code = m[1].trim();
+      const desc = m[2].trim();
+      const qty = parseAmount(m[3]);
+      const price = parseAmount(m[4]);
+      const tot = parseAmount(m[5]);
+      if (qty != null && price != null && tot != null) {
+        if (Math.abs(Math.round(qty * price * 100) - Math.round(tot * 100)) <= 5 || Math.abs(price - tot) <= 0.05) {
+          extractedLines.push({
+            code,
+            description: desc,
+            quantity: qty,
+            unitCost: price,
+            total: tot,
+          });
+        }
+      }
+    }
+  }
+
+  if (extractedLines.length > 0) {
+    const candidateLines: OcrLine[] = [];
+    for (const el of extractedLines) {
+      let matchedNumber = el.code;
+      let matchedDesc = el.description;
+      let lineType = suggestion.lines[0]?.lineType || 'Item';
+
+      // Comprobar si el código o nombre existe en BC (/items)
       try {
         const itemRes = await bcFetchAll(
           odataUrl(`${ctx.apiBase}/items`, {
-            $filter: `number eq '${encodeURIComponent(ref)}' or vendorItemNumber eq '${encodeURIComponent(ref)}'`,
+            $filter: `number eq '${encodeURIComponent(el.code)}' or vendorItemNumber eq '${encodeURIComponent(el.code)}'`,
             $select: 'number,displayName,taxGroupCode',
             $top: '1',
           }),
@@ -2768,39 +2962,44 @@ async function enrichLinesWithBcItems(
           5000
         ).catch(() => []);
 
-        let matchedNumber = ref;
-        let matchedDesc = desc;
-
         if (Array.isArray(itemRes) && itemRes.length > 0) {
-          matchedNumber = itemRes[0].number || ref;
-          matchedDesc = itemRes[0].displayName || desc;
+          matchedNumber = itemRes[0].number || el.code;
+          matchedDesc = itemRes[0].displayName || el.description;
+          lineType = 'Item';
         } else if (vendorNo) {
           try {
             const refRes = await bcFetchAll(
-              `${ctx.odataCompanyBase}/Item_References?$filter=Reference_No eq '${encodeURIComponent(ref)}' and Reference_Type_No eq '${encodeURIComponent(vendorNo)}'`,
+              `${ctx.odataCompanyBase}/Item_References?$filter=Reference_No eq '${encodeURIComponent(el.code)}' and Reference_Type_No eq '${encodeURIComponent(vendorNo)}'`,
               ctx.token,
               5000
             ).catch(() => []);
             if (Array.isArray(refRes) && refRes.length > 0 && refRes[0].Item_No) {
               matchedNumber = refRes[0].Item_No;
-              matchedDesc = refRes[0].Description || desc;
+              matchedDesc = refRes[0].Description || el.description;
+              lineType = 'Item';
             }
           } catch {}
         }
-
-        candidateLines.push({
-          lineType: 'Item',
-          number: matchedNumber,
-          description: matchedDesc || 'Artículo ' + ref,
-          description2: '',
-          quantity: qty,
-          unitCost: suggestion.net != null && lineMatches.length === 1 ? suggestion.net : (lineTotal || price),
-          taxCode: suggestion.lines[0]?.taxCode || 'IVA21',
-          vatAmount: suggestion.isReverseCharge ? 0 : (suggestion.vat ?? undefined),
-          shortcutDimension1Code: suggestion.lines[0]?.shortcutDimension1Code,
-          shortcutDimension2Code: suggestion.lines[0]?.shortcutDimension2Code,
-        });
       } catch {}
+
+      // Si no se encontró artículo exacto por código pero el histórico tiene un artículo o cuenta, usar el código del histórico
+      if (!matchedNumber && suggestion.lines[0]?.number) {
+        matchedNumber = suggestion.lines[0].number;
+        lineType = suggestion.lines[0].lineType;
+      }
+
+      candidateLines.push({
+        lineType,
+        number: matchedNumber || (suggestion.lines[0]?.number || el.code),
+        description: matchedDesc || el.description || (lineType === 'Item' ? `Artículo ${el.code}` : `Cuenta ${matchedNumber}`),
+        description2: '',
+        quantity: el.quantity,
+        unitCost: suggestion.net != null && extractedLines.length === 1 ? (suggestion.net / (el.quantity || 1)) : el.unitCost,
+        taxCode: suggestion.lines[0]?.taxCode || 'IVA21',
+        vatAmount: suggestion.isReverseCharge ? 0 : (suggestion.vat ?? undefined),
+        shortcutDimension1Code: suggestion.lines[0]?.shortcutDimension1Code,
+        shortcutDimension2Code: suggestion.lines[0]?.shortcutDimension2Code,
+      });
     }
 
     if (candidateLines.length > 0) {
