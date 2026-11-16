@@ -1218,26 +1218,129 @@ export function guessHeader(t: string, filename?: string) {
   return { invoiceNo, invoiceDate, dueDate };
 }
 
+export type TaxBreakdownItem = {
+  rate: number;
+  base: number;
+  vat: number;
+};
+
 export function parseAmount(s: string): number | null {
   if (!s) return null;
   const isNeg = /[-–—]/.test(s);
-  const clean = s.trim().replace(/[A-Za-z$€£]+/g, '').replace(/\s+/g, '');
-  const m = clean.match(/(?<![\d.,])\d{1,3}(?:([.,'])\d{3})*[.,]\d{2}(?![\d.,]?\d)|(?<![\d.,])\d+[.,]\d{2}(?![\d.,]?\d)/);
+  let clean = s.trim().replace(/[A-Za-z$€£]+/g, '').replace(/\s+/g, '');
+  if (!clean) return null;
+
+  if (clean.includes('.') && clean.includes(',')) {
+    if (clean.lastIndexOf(',') > clean.lastIndexOf('.')) {
+      clean = clean.replace(/\./g, '').replace(',', '.');
+    } else {
+      clean = clean.replace(/,/g, '');
+    }
+  } else if (clean.includes(',')) {
+    const parts = clean.split(',');
+    if (parts.length === 2) {
+      clean = parts[0] + '.' + parts[1];
+    } else {
+      clean = clean.replace(/,/g, '');
+    }
+  } else if (clean.includes('.')) {
+    const parts = clean.split('.');
+    if (parts.length === 2) {
+      if (parts[1].length === 3 && parts[0].length <= 3) {
+        clean = parts[0] + parts[1];
+      } else {
+        clean = parts[0] + '.' + parts[1];
+      }
+    } else {
+      clean = clean.replace(/\./g, '');
+    }
+  }
+
+  const m = clean.match(/[-–—]?\d+(?:\.\d+)?/);
   if (!m) return null;
-  const str = m[0];
-  const dec = str.length - 3;
-  const v = parseFloat(str.slice(0, dec).replace(/[.,']/g, '') + '.' + str.slice(dec + 1));
+  const v = parseFloat(m[0]);
   if (!isFinite(v)) return null;
-  const mag = Math.round(v * 100) / 100;
+  const mag = Math.round(Math.abs(v) * 100) / 100;
   return isNeg ? -mag : mag;
+}
+
+export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
+  const breakdowns: TaxBreakdownItem[] = [];
+  // Patrón 1: BASE [rate]% [:.] [base] (IVA/CUOTA [rate]% [:.] [vat])
+  // Ejemplos: "BASE 10%: 793,410 IVA 10%: 79,340", "BASE 21%: 24,800 IVA 21%: 5,200"
+  const re1 = /(?:BASE|BASE\s+IMPONIBLE|BASE\s+IMPOSABLE)\s*(\d+(?:[.,]\d+)?)\s*%\s*[:.]?\s*([-–—]?\s*\d[\d.,']*)\s*(?:(?:CUOTA|QUOTA|IMPORTE|IMPORT|IVA|IGI)?\s*(?:\d+(?:[.,]\d+)?\s*%)?\s*[:.]?\s*([-–—]?\s*\d[\d.,']*))?/gi;
+  for (const m of t.matchAll(re1)) {
+    const rateStr = m[1].replace(',', '.');
+    const rate = parseFloat(rateStr);
+    const base = parseAmount(m[2]);
+    const vat = m[3] ? parseAmount(m[3]) : (base != null ? Math.round(base * (rate / 100) * 100) / 100 : null);
+    if (base != null && isFinite(rate) && rate > 0) {
+      breakdowns.push({ rate, base, vat: vat ?? Math.round(base * (rate / 100) * 100) / 100 });
+    }
+  }
+
+  // Patrón 2: Tabla de líneas de desglose en columnas (ej. "21% 100,00 21,00" o "10% 500,00 50,00")
+  if (breakdowns.length === 0) {
+    const re2 = /\b(\d+(?:[.,]\d+)?)\s*%\s+([\d.,']+)\s+([\d.,']+)(?:\s+([\d.,']+))?/gi;
+    for (const m of t.matchAll(re2)) {
+      const rateStr = m[1].replace(',', '.');
+      const rate = parseFloat(rateStr);
+      if ([1, 2.5, 4, 4.5, 5, 7, 8, 9.5, 10, 16, 19, 20, 21, 22].includes(rate)) {
+        const v1 = parseAmount(m[2]);
+        const v2 = parseAmount(m[3]);
+        if (v1 != null && v2 != null) {
+          const expectedVat = Math.round(v1 * (rate / 100) * 100) / 100;
+          if (Math.abs(expectedVat - v2) <= 0.05) {
+            breakdowns.push({ rate, base: v1, vat: v2 });
+          }
+        }
+      }
+    }
+  }
+
+  return breakdowns;
+}
+
+export function findDescriptionForRate(t: string, rate: number): string | null {
+  const lines = t.split('\n').map(l => l.trim()).filter(Boolean);
+  const rateInt = Math.round(rate);
+  for (const line of lines) {
+    if (new RegExp(String.raw`\b${rateInt}\s*%\s*(?:de\s+)?(?:IVA|IGI)\b`, 'i').test(line) && !/^BASE\b/i.test(line) && !/IVA\s*\d+%/i.test(line)) {
+      const cleaned = line
+        .replace(/^\d+[.,]\d+\s+/, '')
+        .replace(/\s+\d+[.,]\d{2,4}\s+\d+\s+\d+[.,]\d{2}$/, '')
+        .trim();
+      if (cleaned.length > 5 && cleaned.length < 120) {
+        return cleaned;
+      }
+    }
+  }
+  return null;
+}
+
+export function taxCodeForRate(rate: number, isIgi: boolean): string {
+  const r = Math.round(rate * 10) / 10;
+  if (isIgi) {
+    if (r === 4.5) return 'IGI4.5';
+    if (r === 1) return 'IGI1';
+    if (r === 2.5) return 'IGI2.5';
+    if (r === 9.5) return 'IGI9.5';
+    if (r === 0) return 'EXENTO';
+    return 'IGI4.5';
+  }
+  if (r === 21) return 'IVA21';
+  if (r === 10) return 'IVA10';
+  if (r === 4) return 'IVA4';
+  if (r === 5) return 'IVA5';
+  if (r === 0) return 'EXENTO';
+  return r >= 18 ? 'IVA21' : r >= 8 ? 'IVA10' : 'IVA21';
 }
 
 function amounts(t: string): number[] {
   const out: number[] = [];
-  for (const m of t.matchAll(/(?<![\d.,])\d{1,3}(?:([.,'])\d{3})*[.,]\d{2}(?![\d.,]?\d)|(?<![\d.,])\d+[.,]\d{2}(?![\d.,]?\d)/g)) {
-    const s = m[0], dec = s.length - 3;
-    const v = parseFloat(s.slice(0, dec).replace(/[.,']/g, '') + '.' + s.slice(dec + 1));
-    if (isFinite(v)) out.push(Math.round(v * 100) / 100);
+  for (const m of t.matchAll(/(?<![\d.,])\d{1,3}(?:[.,']\d{3})*(?:[.,]\d{1,4})?(?![\d.,]?\d)|(?<![\d.,])\d+(?:[.,]\d{1,4})?(?![\d.,]?\d)/g)) {
+    const v = parseAmount(m[0]);
+    if (v != null && isFinite(v)) out.push(v);
   }
   return out;
 }
@@ -1248,6 +1351,14 @@ export const r2 = (v: number) => Math.round(v * 100) / 100;
 export function totals(t: string) {
   const isReverseCharge = /odwrotna\s+op[łl]ata|omv[äa]nd\s+betalningsskyldighet|reverse\s+charge|inversi[óo]n\s+del\s+sujeto\s+pasivo|inversi[óo]\s+del\s+subjecte\s+passiu|autoliquidation|steuerschuldnerschaft|verlegging|inversione\s+contabile|p[řr]enesen[íi]\s+da[nň]ov[eé]\s+povinnosti|art(?:[.]|\s+)(?:44|196)|2006\/112/iu.test(t);
   const isTaxFree = isReverseCharge || /tax ?free|steuerfrei|exento|exempt|no\s+sujeto|no\s+subjecte|exempci[óo]|exon[eé]r[eé]|esente\s+da\s+iva|vrijgesteld|zwolnion[ey]|osvobozeno|0[.,]00\s*%/iu.test(t);
+
+  const taxBreakdown = parseTaxBreakdowns(t);
+  let sumBreakdownBase: number | null = null;
+  let sumBreakdownVat: number | null = null;
+  if (taxBreakdown.length > 0) {
+    sumBreakdownBase = Math.round(taxBreakdown.reduce((a, b) => a + b.base, 0) * 100) / 100;
+    sumBreakdownVat = Math.round(taxBreakdown.reduce((a, b) => a + b.vat, 0) * 100) / 100;
+  }
 
   let total: number | null = null;
   let net: number | null = null;
@@ -1340,6 +1451,7 @@ export function totals(t: string) {
       new RegExp(wbStart + String.raw`(?:sous[-–—\u2011\u00AD_\s]*total\s+taxe|subtotale\s+imposta|steuer-zwischensumme|suma\s+cz[ęe][śs]ciowa\s+podatku|mezisou[čc]et\s+dan[ěe]|tax\s+subtotal)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       new RegExp(wbStart + String.raw`(?:vat|tva|iva|igi|i\.g\.i\.|mwst|ust|btw|dph)\s*\(\s*\d+(?:[.,]\d+)?\s*%\s*\)(?:\s*-\s*[A-Z\s]+)?` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       new RegExp(wbStart + String.raw`(?:total\s+tax(?:\s+amount)?|total\s+tva|total\s+iva|total\s+igi|cuota\s+iva|cuota\s+igi|quota\s+igi|quota\s+total\s+igi|import\s+igi|importe\s+iva|importe\s+igi|impost\s+general\s+indirecte|vat\s+amount|mwst\.?|ust\.?|btw-bedrag|[čc][áa]stka\s+dph|podatek\s+vat)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
+      new RegExp(wbStart + String.raw`(?:\b(?:total\s+)?(?:cuota\s+)?(?:iva|i\.v\.a\.|tva|vat)\b)(?!\s*%)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       new RegExp(wbStart + String.raw`(?:quota|cuota|import|importe)?\s*(?:igi|i\.g\.i\.)\s*(?:(?:general|redu[iï]t|reducido|especial|incrementat|incrementado|superredu[iï]t)?\s*(?:4[.,]5|1|2[.,]5|9[.,]5|0)\s*%)?\s*[:.]?\s*(${numRe})(?:EUR|[$€£]|\s|$)`, 'iu'),
     ];
 
@@ -1416,14 +1528,32 @@ export function totals(t: string) {
     };
   }
 
+  if (vat == null && sumBreakdownVat != null) {
+    vat = sumBreakdownVat;
+  }
+  if (net == null && sumBreakdownBase != null) {
+    net = sumBreakdownBase;
+  }
+
+  if (sumBreakdownBase != null && sumBreakdownVat != null) {
+    if (total != null && Math.abs((sumBreakdownBase + sumBreakdownVat) - total) <= 0.05) {
+      net = sumBreakdownBase;
+      vat = sumBreakdownVat;
+    }
+  }
+
+  if (total == null && sumBreakdownBase != null && sumBreakdownVat != null) {
+    total = Math.round((sumBreakdownBase + sumBreakdownVat) * 100) / 100;
+  }
+
   if (total != null && net != null) {
     const diff = Math.round((total - net) * 100) / 100;
-    return { net, vat: vat ?? diff, total, taxable: net, free: 0, isReverseCharge: false };
+    return { net, vat: vat ?? diff, total, taxable: net, free: 0, isReverseCharge: false, taxBreakdown: taxBreakdown.length > 0 ? taxBreakdown : undefined };
   }
 
   if (total != null && vat != null) {
     const n = Math.round((total - vat) * 100) / 100;
-    return { net: n, vat, total, taxable: n, free: 0, isReverseCharge: false };
+    return { net: n, vat, total, taxable: n, free: 0, isReverseCharge: false, taxBreakdown: taxBreakdown.length > 0 ? taxBreakdown : undefined };
   }
 
   // Fallback: búsqueda por combinaciones de tipos de IVA comunes
@@ -1436,11 +1566,11 @@ export function totals(t: string) {
       const v = near(r2(taxable * r));
       if (v == null || v === taxable) continue;
       const tot = near(r2(taxable + v));
-      if (tot != null && tot !== v) return { net: taxable, vat: v, total: tot, taxable, free: 0, isReverseCharge: false };
+      if (tot != null && tot !== v) return { net: taxable, vat: v, total: tot, taxable, free: 0, isReverseCharge: false, taxBreakdown: taxBreakdown.length > 0 ? taxBreakdown : undefined };
     }
   }
 
-  return { net, vat, total, taxable: null, free: null, isReverseCharge: false };
+  return { net, vat, total, taxable: null, free: null, isReverseCharge: false, taxBreakdown: taxBreakdown.length > 0 ? taxBreakdown : undefined };
 }
 
 export function propose(
@@ -1459,7 +1589,7 @@ export function propose(
   const dueDate = generic.dueDate || '';
   const postingDate = invoiceDate;
 
-  const { net, vat, total, isReverseCharge } = totals(t);
+  const { net, vat, total, isReverseCharge, taxBreakdown } = totals(t);
   if (net == null) warnings.push('No se han detectado los importes automáticamente: revísalos en la tabla.');
 
   const absNet = net != null ? Math.abs(net) : null;
@@ -1530,7 +1660,30 @@ export function propose(
   // se trataba de un albarán/pedido anterior con artículos diferentes
   const isDifferentItemsDoc = modelItemLines.length > 0 && itemsInCurrentText.length === 0;
 
-  if (model && model.lines.length && !hasHistoricalReceiptLines && !isDifferentItemsDoc) {
+  if (taxBreakdown && taxBreakdown.length > 1 && !isAmazonAds) {
+    const histAccount = model?.lines?.find(l => l.lineType === 'Account' && l.number && !/albar[áa]n/i.test(l.description || ''));
+    const defaultAccNumber = histAccount?.number || '';
+    const defaultAccDesc = histAccount?.description || 'Gasto / compra según factura';
+
+    lines = taxBreakdown.map((tb, idx) => {
+      const code = taxCodeForRate(tb.rate, isIgiDoc);
+      const specificDesc = findDescriptionForRate(t, tb.rate) || (model?.lines?.[idx]?.description) || `${defaultAccDesc} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`;
+      const lineAccount = model?.lines?.[idx]?.lineType === 'Account' && model.lines[idx].number ? model.lines[idx].number : defaultAccNumber;
+      return {
+        lineType: 'Account',
+        number: lineAccount,
+        description: specificDesc,
+        description2: '',
+        quantity: 1,
+        unitCost: tb.base,
+        taxCode: code,
+        vatAmount: reverseChargeEffective ? 0 : tb.vat,
+        shortcutDimension1Code: model?.lines?.[idx]?.shortcutDimension1Code || histAccount?.shortcutDimension1Code || model?.shortcutDimension1Code || undefined,
+        shortcutDimension2Code: model?.lines?.[idx]?.shortcutDimension2Code || histAccount?.shortcutDimension2Code || model?.shortcutDimension2Code || undefined,
+        dimensionSet: model?.lines?.[idx]?.dimensionSet || histAccount?.dimensionSet || undefined,
+      };
+    });
+  } else if (model && model.lines.length && !hasHistoricalReceiptLines && !isDifferentItemsDoc) {
     lines = model.lines.map(l => ({
       ...l,
       taxCode: l.taxCode && !l.taxCode.startsWith('472') ? l.taxCode : defaultTaxCode,
@@ -1599,6 +1752,8 @@ export function propose(
     comment = model
       ? `Basado en el histórico de compras · Artículo 1014 (${lines[0].description})`
       : 'Factura Amazon Ads · Registrada como Artículo 1014 según histórico de compras';
+  } else if (taxBreakdown && taxBreakdown.length > 1) {
+    comment = `Desglose multi-IVA detectado: ${taxBreakdown.map(tb => `${tb.rate}% (${r2(tb.base)} €)`).join(' + ')}`;
   } else if (model) {
     comment = `Basado en la factura anterior ${model.number}`;
   } else {

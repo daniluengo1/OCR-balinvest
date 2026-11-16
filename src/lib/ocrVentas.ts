@@ -15,6 +15,8 @@ import {
   itemNamesMap,
   toLine,
   OcrLine,
+  findDescriptionForRate,
+  taxCodeForRate,
 } from '@/lib/ocr';
 
 export type CustomerRow = {
@@ -484,7 +486,7 @@ export function proposeSales(
   const dueDate = generic.dueDate || '';
   const postingDate = invoiceDate;
 
-  const { net, vat, total, isReverseCharge } = totals(t);
+  const { net, vat, total, isReverseCharge, taxBreakdown } = totals(t);
   if (net == null) warnings.push('No se han detectado los importes automáticamente: revísalos en la tabla.');
 
   const absNet = net != null ? Math.abs(net) : null;
@@ -542,7 +544,30 @@ export function proposeSales(
   const model = history[0];
   let lines: OcrLine[] = [];
 
-  if (model && model.lines.length) {
+  if (taxBreakdown && taxBreakdown.length > 1) {
+    const histAccount = model?.lines?.find(l => l.lineType === 'Account' && l.number);
+    const defaultAccNumber = histAccount?.number || '70000000';
+    const defaultAccDesc = histAccount?.description || (isCreditNote ? 'Abono / Devolución venta' : 'Venta de mercaderías');
+
+    lines = taxBreakdown.map((tb, idx) => {
+      const code = isZeroVat ? 'EXENTO' : taxCodeForRate(tb.rate, isIgiDoc);
+      const specificDesc = findDescriptionForRate(t, tb.rate) || (model?.lines?.[idx]?.description) || `${defaultAccDesc} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`;
+      const lineAccount = model?.lines?.[idx]?.lineType === 'Account' && model.lines[idx].number ? model.lines[idx].number : defaultAccNumber;
+      return {
+        lineType: 'Account',
+        number: lineAccount,
+        description: specificDesc,
+        description2: '',
+        quantity: 1,
+        unitCost: tb.base,
+        taxCode: code,
+        vatAmount: isZeroVat ? 0 : tb.vat,
+        shortcutDimension1Code: model?.lines?.[idx]?.shortcutDimension1Code || histAccount?.shortcutDimension1Code || undefined,
+        shortcutDimension2Code: model?.lines?.[idx]?.shortcutDimension2Code || histAccount?.shortcutDimension2Code || undefined,
+        dimensionSet: model?.lines?.[idx]?.dimensionSet || histAccount?.dimensionSet || undefined,
+      };
+    });
+  } else if (model && model.lines.length) {
     lines = model.lines.map(l => ({
       ...l,
       taxCode: isZeroVat ? 'EXENTO' : (l.taxCode && !l.taxCode.startsWith('477') ? l.taxCode : defaultTaxCode),
@@ -586,6 +611,8 @@ export function proposeSales(
     comment = model
       ? `Abono de venta basado en factura anterior ${model.number}`
       : 'Abono / Factura rectificativa de venta.';
+  } else if (taxBreakdown && taxBreakdown.length > 1) {
+    comment = `Desglose multi-IVA detectado: ${taxBreakdown.map(tb => `${tb.rate}% (${r2(tb.base)} €)`).join(' + ')}`;
   } else if (model) {
     comment = `Basado en la factura de venta anterior ${model.number}`;
   } else {
