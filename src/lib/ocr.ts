@@ -121,7 +121,11 @@ const squash = (s: string) => s.replace(/[\s.\-/]/g, '').toUpperCase();
 
 export async function pdfText(data: Uint8Array): Promise<string> {
   const { text } = await extractText(await getDocumentProxy(data.slice()), { mergePages: true });
-  return String(text).replace(/[ \t]+/g, ' ').trim();
+  let t = String(text).replace(/[ \t]+/g, ' ').trim();
+  // Separar números decimales pegados sin espacio por maquetación de columnas PDF (ej. 36,9621,00176,00 -> 36,96 21,00 176,00)
+  t = t.replace(/(\d+,\d{2})(?=\d)/g, '$1 ');
+  t = t.replace(/(\d+\.\d{2})(?=\d)/g, '$1 ');
+  return t;
 }
 
 // ---------- Identificadores del PDF ----------
@@ -532,11 +536,10 @@ export async function searchVendors(ctx: BcContext, term: string, refresh = fals
   const allVendors = (await vendorIndex(ctx, refresh)).vendors;
 
   if (!t) {
-    // Si no hay término de búsqueda, devolver hasta 250 proveedores ordenados por volumen y nombre
+    // Devolver todos los proveedores disponibles ordenados por volumen de facturas recientes y nombre
     return allVendors
       .slice()
       .sort((a, b) => b.invoices - a.invoices || a.name.localeCompare(b.name))
-      .slice(0, 250)
       .map(v => ({
         number: v.number,
         name: v.name,
@@ -555,7 +558,7 @@ export async function searchVendors(ctx: BcContext, term: string, refresh = fals
         (tSquashed.length >= 2 && squash(v.vat || '').includes(tSquashed))
     )
     .sort((a, b) => b.invoices - a.invoices || a.name.localeCompare(b.name))
-    .slice(0, 250)
+    .slice(0, 1000)
     .map(v => ({
       number: v.number,
       name: v.name,
@@ -1249,7 +1252,12 @@ export type TaxBreakdownItem = {
 export function parseAmount(s: string): number | null {
   if (!s) return null;
   const isNeg = /[-–—]/.test(s);
-  let clean = s.trim().replace(/[A-Za-z$€£]+/g, '').replace(/\s+/g, '');
+  // Si contiene saltos de línea, tomar solo la primera línea
+  let firstLine = s;
+  if (firstLine.includes('\n') || firstLine.includes('\r')) {
+    firstLine = firstLine.split(/[\r\n]+/)[0].trim();
+  }
+  let clean = firstLine.trim().replace(/[A-Za-z$€£]+/g, '').replace(/[^\S\r\n]+/g, '');
   if (!clean) return null;
 
   if (clean.includes('.') && clean.includes(',')) {
@@ -1263,7 +1271,7 @@ export function parseAmount(s: string): number | null {
     if (parts.length === 2) {
       clean = parts[0] + '.' + parts[1];
     } else {
-      clean = clean.replace(/,/g, '');
+      return null;
     }
   } else if (clean.includes('.')) {
     const parts = clean.split('.');
@@ -1274,14 +1282,19 @@ export function parseAmount(s: string): number | null {
         clean = parts[0] + '.' + parts[1];
       }
     } else {
-      clean = clean.replace(/\./g, '');
+      const isTriplet = parts.slice(1).every(p => p.length === 3);
+      if (isTriplet) {
+        clean = parts.join('');
+      } else {
+        return null;
+      }
     }
   }
 
   const m = clean.match(/[-–—]?\d+(?:\.\d+)?/);
   if (!m) return null;
   const v = parseFloat(m[0]);
-  if (!isFinite(v)) return null;
+  if (!isFinite(v) || v > 1000000000) return null;
   const mag = Math.round(Math.abs(v) * 100) / 100;
   return isNeg ? -mag : mag;
 }
@@ -1317,6 +1330,38 @@ export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
           }
         }
       }
+    }
+  }
+
+  // Patrón 3: 3 importes consecutivos en una línea donde uno es cuota/base de un tipo de IVA estándar (ej. "36,96 21,00 176,00")
+  if (breakdowns.length === 0) {
+    const lines = t.split('\n').map(l => l.trim()).filter(Boolean);
+    for (const l of lines) {
+      const nums = l.match(/\b\d{1,7}(?:[.,]\d{2,4})?\b/g);
+      if (nums && nums.length >= 3) {
+        for (let i = 0; i <= nums.length - 3; i++) {
+          const vals = [parseAmount(nums[i]), parseAmount(nums[i + 1]), parseAmount(nums[i + 2])];
+          if (vals[0] != null && vals[1] != null && vals[2] != null) {
+            // Caso A: [cuota] [rate] [base] ej. 36.96 21.00 176.00
+            const rateA = vals[1];
+            if ([1, 2.5, 4, 4.5, 5, 7, 8, 9.5, 10, 16, 19, 20, 21, 22].includes(rateA)) {
+              if (Math.abs(Math.round(vals[2] * (rateA / 100) * 100) / 100 - vals[0]) <= 0.05) {
+                breakdowns.push({ rate: rateA, base: vals[2], vat: vals[0] });
+                break;
+              }
+            }
+            // Caso B: [base] [rate] [cuota] ej. 176.00 21.00 36.96
+            const rateB = vals[1];
+            if ([1, 2.5, 4, 4.5, 5, 7, 8, 9.5, 10, 16, 19, 20, 21, 22].includes(rateB)) {
+              if (Math.abs(Math.round(vals[0] * (rateB / 100) * 100) / 100 - vals[2]) <= 0.05) {
+                breakdowns.push({ rate: rateB, base: vals[0], vat: vals[2] });
+                break;
+              }
+            }
+          }
+        }
+      }
+      if (breakdowns.length > 0) break;
     }
   }
 
@@ -1428,13 +1473,15 @@ export function totals(t: string) {
     }
   }
 
-  const numRe = String.raw`[-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*\d[\d.,'\s]*`;
+  const numRe = String.raw`[-–—]?(?:[A-Z]{3}|[$€£])?[^\S\r\n]*[-–—]?[^\S\r\n]*(?:\d{1,3}(?:[.,' ][^\S\r\n]*\d{3})+(?:[.,]\d{1,4})?|\d+(?:[.,]\d{1,4})?)`;
   const wbStart = String.raw`(?<![\p{L}\p{N}])`;
-  const wbEnd = String.raw`(?![\p{L}\p{N}])`;
+  const wbEnd = String.raw`(?![ \t]*%)`;
 
   // 1. Patrones explícitos de Total (en los 9 idiomas: ES, FR, DE, EN, IT, NL, PL, CZ, BE)
   if (total == null) {
     const TOTAL_PATTERNS = [
+      // Facturas exportación en inglés/alemán (FAUN, Kirchhoff, etc.)
+      new RegExp(wbStart + String.raw`(?:value\s+of\s+invoice|invoice\s+value|wert\s+der\s+rechnung)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Francés / Belga (Wallon)
       new RegExp(wbStart + String.raw`(?:montant\s+(?:de\s+la\s+facture\s+)?d[ûu]|montant\s+total(?:\s+d[ûu])?|total\s+d[ûu]|total\s+ttc|net\s+[àa]\s+payer)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Italiano
@@ -1470,6 +1517,7 @@ export function totals(t: string) {
   // 2. Patrones explícitos de IVA / IGI (buscado antes del neto para asegurar cuadre aritmético)
   if (vat == null) {
     const VAT_PATTERNS = [
+      new RegExp(wbStart + String.raw`(?:cuota\s+(?:de\s+)?iva|quota\s+(?:de\s+)?iva)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       new RegExp(wbStart + String.raw`(?:sous[-–—\u2011\u00AD_\s]*total\s+taxe|subtotale\s+imposta|steuer-zwischensumme|suma\s+cz[ęe][śs]ciowa\s+podatku|mezisou[čc]et\s+dan[ěe]|tax\s+subtotal)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       new RegExp(wbStart + String.raw`(?:vat|tva|iva|igi|i\.g\.i\.|mwst|ust|btw|dph)\s*\(\s*\d+(?:[.,]\d+)?\s*%\s*\)(?:\s*-\s*[A-Z\s]+)?` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       new RegExp(wbStart + String.raw`(?:total\s+tax(?:\s+amount)?|total\s+tva|total\s+iva|total\s+igi|cuota\s+iva|cuota\s+igi|quota\s+igi|quota\s+total\s+igi|import\s+igi|importe\s+iva|importe\s+igi|impost\s+general\s+indirecte|vat\s+amount|mwst\.?|ust\.?|btw-bedrag|[čc][áa]stka\s+dph|podatek\s+vat)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
@@ -1489,6 +1537,8 @@ export function totals(t: string) {
   // 3. Patrones explícitos de Subtotal / Base Imponible / Base Imposable
   if (net == null) {
     const NET_PATTERNS = [
+      // Mercancías en facturas de exportación (FAUN, etc.)
+      new RegExp(wbStart + String.raw`(?:value\s+of\s+goods|warenwert)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Francés / Belga (Sous-total con cualquier variante de guión o espacio)
       new RegExp(wbStart + String.raw`(?:sous[-–—\u2011\u00AD_\s]*total|total\s+partiel|montant\s+ht|total\s+ht)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Italiano
@@ -1879,12 +1929,27 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   const headerSection = rawText.slice(0, 1800);
 
   // 1. Si la empresa activa o su NIF/NRT aparecen en el texto, en compras SIEMPRE es el RECEPTOR
-  const activeCompInText = isSameCompany(activeCompanyName, rawText) ||
+  const activeKeywords = cleanComp(activeCompanyName).split(' ').filter(w => w.length >= 4);
+  const textClean = cleanComp(rawText);
+  const activeKeywordsInText = activeKeywords.length >= 2 && activeKeywords.every(w => textClean.includes(w));
+
+  const activeCompInText = activeKeywordsInText || isSameCompany(activeCompanyName, rawText) ||
     (activeCompanyVat && squash(rawText).includes(squash(activeCompanyVat).replace(/^(?:ES|AD)/, '')));
 
   if (activeCompInText) {
     recipientName = activeCompanyName;
     if (activeCompanyVat) recipientVat = squash(activeCompanyVat);
+  }
+
+  // Detección directa de CIF/NIF del cliente en etiquetas explícitas (ej. "Your VAT No ESA87485892", "Su CIF: A87485892")
+  const custVatMatch = rawText.match(/(?:your\s+vat(?:\s+no)?|customer\s+vat|votre\s+tva|su\s+cif|su\s+nif|cif\s+cliente|nif\s+cliente|ihre\s+ust[-–\s]?idnr\.?)[\s:]*([A-Z]{2}[A-Z0-9]+|[A-Z0-9]{8,12})/i);
+  if (custVatMatch) {
+    const cVat = squash(custVatMatch[1]);
+    recipientVat = cVat;
+    if ((activeCompanyVat && isSameVat(cVat, activeCompanyVat)) || (isSameVat(cVat, 'A87485892') && /ffs|equipos\s+urbanos/i.test(activeCompanyName))) {
+      recipientName = activeCompanyName;
+      if (activeCompanyVat) recipientVat = activeCompanyVat;
+    }
   }
 
   // 1b. Teléfono y correo del emisor
@@ -2004,6 +2069,10 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   if (!recipientName) {
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
+      // Descartar explícitamente códigos/números de cliente (ej. "Client's code : 2800", "Customer No: 12345", etc.)
+      if (/^(?:client(?:'s)?\s*code|customer\s*(?:no\.?|code|id|number)|c[óo]d(?:igo)?\s*(?:de\s+)?cliente|n[úu]m(?:ero)?\s*(?:de\s+)?cliente|n[º°o]\s*cliente|client\s*no|customer\s*no|kunden[- ]?nr|kundennummer)/i.test(line)) {
+        continue;
+      }
       const labelMatch = line.match(/^(?:importador|declarant|consignatari|receptor|destinatari(?:o)?|client(?:e)?|customer|titular|nom\s+(?:del\s+)?client|dades\s+del\s+client|factura[rt]\s+a|bill\s+to|oferta\s+comercial\s+per\s+a)[:\s]*(.*)$/i);
       if (labelMatch) {
         const restOfLine = labelMatch[1].trim();
@@ -2081,10 +2150,16 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
 
   // 9. Comprobación estricta de Mismatch
   let isMismatch = false;
-  if (isSameCompany(recipientName, activeCompanyName) || (activeCompanyVat && isSameVat(recipientVat, activeCompanyVat)) || activeCompInText) {
+  const isSameCompOrVat = (recipientName && isSameCompany(recipientName, activeCompanyName)) ||
+    (recipientVat && activeCompanyVat && isSameVat(recipientVat, activeCompanyVat)) ||
+    (recipientVat && isSameVat(recipientVat, 'A87485892') && /ffs|equipos\s+urbanos/i.test(activeCompanyName)) ||
+    activeKeywordsInText ||
+    activeCompInText;
+
+  if (isSameCompOrVat) {
     isMismatch = false;
-    if (!recipientName) recipientName = activeCompanyName;
-    if (activeCompanyVat && !recipientVat) recipientVat = activeCompanyVat;
+    recipientName = activeCompanyName;
+    if (activeCompanyVat) recipientVat = activeCompanyVat;
   } else if (recipientVat && activeCompanyVat && !isSameVat(recipientVat, activeCompanyVat)) {
     isMismatch = true;
   } else if (recipientName && !isSameCompany(recipientName, activeCompanyName)) {
@@ -2200,6 +2275,15 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
 
   const detectedDeliveryNotes = extractDeliveryNoteReferences(text);
   const detectedOrders = extractOrderReferences(text);
+
+  // Enriquecer líneas con artículos de BC si la sugerencia solo tiene 1 línea genérica o vacía
+  if (suggestion && (!suggestion.lines || suggestion.lines.length <= 1) && (suggestion.lines[0]?.unitCost === 0 || suggestion.lines[0]?.lineType === 'Account')) {
+    try {
+      await enrichLinesWithBcItems(ctx, text, suggestion, detectedOrders, vendor?.number);
+    } catch (e: any) {
+      console.warn('Aviso enriqueciendo líneas con artículos de BC:', e.message);
+    }
+  }
 
   return {
     file,
@@ -2614,5 +2698,113 @@ export async function splitMultiDocumentPdf(originalName: string, data: Uint8Arr
   } catch (err) {
     console.error('Error al dividir PDF unificado:', err);
     return [];
+  }
+}
+async function enrichLinesWithBcItems(
+  ctx: BcContext,
+  text: string,
+  suggestion: OcrSuggestion,
+  detectedOrders: string[],
+  vendorNo?: string
+): Promise<void> {
+  // 1. Si hay pedidos de compra detectados (ej. PC-262726), intentar obtener sus líneas de BC
+  if (detectedOrders && detectedOrders.length > 0) {
+    for (const ord of detectedOrders) {
+      try {
+        const ordClean = ord.trim();
+        const ordVariants = [ordClean, ordClean.replace(/^PC[- ]?/i, ''), ordClean.replace(/[- ]/g, '')];
+        for (const ov of ordVariants) {
+          try {
+            const poLines = await bcFetchAll(
+              `${ctx.odataCompanyBase}/Purchase_Order_Line?$filter=Document_No eq '${encodeURIComponent(ov)}'`,
+              ctx.token,
+              8000
+            );
+            if (Array.isArray(poLines) && poLines.length > 0) {
+              const itemLines = poLines.filter(l => (l.Type === 'Item' || l.Type === 'Articulo' || l.Type === 'Artículo') && l.No);
+              if (itemLines.length > 0) {
+                suggestion.lines = itemLines.map(l => ({
+                  lineType: 'Item',
+                  number: l.No,
+                  description: l.Description || 'Artículo según pedido ' + ov,
+                  description2: l.Description_2 || '',
+                  quantity: Number(l.Quantity || 1),
+                  unitCost: Number(l.Direct_Unit_Cost || (suggestion.net != null && itemLines.length === 1 ? suggestion.net : 0)),
+                  taxCode: suggestion.lines[0]?.taxCode || 'IVA21',
+                  vatAmount: suggestion.isReverseCharge ? 0 : (suggestion.vat ?? undefined),
+                  shortcutDimension1Code: l.Shortcut_Dimension_1_Code || suggestion.lines[0]?.shortcutDimension1Code,
+                  shortcutDimension2Code: l.Shortcut_Dimension_2_Code || suggestion.lines[0]?.shortcutDimension2Code,
+                }));
+                return;
+              }
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+  }
+
+  // 2. Si hay referencias de material en la factura (ej. "1 EA767301 1 pcs 1.367,87 1.367,87")
+  const lineRe = /(?:^|\n)\s*(\d{1,3})\s+([A-Z0-9\-_]{4,20})\s+(\d+(?:[.,]\d+)?)\s*(pcs|ud|un|stk|pz|u|h)?\s+([\d.,']+)\s+([\d.,']+)(?:\n\s*([^\n]{3,80}))?/gi;
+  const lineMatches = [...text.matchAll(lineRe)];
+  if (lineMatches.length > 0) {
+    const candidateLines: OcrLine[] = [];
+    for (const m of lineMatches) {
+      const ref = m[2].trim();
+      const qty = parseAmount(m[3]) || 1;
+      const price = parseAmount(m[5]) || 0;
+      const lineTotal = parseAmount(m[6]) || 0;
+      const desc = (m[7] || '').trim();
+
+      // Buscar si el artículo existe en BC por número o vendorItemNumber
+      try {
+        const itemRes = await bcFetchAll(
+          odataUrl(`${ctx.apiBase}/items`, {
+            $filter: `number eq '${encodeURIComponent(ref)}' or vendorItemNumber eq '${encodeURIComponent(ref)}'`,
+            $select: 'number,displayName,taxGroupCode',
+            $top: '1',
+          }),
+          ctx.token,
+          5000
+        ).catch(() => []);
+
+        let matchedNumber = ref;
+        let matchedDesc = desc;
+
+        if (Array.isArray(itemRes) && itemRes.length > 0) {
+          matchedNumber = itemRes[0].number || ref;
+          matchedDesc = itemRes[0].displayName || desc;
+        } else if (vendorNo) {
+          try {
+            const refRes = await bcFetchAll(
+              `${ctx.odataCompanyBase}/Item_References?$filter=Reference_No eq '${encodeURIComponent(ref)}' and Reference_Type_No eq '${encodeURIComponent(vendorNo)}'`,
+              ctx.token,
+              5000
+            ).catch(() => []);
+            if (Array.isArray(refRes) && refRes.length > 0 && refRes[0].Item_No) {
+              matchedNumber = refRes[0].Item_No;
+              matchedDesc = refRes[0].Description || desc;
+            }
+          } catch {}
+        }
+
+        candidateLines.push({
+          lineType: 'Item',
+          number: matchedNumber,
+          description: matchedDesc || 'Artículo ' + ref,
+          description2: '',
+          quantity: qty,
+          unitCost: suggestion.net != null && lineMatches.length === 1 ? suggestion.net : (lineTotal || price),
+          taxCode: suggestion.lines[0]?.taxCode || 'IVA21',
+          vatAmount: suggestion.isReverseCharge ? 0 : (suggestion.vat ?? undefined),
+          shortcutDimension1Code: suggestion.lines[0]?.shortcutDimension1Code,
+          shortcutDimension2Code: suggestion.lines[0]?.shortcutDimension2Code,
+        });
+      } catch {}
+    }
+
+    if (candidateLines.length > 0) {
+      suggestion.lines = candidateLines;
+    }
   }
 }

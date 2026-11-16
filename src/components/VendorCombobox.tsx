@@ -45,6 +45,44 @@ export function VendorCombobox({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [mounted, setMounted] = useState(false);
+  const [remoteVendors, setRemoteVendors] = useState<BcVendor[]>([]);
+  const [searchingRemote, setSearchingRemote] = useState(false);
+
+  useEffect(() => {
+    const q = query.trim();
+    if (!q || q.length < 2) {
+      setRemoteVendors([]);
+      return;
+    }
+    const timer = setTimeout(async () => {
+      setSearchingRemote(true);
+      try {
+        const res = await fetch(`/api/ocr/vendors?company=${encodeURIComponent(companyName || '')}&q=${encodeURIComponent(q)}`);
+        const data = await res.json();
+        if (Array.isArray(data.vendors)) {
+          setRemoteVendors(data.vendors);
+        }
+      } catch (err) {
+        console.error('Error buscando proveedores en servidor:', err);
+      } finally {
+        setSearchingRemote(false);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [query, companyName]);
+
+  const allAvailableVendors = useMemo(() => {
+    const map = new Map<string, BcVendor>();
+    for (const v of vendors) {
+      map.set(v.number.toLowerCase(), v);
+    }
+    for (const rv of remoteVendors) {
+      if (!map.has(rv.number.toLowerCase())) {
+        map.set(rv.number.toLowerCase(), rv);
+      }
+    }
+    return Array.from(map.values());
+  }, [vendors, remoteVendors]);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
@@ -155,7 +193,7 @@ export function VendorCombobox({
   const filteredVendors = useMemo(() => {
     const q = query.trim().toLowerCase();
     // Excluir los que ya están en candidatos para no duplicar
-    const nonCandidates = vendors.filter(v => !candidateNumbers.has(v.number.toLowerCase()));
+    const nonCandidates = allAvailableVendors.filter(v => !candidateNumbers.has(v.number.toLowerCase()));
     if (!q) {
       return nonCandidates.slice(0, 100);
     }
@@ -167,7 +205,7 @@ export function VendorCombobox({
           (v.vat && v.vat.toLowerCase().includes(q))
       )
       .slice(0, 100);
-  }, [vendors, candidateNumbers, query]);
+  }, [allAvailableVendors, candidateNumbers, query]);
 
   const handleSelectVendor = (vNumber: string) => {
     onSelect(vNumber);
@@ -239,7 +277,11 @@ export function VendorCombobox({
                   placeholder={`Buscar por nombre, código o ${idLabel}...`}
                   className="w-full pl-8 pr-7 py-1.5 text-xs bg-white border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-600 transition-colors"
                 />
-                {query && (
+                {searchingRemote ? (
+                  <span className="absolute right-2 top-1/2 -translate-y-1/2 text-indigo-500 text-[10px] animate-spin">
+                    ⏳
+                  </span>
+                ) : query ? (
                   <button
                     type="button"
                     onClick={() => setQuery('')}
@@ -247,7 +289,7 @@ export function VendorCombobox({
                   >
                     <X size={12} />
                   </button>
-                )}
+                ) : null}
               </div>
 
               {onRefreshVendors && (
