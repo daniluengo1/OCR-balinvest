@@ -1,5 +1,6 @@
 import { extractText, getDocumentProxy } from 'unpdf';
 import { BcContext, bcFetchAll, odataUrl } from '@/lib/bcClient';
+import { attachFile } from '@/lib/bcWrite';
 import { parseAmount } from '@/lib/ocr';
 
 export type ConfirmingLine = {
@@ -681,4 +682,67 @@ export async function updateCustomerLedgerEntryInBc(
     dueDateUpdated: false,
     error: 'No se pudo actualizar el movimiento en Business Central. No se encontró el endpoint custLedgerEntries con los campos indicados.',
   };
+}
+
+
+/**
+ * Adjunta el PDF del Confirming a la factura o abono correspondiente en Business Central
+ */
+export async function attachPdfToMovement(
+  ctx: BcContext,
+  documentNo: string,
+  fileName: string,
+  fileBytes: Uint8Array
+): Promise<{ success: boolean; target?: string; error?: string }> {
+  try {
+    const cleanDoc = documentNo.trim();
+    const numOnly = cleanDoc.replace(/^[^\d]+/, '');
+
+    // 1. Buscar en facturas de venta (salesInvoices)
+    const filters = [
+      `number eq '${cleanDoc}'`,
+      ...(numOnly && numOnly !== cleanDoc ? [`contains(number, '${numOnly}')`] : []),
+    ];
+
+    for (const f of filters) {
+      try {
+        const u = `${ctx.apiBase}/salesInvoices?$filter=${encodeURIComponent(f)}&$top=1`;
+        const res = await fetch(u, {
+          headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const inv = data?.value?.[0];
+          if (inv?.id) {
+            await attachFile(ctx, inv.id, { name: fileName, data: fileBytes }, 'Sales Invoice');
+            return { success: true, target: `Sales Invoice ${inv.number}` };
+          }
+        }
+      } catch {}
+    }
+
+    // 2. Buscar en abonos de venta (salesCreditMemos)
+    for (const f of filters) {
+      try {
+        const u = `${ctx.apiBase}/salesCreditMemos?$filter=${encodeURIComponent(f)}&$top=1`;
+        const res = await fetch(u, {
+          headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const memo = data?.value?.[0];
+          if (memo?.id) {
+            await attachFile(ctx, memo.id, { name: fileName, data: fileBytes }, 'Sales Credit Memo');
+            return { success: true, target: `Sales Credit Memo ${memo.number}` };
+          }
+        }
+      } catch {}
+    }
+
+    return { success: false, error: `No se encontró la factura ${documentNo} en las APIs de venta de BC para adjuntar el PDF.` };
+  } catch (err: any) {
+    return { success: false, error: err.message };
+  }
 }
