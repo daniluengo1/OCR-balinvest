@@ -423,21 +423,28 @@ export async function updateCustomerLedgerEntryInBc(
         Object.entries(record).filter(([k]) => !k.startsWith('@') && !k.startsWith('Dimension'))
       );
 
-      // Buscar campo de vencimiento
-      const dueDateKey = recordKeys.find(k => /^(Due_Date|DueDate|Fecha_Vencimiento|FechaVencimiento)$/i.test(k)) || 'Due_Date';
+      // Buscar campo de vencimiento estándar y personalizado (AIT en JSV)
+      const standardDueDateKey = recordKeys.find(k => /^(Due_Date|DueDate|Fecha_Vencimiento|FechaVencimiento)$/i.test(k));
+      const aitDueDateKey = recordKeys.find(k => /^(AIT_Due_Date|AIT_DueDate|Due_Date_AIT)$/i.test(k));
+      const dueDateKey = aitDueDateKey || standardDueDateKey || 'Due_Date';
 
-      // Buscar campo de fecha de recepción (probar todas las variantes posibles de nombre en AL)
-      let receiptDateKey = recordKeys.find(k => /fecha.*recep|recep.*fecha/i.test(k))
-        || recordKeys.find(k => /recep/i.test(k))
-        || recordKeys.find(k => /fecha.*(?:conf|pago|ent|doc_recibido)/i.test(k))
+      // Buscar campo de fecha de recepción (específico JSV/AIT y genérico)
+      let receiptDateKey = recordKeys.find(k => /^(AIT_Receipt_Date|Receipt_Date|ReceiptDate)$/i.test(k))
+        || recordKeys.find(k => /receipt.*date|date.*receipt/i.test(k))
+        || recordKeys.find(k => /fecha.*(?:recep|conf|pago|ent|doc_recibido)/i.test(k))
+        || recordKeys.find(k => /recep|receipt/i.test(k))
         || recordKeys.find(k => /jsv.*fecha/i.test(k))
+        || (recordKeys.includes('AIT_Receipt_Date') ? 'AIT_Receipt_Date' : null)
         || (recordKeys.includes('Fecha_recepci_x00F3_n') ? 'Fecha_recepci_x00F3_n' : null)
         || (recordKeys.includes('Fecha_recepcion') ? 'Fecha_recepcion' : null);
 
-      // Buscar campo de banco de cobro (probar todas las variantes posibles de nombre en AL)
-      let bankKey = recordKeys.find(k => /banco.*cobro|cobro.*banco|collection.*bank|bank.*collec/i.test(k))
+      // Buscar campo de banco de cobro (específico JSV/AIT y genérico)
+      let bankKey = recordKeys.find(k => /^(AIT_Payment_Bank|Payment_Bank|PaymentBank)$/i.test(k))
+        || recordKeys.find(k => /payment.*bank|bank.*payment/i.test(k))
+        || recordKeys.find(k => /banco.*cobro|cobro.*banco|collection.*bank|bank.*collec/i.test(k))
         || recordKeys.find(k => /jsv.*banco/i.test(k))
-        || recordKeys.find(k => /(banco|bank)/i.test(k) && !/bal.*acc|account/i.test(k))
+        || recordKeys.find(k => /(banco|bank)/i.test(k) && !/recipient|bal.*acc|account/i.test(k))
+        || (recordKeys.includes('AIT_Payment_Bank') ? 'AIT_Payment_Bank' : null)
         || (recordKeys.includes('Banco_cobro') ? 'Banco_cobro' : null)
         || (recordKeys.includes('BancoCobro') ? 'BancoCobro' : null);
 
@@ -451,19 +458,24 @@ export async function updateCustomerLedgerEntryInBc(
         }
       }
 
-      // Preparar payload de actualización
-      const patchBody: Record<string, any> = {
-        [dueDateKey]: item.proposedDueDate,
-      };
+      // Preparar payload de actualización SOLO con propiedades que realmente existan en esta página
+      const patchBody: Record<string, any> = {};
 
-      const effectiveReceiptKey = receiptDateKey || (recordKeys.includes('Fecha_recepci_x00F3_n') ? 'Fecha_recepci_x00F3_n' : 'Fecha_recepcion');
-      const effectiveBankKey = bankKey || (recordKeys.includes('Banco_cobro') ? 'Banco_cobro' : 'BancoCobro');
-
-      if (item.proposedReceiptDate) {
-        patchBody[effectiveReceiptKey] = item.proposedReceiptDate;
+      if (standardDueDateKey && recordKeys.includes(standardDueDateKey) && item.proposedDueDate) {
+        patchBody[standardDueDateKey] = item.proposedDueDate;
       }
-      if (item.proposedBank) {
-        patchBody[effectiveBankKey] = item.proposedBank;
+      if (aitDueDateKey && recordKeys.includes(aitDueDateKey) && item.proposedDueDate) {
+        patchBody[aitDueDateKey] = item.proposedDueDate;
+      }
+      if (!standardDueDateKey && !aitDueDateKey && item.proposedDueDate) {
+        patchBody['Due_Date'] = item.proposedDueDate;
+      }
+
+      if (receiptDateKey && recordKeys.includes(receiptDateKey) && item.proposedReceiptDate) {
+        patchBody[receiptDateKey] = item.proposedReceiptDate;
+      }
+      if (bankKey && recordKeys.includes(bankKey) && item.proposedBank) {
+        patchBody[bankKey] = item.proposedBank;
       }
 
       const etag = record['@odata.etag'] || '*';
@@ -512,13 +524,13 @@ export async function updateCustomerLedgerEntryInBc(
               const vData = await vRes.json();
               const vRec = vData?.value?.[0];
               if (vRec) {
-                verifiedDue = vRec[dueDateKey];
-                verifiedReceipt = receiptDateKey ? vRec[receiptDateKey] : (vRec['Fecha_recepci_x00F3_n'] || vRec['Fecha_recepcion'] || null);
-                verifiedBank = bankKey ? vRec[bankKey] : (vRec['Banco_cobro'] || vRec['BancoCobro'] || null);
+                verifiedDue = (aitDueDateKey && vRec[aitDueDateKey]) || (standardDueDateKey && vRec[standardDueDateKey]) || vRec['Due_Date'] || null;
+                verifiedReceipt = receiptDateKey ? vRec[receiptDateKey] : null;
+                verifiedBank = bankKey ? vRec[bankKey] : null;
 
-                const dueMatches = verifiedDue === item.proposedDueDate;
-                const receiptMatches = Boolean(verifiedReceipt && String(verifiedReceipt).startsWith(item.proposedReceiptDate));
-                const bankMatches = Boolean(verifiedBank && String(verifiedBank).toUpperCase() === item.proposedBank.toUpperCase());
+                const dueMatches = Boolean(verifiedDue && String(verifiedDue).startsWith(item.proposedDueDate));
+                const receiptMatches = Boolean(receiptDateKey && verifiedReceipt && String(verifiedReceipt).startsWith(item.proposedReceiptDate));
+                const bankMatches = Boolean(bankKey && verifiedBank && String(verifiedBank).toUpperCase() === item.proposedBank.toUpperCase());
 
                 verifiedCustomsSaved = receiptMatches && bankMatches;
 
@@ -531,11 +543,16 @@ export async function updateCustomerLedgerEntryInBc(
                     serviceUsed: s,
                     customKeysFound,
                     rawRecordSample: sampleRecordToReturn,
-                    verifiedValues: { Due_Date: verifiedDue, receiptDate: verifiedReceipt, bank: verifiedBank },
+                    verifiedValues: {
+                      Due_Date: verifiedDue,
+                      AIT_Due_Date: aitDueDateKey ? vRec[aitDueDateKey] : undefined,
+                      AIT_Receipt_Date: verifiedReceipt,
+                      AIT_Payment_Bank: verifiedBank,
+                    },
                     detectedFields: {
-                      dueDateKey,
-                      receiptDateKey: receiptDateKey || effectiveReceiptKey,
-                      bankKey: bankKey || effectiveBankKey,
+                      dueDateKey: aitDueDateKey || standardDueDateKey || 'Due_Date',
+                      receiptDateKey: receiptDateKey || undefined,
+                      bankKey: bankKey || undefined,
                     },
                   };
                 }
@@ -545,16 +562,16 @@ export async function updateCustomerLedgerEntryInBc(
 
           // Si llegamos aquí, BC respondió 200/204 pero la verificación detectó que los campos personalizados NO se grabaron
           const missingMsg: string[] = [];
-          if (!receiptDateKey && !recordKeys.includes('Fecha_recepci_x00F3_n') && !recordKeys.includes('Fecha_recepcion')) {
-            missingMsg.push('Fecha recepción (no expuesta en esta página OData)');
+          if (!receiptDateKey) {
+            missingMsg.push('Fecha recepción (no encontrada en la página)');
           } else if (!verifiedReceipt) {
-            missingMsg.push(`Fecha recepción ('${effectiveReceiptKey}' devuelto vacío tras guardar)`);
+            missingMsg.push(`Fecha recepción ('${receiptDateKey}' devuelto vacío tras guardar)`);
           }
 
-          if (!bankKey && !recordKeys.includes('Banco_cobro') && !recordKeys.includes('BancoCobro')) {
-            missingMsg.push('Banco cobro (no expuesto en esta página OData)');
+          if (!bankKey) {
+            missingMsg.push('Banco cobro (no encontrado en la página)');
           } else if (!verifiedBank) {
-            missingMsg.push(`Banco cobro ('${effectiveBankKey}' devuelto vacío tras guardar)`);
+            missingMsg.push(`Banco cobro ('${bankKey}' devuelto vacío tras guardar)`);
           }
 
           if (!bestFailureResult) {
