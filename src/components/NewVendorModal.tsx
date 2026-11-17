@@ -12,7 +12,8 @@ import {
   FileText,
   Landmark,
   ChevronDown,
-  Edit3
+  Edit3,
+  RotateCw
 } from 'lucide-react';
 import type { VendorCandidate } from '@/lib/ocr';
 
@@ -100,14 +101,12 @@ export function NewVendorModal({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Cargar opciones desde Business Central al abrir
-  useEffect(() => {
-    if (!isOpen) return;
-
+  // Cargar opciones desde Business Central (con refresh garantizado)
+  const loadBcOptions = (forceRefresh = false) => {
     let isMounted = true;
     setLoadingOptions(true);
 
-    fetch(`/api/vendors?company=${encodeURIComponent(company || '')}`)
+    fetch(`/api/vendors?company=${encodeURIComponent(company || '')}${forceRefresh ? '&refresh=true' : ''}`)
       .then(res => res.json())
       .then(data => {
         if (!isMounted) return;
@@ -144,10 +143,9 @@ export function NewVendorModal({
           });
         }
 
-        if (isAd && (!initialData.country || initialData.country === 'ES')) {
-          setCountry('AD');
-          applyPostingGroupDefaults('AD', 'AD');
-        }
+        const effectiveCountry = (initialData.country || (isAd ? 'AD' : 'ES')).toUpperCase();
+        setCountry(effectiveCountry);
+        applyPostingGroupDefaults(effectiveCountry, compCountry);
       })
       .catch(err => {
         console.warn('Aviso cargando opciones de Business Central:', err);
@@ -159,6 +157,11 @@ export function NewVendorModal({
     return () => {
       isMounted = false;
     };
+  };
+
+  useEffect(() => {
+    if (!isOpen) return;
+    return loadBcOptions(true);
   }, [isOpen, company]);
 
   // Inicializar datos al abrir modal
@@ -449,11 +452,21 @@ export function NewVendorModal({
                 <CreditCard size={13} className="text-indigo-600" />
                 Condiciones de Pago
               </h3>
-              {loadingOptions && (
+              {loadingOptions ? (
                 <span className="text-[10px] text-indigo-600 flex items-center gap-1">
                   <Loader2 size={10} className="animate-spin" />
                   Cargando opciones de BC...
                 </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => loadBcOptions(true)}
+                  className="text-[10px] text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-medium hover:underline"
+                  title="Recargar valores actualizados desde Business Central"
+                >
+                  <RotateCw size={10} />
+                  Recargar de BC
+                </button>
               )}
             </div>
 
@@ -601,9 +614,20 @@ export function NewVendorModal({
                 <FileText size={13} className="text-indigo-600" />
                 Grupos Contables en Business Central
               </h3>
-              <span className="text-[10px] font-medium text-gray-500 bg-white px-2 py-0.5 rounded border border-gray-200">
-                {isAndorra || effectiveCompanyCountry === 'AD' ? `Grupos Neg. e IGI: "${genBusPostingGroup}"` : `Grupos Neg. e IVA: "${genBusPostingGroup}"`}
-              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => loadBcOptions(true)}
+                  className="text-[10px] text-indigo-600 hover:text-indigo-800 flex items-center gap-1 font-medium hover:underline"
+                  title="Recargar valores actualizados desde Business Central"
+                >
+                  <RotateCw size={10} />
+                  Recargar grupos de BC
+                </button>
+                <span className="text-[10px] font-medium text-gray-500 bg-white px-2 py-0.5 rounded border border-gray-200">
+                  {isAndorra || effectiveCompanyCountry === 'AD' ? `Grupos Neg. e IGI: "${genBusPostingGroup}"` : `Grupos Neg. e IVA: "${genBusPostingGroup}"`}
+                </span>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3 items-start">

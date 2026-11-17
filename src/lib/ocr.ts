@@ -195,6 +195,17 @@ export function identifiers(text: string): string[] {
     const iban = squash(m[1]);
     if (iban.length >= 15 && iban.length <= 34) ids.add(`iban:${iban}`);
   }
+  // Detección de IBAN con formato estándar y espaciado variable (ej. ES03 0182 1017 17 0203786768)
+  for (const m of text.matchAll(/(?:IBAN|cuenta(?:\s+bancaria)?|c\/c|compte(?:\s+bancari)?|account(?:\s+number|\s+no\.?)?|n[ºo°]\s*cuenta)[\s.:]*([A-Z]{2}\d{2}[\s\dA-Z-]{14,40})\b/gi)) {
+    const raw = squash(m[1]);
+    const country = raw.slice(0, 2);
+    const expectedLen = country === 'ES' || country === 'AD' ? 24 : country === 'FR' ? 27 : 0;
+    if (expectedLen > 0 && raw.length >= expectedLen) {
+      ids.add(`iban:${raw.slice(0, expectedLen)}`);
+    } else if (raw.length >= 16 && raw.length <= 34 && /^\d+$/.test(raw.slice(4, 16))) {
+      ids.add(`iban:${raw}`);
+    }
+  }
   for (const re of [MAIL_RE, WEB_RE]) {
     for (const m of text.matchAll(re)) {
       const dom = m[1].toLowerCase().split('.').slice(-2).join('.');
@@ -1976,9 +1987,14 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   let vendorPhone = '';
   let vendorEmail = '';
   let vendorCountry: 'ES' | 'AD' = 'ES';
+  let vendorIban = '';
 
   let recipientName = '';
   let recipientVat = '';
+  let recipientAddress = '';
+  let recipientPostal = '';
+  let recipientCity = '';
+  let recipientCountry: 'ES' | 'AD' = 'ES';
 
   const cleanComp = (name: string) =>
     (name || '')
@@ -2010,219 +2026,287 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     return Boolean(s1 && s2 && s1 === s2);
   };
 
-  const headerSection = rawText.slice(0, 1800);
-
-  // 1. Si la empresa activa o su NIF/NRT aparecen en el texto, en compras SIEMPRE es el RECEPTOR
-  const activeKeywords = cleanComp(activeCompanyName).split(' ').filter(w => w.length >= 4);
-  const textClean = cleanComp(rawText);
-  const activeKeywordsInText = activeKeywords.length >= 2 && activeKeywords.every(w => textClean.includes(w));
-
-  const activeCompInText = activeKeywordsInText || isSameCompany(activeCompanyName, rawText) ||
-    (activeCompanyVat && squash(rawText).includes(squash(activeCompanyVat).replace(/^(?:ES|AD)/, '')));
-
-  if (activeCompInText) {
-    recipientName = activeCompanyName;
-    if (activeCompanyVat) recipientVat = squash(activeCompanyVat);
-  }
-
-  // Detección directa de CIF/NIF del cliente en etiquetas explícitas (ej. "Your VAT No ESA87485892", "Su CIF: A87485892")
-  const custVatMatch = rawText.match(/(?:your\s+vat(?:\s+no)?|customer\s+vat|votre\s+tva|su\s+cif|su\s+nif|cif\s+cliente|nif\s+cliente|ihre\s+ust[-–\s]?idnr\.?)[\s:]*([A-Z]{2}[A-Z0-9]+|[A-Z0-9]{8,12})/i);
-  if (custVatMatch) {
-    const cVat = squash(custVatMatch[1]);
-    recipientVat = cVat;
-    if ((activeCompanyVat && isSameVat(cVat, activeCompanyVat)) || (isSameVat(cVat, 'A87485892') && /ffs|equipos\s+urbanos/i.test(activeCompanyName))) {
-      recipientName = activeCompanyName;
-      if (activeCompanyVat) recipientVat = activeCompanyVat;
-    }
-  }
-
-  // 1b. Teléfono y correo del emisor
-  const phoneMatch = headerSection.match(/(?:tel[ée\.]?|telf|phone|whatsapp|[(\s])(?:\+376[\s.-]?)?(\d{3}\s*\d{3}\s*\d{3}|\d{2}\s*\d{3}\s*\d{2}\s*\d{2}|\d{3}[\s.-]\d{3}|\d{6,9})\b/i);
-  if (phoneMatch) vendorPhone = phoneMatch[0].replace(/^[^\d+]+/, '').trim();
-
-  const emailMatch = headerSection.match(/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/);
-  if (emailMatch && !/ejemplo|noreply|support@microsoft/i.test(emailMatch[1])) {
-    vendorEmail = emailMatch[1].trim();
-  }
-
-  // 2. Extraer NRTs de Andorra
-  const allNrts: Array<{ nrt: string; raw: string; index: number }> = [];
-  for (const m of rawText.matchAll(/(?:N\.?R\.?T\.?|Registre\s+Tributari)[:\s]*([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9])/gi)) {
-    const s = squash(m[1]);
-    allNrts.push({ nrt: s, raw: m[0], index: m.index || 0 });
-  }
-  for (const m of headerSection.matchAll(/\b([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9])\b/gi)) {
-    const s = squash(m[1]);
-    if (!allNrts.some(x => x.nrt === s)) {
-      allNrts.push({ nrt: s, raw: m[0], index: m.index || 0 });
-    }
-  }
-
-  // Asociar NRT al receptor si coincide con activeCompanyVat o está situado junto al nombre de la empresa activa
-  for (const item of allNrts) {
-    if (activeCompanyVat && isSameVat(item.nrt, activeCompanyVat)) {
-      recipientVat = item.nrt;
-    } else if (!recipientVat && recipientName && isSameCompany(recipientName, activeCompanyName)) {
-      const idxComp = rawText.indexOf(recipientName);
-      if (idxComp !== -1 && Math.abs(idxComp - item.index) < 200) {
-        recipientVat = item.nrt;
-      }
-    }
-  }
-
-  // El NRT del proveedor es el que NO sea el del receptor
-  for (const item of allNrts) {
-    if (recipientVat && isSameVat(item.nrt, recipientVat)) continue;
-    if (activeCompanyVat && isSameVat(item.nrt, activeCompanyVat)) continue;
-    vendorVat = item.nrt;
-    vendorCountry = 'AD';
-    break;
-  }
-
-  // 3. Dirección y código postal de Andorra (ADxxx)
-  const adPostalMatch = headerSection.match(/\b(AD\d{3})\b\s*[,.-]?\s*([A-Za-zÀ-ÿ\s()'-]{3,35})/i);
-  if (adPostalMatch) {
-    vendorPostal = adPostalMatch[1].toUpperCase();
-    vendorCity = adPostalMatch[2].replace(/[\n|].*$/, '').trim();
-    vendorCountry = 'AD';
-  }
-
-  const adAddrMatch = headerSection.match(/(?:Av\.?|Avda|Avinguda|Carrer|C\/|Ed\.|Plaça|Carretera|Crta\.?)\s*([^|\n,]{4,60})/i);
-  if (adAddrMatch) {
-    vendorAddress = adAddrMatch[0].trim();
-  }
-
-  // 4. Nombre de la empresa emisora (proveedor)
-  const segments = headerSection.split(/[\n|]/).map(s => s.trim()).filter(Boolean);
-  for (const seg of segments) {
-    if (isSameCompany(seg, activeCompanyName)) {
-      if (!recipientName) recipientName = seg;
-      continue;
-    }
-    if (/\b(?:S\.[AL]\.?|S\.[AL]\.?U\.?|SA|SL|SLU|SCP|SAS|GMBH|LTD)\b/i.test(seg) &&
-        !/client|comprador|facturar|adreça|destinatari|rebut|banc|rgpd|lopd|condicion|mercantil|inscrita/i.test(seg) &&
-        seg.length >= 4 && seg.length <= 75) {
-      const clean = seg.replace(/^[\s,.:|#\-]+|[\s,.:|#\-]+$/g, '').trim();
-      if (!vendorName && clean.length >= 4) {
-        vendorName = clean;
-        break;
-      }
-    }
-  }
-
-  // Si no hay vendorName con forma societaria, buscar entidades públicas o marcas
-  if (!vendorName) {
-    for (const seg of segments) {
-      if (isSameCompany(seg, activeCompanyName)) continue;
-      if (/^(?:Principat\s+d['’]Andorra|Govern\s+d['’]Andorra|Com[uú]\s+d[e']|Duana\s+Andorrana|Tributs\s+d['’]Andorra)/i.test(seg)) {
-        vendorName = seg.trim();
-        break;
-      }
-      if (/^[A-Z0-9&.\s'-]{3,40}$/.test(seg) &&
-          !/^(?:FACTURA|INVOICE|ORIGINAL|DUPLICADO|PAGINA|PAGE|DATA|FECHA|TOTAL|SUBTOTAL|IBAN|SWIFT|BIC|NRT|CIF|NIF|IVA|IGI|DUA|IMPORTACIO|LIQUIDACIO|DECLARACIO)$/i.test(seg) &&
-          !/client|comprador|destinatari|importador/i.test(seg) &&
-          isLikelyPersonOrCompanyName(seg)) {
-        vendorName = seg.trim();
-        break;
-      }
-    }
-  }
-
-  // 5. Bloque estándar español con CIF si no fue detectado como Andorra
-  if (!vendorVat) {
-    const vendorMatch = rawText.match(/([A-ZÁÉÍÓÚÀÈÒÑ0-9\s.,&'-]{3,60}?(?:S\.?[LA]\.?|S\.?[LA]\.?U\.?|S\.?[CL]\.?P\.?|GMBH|LTD|S\.?[RA]\.?L\.?|S\.?[AS]\.?S\.?))\s*[,.-]?\s*(?:C\/|Calle|Avda|Avinguda|Pol[ií]\.?\s*Ind\.?)?\s*([^-\n]{4,50}?)?\s*[-–]\s*(\d{5})\s*[-–]?\s*([A-Za-zÁÉÍÓÚÀÈÒÑ\s()]+?)?\s*[-–]?\s*(?:CIF|NIF)?\s*[-–:]?\s*([ABCDEFGHJNPQRSUVW]\-?\d{7}[0-9A-J])/i);
-    if (vendorMatch) {
-      const rawName = vendorMatch[1].trim();
-      const candVat = vendorMatch[5] ? vendorMatch[5].replace(/[^A-Z0-9]/g, '').trim() : '';
-      if (!isSameCompany(rawName, activeCompanyName) && (!activeCompanyVat || !isSameVat(candVat, activeCompanyVat))) {
-        if (!vendorName) {
-          const nameLines = rawName.split('\n');
-          vendorName = nameLines[nameLines.length - 1].replace(/^(?:ref|descripci[óo]n?|uts|preu|dte|total|factura|data|fecha|cif|nif)[\s.:,-]*/gi, '').trim();
-        }
-        if (!vendorAddress && vendorMatch[2]) vendorAddress = 'C/ ' + vendorMatch[2].replace(/^C\/\s*/i, '').trim();
-        if (!vendorPostal && vendorMatch[3]) vendorPostal = vendorMatch[3].trim();
-        if (!vendorCity && vendorMatch[4]) vendorCity = vendorMatch[4].trim();
-        if (!vendorVat) vendorVat = candVat;
-        vendorCountry = 'ES';
-      }
-    }
-  }
-
-  // 6. Extraer receptor / cliente si aún no se tiene
+  const headerSection = rawText.slice(0, 3000);
   const lines = rawText.split('\n').map(l => l.trim()).filter(Boolean);
-  if (!recipientName) {
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i];
-      // Descartar explícitamente códigos/números de cliente (ej. "Client's code : 2800", "Customer No: 12345", etc.)
-      if (/^(?:client(?:'s)?\s*code|customer\s*(?:no\.?|code|id|number)|c[óo]d(?:igo)?\s*(?:de\s+)?cliente|n[úu]m(?:ero)?\s*(?:de\s+)?cliente|n[º°o]\s*cliente|client\s*no|customer\s*no|kunden[- ]?nr|kundennummer)/i.test(line)) {
-        continue;
-      }
-      const labelMatch = line.match(/^(?:importador|declarant|consignatari|receptor|destinatari(?:o)?|client(?:e)?|customer|titular|nom\s+(?:del\s+)?client|dades\s+del\s+client|factura[rt]\s+a|bill\s+to|oferta\s+comercial\s+per\s+a)[:\s]*(.*)$/i);
-      if (labelMatch) {
-        const restOfLine = labelMatch[1].trim();
-        const cand = restOfLine.replace(/^(?:sr\.?|sra\.?|senyor\.?|se[ñn]or(?:es)?\.?)\s+/i, '').trim();
-        if (isLikelyPersonOrCompanyName(cand) && !isSameCompany(cand, vendorName)) {
-          recipientName = cand;
-          break;
-        }
-        for (let j = i + 1; j <= Math.min(i + 5, lines.length - 1); j++) {
-          const next = lines[j].replace(/^(?:sr\.?|sra\.?|senyor\.?|se[ñn]or(?:es)?\.?)\s+/i, '').trim();
-          if (isLikelyPersonOrCompanyName(next) && !isSameCompany(next, vendorName)) {
-            recipientName = next;
-            break;
-          }
-        }
-        if (recipientName) break;
-      }
-    }
-  }
 
-  if (!recipientVat) {
-    for (let i = 0; i < lines.length; i++) {
-      const l = lines[i];
-      for (const m of l.matchAll(/\b([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9]|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J])\b/gi)) {
-        const cand = squash(m[1]);
-        if (cand !== squash(vendorVat || '') && cand.length >= 7) {
-          recipientVat = cand;
-          break;
-        }
-      }
-      if (recipientVat) break;
-    }
-  }
-
-  // 7. Extraer IBAN de la factura / proveedor
-  let vendorIban = '';
-  const esIbanMatch = rawText.match(/\b(ES\d{2}(?:\s*\d{4}){5})\b/i);
-  if (esIbanMatch) {
-    const raw = esIbanMatch[1].replace(/\s+/g, '').toUpperCase();
-    vendorIban = raw.replace(/(.{4})/g, '$1 ').trim();
-  }
-
-  if (!vendorIban) {
-    const adIbanMatch = rawText.match(/\b(AD\d{2}(?:\s*[A-Z0-9]{4}){5})\b/i);
-    if (adIbanMatch) {
-      const raw = adIbanMatch[1].replace(/\s+/g, '').toUpperCase();
+  // 1. Detección de IBAN en todo el texto (con soporte para espaciado variable como ES03 0182 1017 17 0203786768)
+  const labeledIbanMatch = rawText.match(/(?:IBAN|cuenta(?:\s+bancaria)?|c\/c|compte(?:\s+bancari)?|account(?:\s+number|\s+no\.?)?|n[ºo°]\s*cuenta)[\s.:]*([A-Z]{2}\d{2}[\s\dA-Z-]{14,40})/i);
+  if (labeledIbanMatch) {
+    const raw = squash(labeledIbanMatch[1]);
+    const country = raw.slice(0, 2);
+    const expectedLen = country === 'ES' ? 24 : country === 'AD' ? 24 : country === 'FR' ? 27 : 0;
+    if (expectedLen > 0 && raw.length >= expectedLen) {
+      const clean = raw.slice(0, expectedLen);
+      vendorIban = clean.replace(/(.{4})/g, '$1 ').trim();
+    } else if (raw.length >= 16 && raw.length <= 34 && /^\d+$/.test(raw.slice(4, 16))) {
       vendorIban = raw.replace(/(.{4})/g, '$1 ').trim();
     }
   }
 
   if (!vendorIban) {
-    const ibanWithLabel = rawText.match(/(?:iban|cuenta\s*(?:bancaria)?|compte\s*(?:bancari)?|c\/c|banc|banco|transferencia)[\s\S]{0,50}?\b([A-Z]{2}\d{2}(?:\s*[A-Z0-9]{4}){3,7}(?:\s*[A-Z0-9]{1,4})?)\b/i);
-    if (ibanWithLabel) {
-      let clean = ibanWithLabel[1].replace(/\s+/g, '').toUpperCase();
-      if (clean.startsWith('ES')) clean = clean.slice(0, 24);
-      else if (clean.startsWith('AD')) clean = clean.slice(0, 24);
-      else if (clean.startsWith('FR')) clean = clean.slice(0, 27);
-      else if (clean.startsWith('DE')) clean = clean.slice(0, 22);
-      else if (clean.startsWith('GB')) clean = clean.slice(0, 22);
-      if (clean.length >= 15 && clean.length <= 34) {
-        vendorIban = clean.replace(/(.{4})/g, '$1 ').trim();
+    for (const m of rawText.matchAll(/\b(ES\d{2}(?:[\s.-]?\d{4}){5})\b/gi)) {
+      const raw = squash(m[0]);
+      if (raw.length === 24 && /^ES\d{22}$/.test(raw)) {
+        vendorIban = raw.replace(/(.{4})/g, '$1 ').trim();
+        break;
       }
     }
   }
 
-  // 8. PREVENCIÓN DE INVERSIÓN: En compras, el proveedor NUNCA puede ser la empresa activa
+  if (!vendorIban) {
+    for (const m of rawText.matchAll(/\b(AD\d{2}(?:[\s.-]?[A-Z0-9]{4}){5})\b/gi)) {
+      const raw = squash(m[0]);
+      if (raw.length === 24) {
+        vendorIban = raw.replace(/(.{4})/g, '$1 ').trim();
+        break;
+      }
+    }
+  }
+
+  // 1b. Detección de titular de la cuenta bancaria / destinatario de la transferencia
+  let bankAccountHolder = '';
+  const holderMatch = rawText.match(/(?:a\s+nombre\s+de|titular(?:\s+de\s+la\s+cuenta)?|beneficiario|account(?:\s+name)?|favour\s+of)[\s:]*([A-Za-zÀ-ÿ0-9\s.,'-]{3,60}?)(?=[,.\n]|$)/i);
+  if (holderMatch) {
+    bankAccountHolder = holderMatch[1].trim();
+  }
+
+  // 1c. Detección de teléfono y correo del emisor
+  const phoneMatch = headerSection.match(/(?:tel[ée\.]?|telf|phone|whatsapp|[(\s])(?:\+34[\s.-]?|\+376[\s.-]?)?(\d{2,3}[\s.-]?\d{2,3}[\s.-]?\d{2,4})\b/i);
+  if (phoneMatch) {
+    vendorPhone = phoneMatch[0].replace(/^[^\d+]+/, '').trim();
+  }
+
+  const emailMatch = headerSection.match(/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/);
+  if (emailMatch && !/ejemplo|noreply|support@microsoft/i.test(emailMatch[1])) {
+    vendorEmail = emailMatch[1].trim();
+  }
+  const emailDomain = vendorEmail ? vendorEmail.split('@')[1]?.toLowerCase() : '';
+
+  // 2. Extraer todos los NIFs / CIFs / NRTs encontrados en las primeras 45 líneas
+  type TaxCandidate = {
+    vat: string;
+    type: 'NIF' | 'CIF' | 'NIE' | 'NRT';
+    country: 'ES' | 'AD';
+    lineIdx: number;
+    rawLine: string;
+  };
+  const taxCandidates: TaxCandidate[] = [];
+
+  for (let i = 0; i < Math.min(lines.length, 45); i++) {
+    const line = lines[i];
+
+    // España CIF: 1 letra [ABCDEFGHJNPQRSUVW] + 7 dígitos + 1 carácter de control (longitud 9)
+    for (const m of line.matchAll(/\b(?:ES)?([ABCDEFGHJNPQRSUVW][ -]?\d{7}[ -]?[0-9A-J])\b/gi)) {
+      const s = squash(m[1]);
+      if (s.length === 9 && !taxCandidates.some(t => t.vat === s || t.vat === `ES${s}`)) {
+        taxCandidates.push({ vat: s, type: 'CIF', country: 'ES', lineIdx: i, rawLine: line });
+      }
+    }
+
+    // España NIF particulares (8 dígitos + 1 letra) o NIE (X, Y, Z + 7 dígitos + 1 letra)
+    for (const m of line.matchAll(/\b(?:ES)?(\d{8}[ -]?[A-Z]|[XYZ][ -]?\d{7}[ -]?[A-Z])\b/gi)) {
+      const s = squash(m[1]);
+      if (s.length === 9 && !taxCandidates.some(t => t.vat === s || t.vat === `ES${s}`)) {
+        taxCandidates.push({ vat: s, type: 'NIF', country: 'ES', lineIdx: i, rawLine: line });
+      }
+    }
+
+    // Andorra NRT: 1 letra [ADEFLU] + 6 dígitos + 1 letra (longitud 8)
+    for (const m of line.matchAll(/\b([ADEFLU][ -]?\d{6}[ -]?[A-Z0-9])\b/gi)) {
+      const s = squash(m[1]);
+      if (s.length === 8 && !taxCandidates.some(t => t.vat === s || t.vat === `AD${s}`)) {
+        taxCandidates.push({ vat: s, type: 'NRT', country: 'AD', lineIdx: i, rawLine: line });
+      }
+    }
+  }
+
+  // 3. Extraer entidades asociadas a los TaxCandidates o a bloques de dirección
+  type EntityBlock = {
+    name: string;
+    vat: string;
+    address: string;
+    postalCode: string;
+    city: string;
+    country: 'ES' | 'AD';
+    lineIdx: number;
+    score: number;
+    reasons: string[];
+    isRecipientLabelled?: boolean;
+  };
+
+  const entities: EntityBlock[] = [];
+
+  for (let idx = 0; idx < taxCandidates.length; idx++) {
+    const tc = taxCandidates[idx];
+    const prevTcLine = idx > 0 ? taxCandidates[idx - 1].lineIdx : -1;
+    const nextTcLine = idx < taxCandidates.length - 1 ? taxCandidates[idx + 1].lineIdx : lines.length;
+
+    // Los límites del bloque están acotados por los tax candidates vecinos para no mezclar datos
+    const startLine = Math.max(prevTcLine + 1, Math.max(0, tc.lineIdx - 5));
+    const endLine = Math.min(nextTcLine - 1, Math.min(lines.length - 1, tc.lineIdx + 3));
+    const blockLines = lines.slice(startLine, endLine + 1);
+
+    let name = '';
+    let address = '';
+    let postalCode = '';
+    let city = '';
+    let country: 'ES' | 'AD' = tc.country;
+
+    // Buscar código postal y ciudad en las líneas del bloque
+    for (const l of blockLines) {
+      if (tc.country === 'ES') {
+        const esMatch = l.match(/\b(0[1-9]\d{3}|[1-4]\d{4}|5[0-2]\d{3})\b\s*[-–,.]?\s*([A-Za-zÀ-ÿ\s()'-]{2,35})/i);
+        if (esMatch && !/^(?:tel|fax|cif|nif|iban)/i.test(l)) {
+          postalCode = esMatch[1];
+          city = esMatch[2].replace(/[\n|].*$/, '').trim();
+          country = 'ES';
+          break;
+        }
+      }
+      if (tc.country === 'AD' || !postalCode) {
+        const adMatch = l.match(/\b(AD\d{3})\b\s*[-–,.]?\s*([A-Za-zÀ-ÿ\s()'-]{2,35})/i);
+        if (adMatch) {
+          postalCode = adMatch[1].toUpperCase();
+          city = adMatch[2].replace(/[\n|].*$/, '').trim();
+          country = 'AD';
+          break;
+        }
+      }
+    }
+
+    // Buscar dirección de calle
+    for (const l of blockLines) {
+      if (/(?:c\/|calle|carrer|avinguda|avda\.?|av\.?|carretera|crta\.?|pol[ií]\.?\s*ind\.?|p\.i\.|covanella|edifici|pl[aá]za|passeig|cam[ií])\b/i.test(l) &&
+          !/^(?:tel|fax|cif|nif|iban|factura|fecha|cliente)/i.test(l)) {
+        address = l.trim();
+        break;
+      }
+    }
+
+    // Buscar nombre de la entidad en el bloque
+    for (let k = startLine; k <= tc.lineIdx; k++) {
+      const l = lines[k];
+      if (/^(?:factura|invoice|rebut|albar[aá]n|nif|cif|vat|tel|telf|phone|fax|email|iban|swift|fecha|date|p[aá]g|concepto|descripci[óo]n|espa[ñn]a|spain|andorra|france)/i.test(l)) continue;
+      if (l === address || (postalCode && l.includes(postalCode)) || l === tc.rawLine) continue;
+      if (l.length >= 3 && l.length <= 70) {
+        name = l.replace(/^[\s,.:|#\-]+|[\s,.:|#\-]+$/g, '').trim();
+        break;
+      }
+    }
+
+    // Si la entidad tiene una etiqueta de cliente explícita en su bloque o línea anterior
+    const isClientLine = blockLines.some(l => /^(?:cliente|client|customer|facturar\s+a|bill\s+to|destinatari(?:o)?|receptor|consignatari|importador)/i.test(l));
+
+    let score = 0;
+    const reasons: string[] = [];
+
+    // Prioridad por posición (cabecera emisor suele estar al inicio)
+    if (tc.lineIdx <= 4) {
+      score += 6;
+      reasons.push('posición inicial (cabecera emisor)');
+    }
+
+    const cName = cleanComp(name);
+    const emailBase = emailDomain ? emailDomain.split('.')[0] : '';
+
+    // Coincidencia con dominio de correo o web
+    if (cName.length >= 3 && emailBase.length >= 3 && (cName.includes(emailBase) || emailBase.includes(cName.replace(/\s+/g, '')))) {
+      score += 15;
+      reasons.push(`dominio de correo ${emailDomain}`);
+    }
+
+    // Coincidencia con titular de la cuenta bancaria
+    const cHolder = cleanComp(bankAccountHolder);
+    if (cName.length >= 3 && cHolder.length >= 3 && (cName.includes(cHolder) || cHolder.includes(cName))) {
+      score += 15;
+      reasons.push(`titular bancario [${bankAccountHolder}]`);
+    }
+
+    // Comprobar si hay una línea de autónomo / titular mercantil con este NIF en el documento (ej. "JIMENEZ ALBORNOZ , ROBERT - 31926019H")
+    for (const l of lines.slice(0, 35)) {
+      if (l.includes(tc.vat) && !l.includes(name) && !/^(?:cif|nif|vat)/i.test(l)) {
+        const legalCand = l.replace(tc.vat, '').replace(/[-:,.]/g, '').trim();
+        if (legalCand.length >= 5) {
+          reasons.push(`titular mercantil [${legalCand}]`);
+          const cLegal = cleanComp(legalCand);
+          if (cHolder.length >= 3 && (cLegal.includes(cHolder) || cHolder.includes(cLegal))) {
+            score += 20;
+            reasons.push(`coincidencia titular banco y NIF [${bankAccountHolder}]`);
+          }
+        }
+      }
+    }
+
+    // Si coincide con el país del IBAN
+    if (vendorIban && vendorIban.startsWith(tc.country)) {
+      score += 3;
+      reasons.push(`país IBAN ${tc.country}`);
+    }
+
+    // Penalización severa si tiene etiqueta explícita de cliente
+    if (isClientLine) {
+      score -= 25;
+      reasons.push('etiquetado como cliente/receptor');
+    }
+
+    // Penalización si coincide con la empresa activa de BC
+    if (isSameCompany(name, activeCompanyName) || (activeCompanyVat && tc.vat === squash(activeCompanyVat))) {
+      score -= 35;
+      reasons.push(`coincide con empresa activa BC (${activeCompanyName})`);
+    }
+
+    entities.push({
+      name,
+      vat: tc.vat,
+      address,
+      postalCode,
+      city,
+      country,
+      lineIdx: tc.lineIdx,
+      score,
+      reasons,
+      isRecipientLabelled: isClientLine,
+    });
+  }
+
+  // Ordenar entidades por puntuación de emisor descendente
+  entities.sort((a, b) => b.score - a.score);
+
+  if (entities.length > 0) {
+    const bestVendor = entities[0];
+    vendorName = bestVendor.name;
+    vendorVat = bestVendor.vat;
+    vendorAddress = bestVendor.address;
+    vendorPostal = bestVendor.postalCode;
+    vendorCity = bestVendor.city;
+    vendorCountry = bestVendor.country;
+
+    if (entities.length > 1) {
+      const bestRecipient = entities[entities.length - 1];
+      recipientName = bestRecipient.name;
+      recipientVat = bestRecipient.vat;
+      recipientAddress = bestRecipient.address;
+      recipientPostal = bestRecipient.postalCode;
+      recipientCity = bestRecipient.city;
+      recipientCountry = bestRecipient.country;
+    }
+  }
+
+  // 4. Fallback si no se encontró ningún tax candidate en el documento
+  if (!vendorName) {
+    const segments = headerSection.split(/[\n|]/).map(s => s.trim()).filter(Boolean);
+    for (const seg of segments) {
+      if (isSameCompany(seg, activeCompanyName)) continue;
+      if (/\b(?:S\.[AL]\.?|S\.[AL]\.?U\.?|SA|SL|SLU|SCP|SAS|GMBH|LTD)\b/i.test(seg) &&
+          !/client|comprador|facturar|adreça|destinatari|rebut|banc|rgpd|lopd|condicion|mercantil|inscrita/i.test(seg) &&
+          seg.length >= 4 && seg.length <= 75) {
+        vendorName = seg.replace(/^[\s,.:|#\-]+|[\s,.:|#\-]+$/g, '').trim();
+        break;
+      }
+    }
+  }
+
+  // 5. PREVENCIÓN DE INVERSIÓN: En compras, el proveedor NUNCA puede ser la empresa activa
   if (isSameCompany(vendorName, activeCompanyName) || (activeCompanyVat && isSameVat(vendorVat, activeCompanyVat))) {
     const realVendorName = recipientName && !isSameCompany(recipientName, activeCompanyName) ? recipientName : '';
     const realVendorVat = recipientVat && (!activeCompanyVat || !isSameVat(recipientVat, activeCompanyVat)) ? recipientVat : '';
@@ -2232,7 +2316,13 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     vendorVat = realVendorVat;
   }
 
-  // 9. Comprobación estricta de Mismatch
+  // 6. Comprobación estricta de Mismatch con la empresa activa
+  const activeKeywords = cleanComp(activeCompanyName).split(' ').filter(w => w.length >= 4);
+  const textClean = cleanComp(rawText);
+  const activeKeywordsInText = activeKeywords.length >= 2 && activeKeywords.every(w => textClean.includes(w));
+  const activeCompInText = activeKeywordsInText || isSameCompany(activeCompanyName, rawText) ||
+    (activeCompanyVat && squash(rawText).includes(squash(activeCompanyVat).replace(/^(?:ES|AD)/, '')));
+
   let isMismatch = false;
   const isSameCompOrVat = (recipientName && isSameCompany(recipientName, activeCompanyName)) ||
     (recipientVat && activeCompanyVat && isSameVat(recipientVat, activeCompanyVat)) ||
