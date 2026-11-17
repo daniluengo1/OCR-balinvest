@@ -178,34 +178,53 @@ export async function matchWithBcCustomerLedgerEntries(
   const lines: ConfirmingLine[] = [];
 
   // Buscar los movimientos abiertos de cliente en BC
-  // Probamos primero por Cust_LedgerEntries en ODataV4
+  // Intentamos primero con servicios de Page (Customer_Ledger_Entries) o con Query (Cust_LedgerEntries)
   let bcEntries: any[] = [];
-  try {
-    const qDoc = parsed.lines.map(l => {
-      const numOnly = l.cleanDocNo.replace(/^[^\d]+/, '');
-      return `Document_No eq '${l.cleanDocNo}' or contains(Document_No, '${numOnly || l.cleanDocNo}')`;
-    }).join(' or ');
+  const candidateLookupServices = [
+    'Customer_Ledger_Entries',
+    'CustLedgerEntriesPage',
+    'CustomerLedgerEntries',
+    'Movs_Clientes',
+    'Cust_LedgerEntries',
+  ];
 
-    const filter = `Open eq true${qDoc ? ` and (${qDoc})` : ''}`;
-    const url = odataUrl(`${ctx.odataCompanyBase}/Cust_LedgerEntries`, {
-      $filter: filter,
-      $top: '500',
-    });
+  const qDoc = parsed.lines.map(l => {
+    const numOnly = l.cleanDocNo.replace(/^[^\d]+/, '');
+    return `Document_No eq '${l.cleanDocNo}' or contains(Document_No, '${numOnly || l.cleanDocNo}')`;
+  }).join(' or ');
 
-    bcEntries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
-  } catch (err: any) {
-    warnings.push(`Aviso al consultar Cust_LedgerEntries en BC: ${err.message}`);
-  }
+  const filterWithDoc = `Open eq true${qDoc ? ` and (${qDoc})` : ''}`;
+  const filterByCustomer = parsed.customerCode ? `Customer_No eq '${parsed.customerCode}' and Open eq true` : '';
 
-  // Si no se encontró por filtro combinado, consultar todos los movimientos abiertos del cliente
-  if (bcEntries.length === 0 && parsed.customerCode) {
+  for (const s of candidateLookupServices) {
     try {
-      const url = odataUrl(`${ctx.odataCompanyBase}/Cust_LedgerEntries`, {
-        $filter: `Customer_No eq '${parsed.customerCode}' and Open eq true`,
+      const url = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
+        $filter: filterWithDoc,
         $top: '500',
       });
-      bcEntries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
+      const entries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
+      if (entries.length > 0) {
+        bcEntries = entries;
+        break;
+      }
     } catch {}
+  }
+
+  // Si no se encontró por filtro de documento, consultar por cliente en los servicios
+  if (bcEntries.length === 0 && filterByCustomer) {
+    for (const s of candidateLookupServices) {
+      try {
+        const url = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
+          $filter: filterByCustomer,
+          $top: '500',
+        });
+        const entries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
+        if (entries.length > 0) {
+          bcEntries = entries;
+          break;
+        }
+      } catch {}
+    }
   }
 
   // Cruzar cada línea del PDF con los movimientos de BC
@@ -296,56 +315,128 @@ export async function updateCustomerLedgerEntryInBc(
     return { success: false, entryNo: item.entryNo, error: 'Falta Entry_No para actualizar el movimiento' };
   }
 
-  // Servicios posibles de Movimientos de Clientes en BC
-  const services = [
-    'Cust_LedgerEntries',
+  // Servicios posibles de Movimientos de Clientes en BC (Page 25)
+  // Nota: 'Cust_LedgerEntries' suele ser una Query (solo lectura), por lo que se priorizan los nombres de Page.
+  const candidateServices = [
     'Customer_Ledger_Entries',
+    'CustLedgerEntriesPage',
     'CustomerLedgerEntries',
     'Movs_Clientes',
+    'MovsClientes',
+    'Cust_Ledger_Entries',
+    'Cust_LedgerEntries',
   ];
 
-  // Variantes de nombres para los campos personalizados de JSV
-  const fieldVariants = [
-    { receipt: 'Fecha_recepcion', bank: 'Banco_cobro' },
-    { receipt: 'Fecha_Recepcion', bank: 'Banco_Cobro' },
-    { receipt: 'Fecha_recepción', bank: 'Banco_cobro' },
-    { receipt: 'FechaRecepcion', bank: 'BancoCobro' },
-  ];
+  let detectedQueryOnly = false;
+  let lastDetailedError = '';
 
-  let lastError = '';
+  for (const s of candidateServices) {
+    try {
+      // 1. Probar consultar el registro en este servicio para comprobar si existe y analizar sus campos
+      const testUrl = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
+        $filter: `Entry_No eq ${item.entryNo}`,
+        $top: '1',
+      });
 
-  for (const s of services) {
-    for (const fv of fieldVariants) {
-      try {
-        const patchBody: Record<string, any> = {
-          Due_Date: item.proposedDueDate,
-        };
-        patchBody[fv.receipt] = item.proposedReceiptDate;
-        patchBody[fv.bank] = item.proposedBank;
+      const getRes = await fetch(testUrl, {
+        headers: {
+          Authorization: `Bearer ${ctx.token}`,
+          Accept: 'application/json',
+        },
+      });
 
-        const url = `${ctx.odataCompanyBase}/${s}(${item.entryNo})`;
-        const res = await fetch(url, {
+      if (!getRes.ok) {
+        continue;
+      }
+
+      const getData = await getRes.json().catch(() => null);
+      const record = getData?.value?.[0];
+      if (!record) {
+        continue;
+      }
+
+      // 2. Detectar dinámicamente los nombres de campos en este servicio
+      const recordKeys = Object.keys(record);
+
+      const dueDateKey = recordKeys.find(k => /^(Due_Date|DueDate|Fecha_Vencimiento|FechaVencimiento)$/i.test(k)) || 'Due_Date';
+      const receiptDateKey = recordKeys.find(k => /recep/i.test(k)) || 'Fecha_recepcion';
+      const bankKey = recordKeys.find(k => /(banco|bank)/i.test(k)) || 'Banco_cobro';
+
+      const patchBody: Record<string, any> = {
+        [dueDateKey]: item.proposedDueDate,
+      };
+      if (item.proposedReceiptDate) {
+        patchBody[receiptDateKey] = item.proposedReceiptDate;
+      }
+      if (item.proposedBank) {
+        patchBody[bankKey] = item.proposedBank;
+      }
+
+      const etag = record['@odata.etag'] || '*';
+
+      // 3. Probar los formatos de llamada PATCH de ODataV4
+      const patchUrls = [
+        `${ctx.odataCompanyBase}/${s}(${item.entryNo})`,
+        `${ctx.odataCompanyBase}/${s}(Entry_No=${item.entryNo})`,
+      ];
+
+      for (const patchUrl of patchUrls) {
+        const patchRes = await fetch(patchUrl, {
           method: 'PATCH',
           headers: {
             Authorization: `Bearer ${ctx.token}`,
             'Content-Type': 'application/json',
-            'If-Match': '*',
+            'If-Match': etag,
             Accept: 'application/json',
           },
           body: JSON.stringify(patchBody),
         });
 
-        if (res.ok || res.status === 204 || res.status === 200) {
+        if (patchRes.ok || patchRes.status === 204 || patchRes.status === 200) {
           return { success: true, entryNo: item.entryNo };
         }
 
-        const errText = await res.text();
-        lastError = `BC (${res.status}): ${errText}`;
-      } catch (e: any) {
-        lastError = e.message;
+        const errText = await patchRes.text().catch(() => '');
+        if (patchRes.status === 501 || errText.includes('does not support modifying data')) {
+          detectedQueryOnly = true;
+          lastDetailedError = `El servicio '${s}' es una Query (consulta) de solo lectura en Business Central y no admite modificaciones. Para habilitar la edición de 'Fecha recepción' y 'Banco cobro', publica la Page 25 en 'Servicios Web' de BC con el nombre 'Customer_Ledger_Entries'.`;
+          break; // Pasar al siguiente servicio candidato
+        } else if (patchRes.status === 400 && errText.includes('does not exist on type')) {
+          // Si alguno de los campos personalizados no existe en esta entidad, intentar actualizar sólo la fecha de vencimiento
+          const fallbackBody = { [dueDateKey]: item.proposedDueDate };
+          const fallbackRes = await fetch(patchUrl, {
+            method: 'PATCH',
+            headers: {
+              Authorization: `Bearer ${ctx.token}`,
+              'Content-Type': 'application/json',
+              'If-Match': etag,
+              Accept: 'application/json',
+            },
+            body: JSON.stringify(fallbackBody),
+          });
+
+          if (fallbackRes.ok || fallbackRes.status === 204 || fallbackRes.status === 200) {
+            return {
+              success: true,
+              entryNo: item.entryNo,
+              error: `Se actualizó la Fecha de Vencimiento (${item.proposedDueDate}), pero los campos personalizados '${receiptDateKey}' y '${bankKey}' no están en este servicio de Business Central.`,
+            };
+          }
+          lastDetailedError = `BC (${patchRes.status}): ${errText}`;
+        } else {
+          lastDetailedError = `BC (${patchRes.status}): ${errText}`;
+        }
       }
+    } catch (e: any) {
+      lastDetailedError = e.message;
     }
   }
 
-  return { success: false, entryNo: item.entryNo, error: lastError };
+  if (detectedQueryOnly && !lastDetailedError.includes('publica la Page 25')) {
+    lastDetailedError = "El servicio 'Cust_LedgerEntries' de Business Central es una Query de solo lectura. Para actualizar estos campos, publica la Page 25 en 'Servicios Web' de BC con el nombre 'Customer_Ledger_Entries'.";
+  } else if (!lastDetailedError) {
+    lastDetailedError = "No se encontró ningún servicio web editable para Movimientos de Clientes en Business Central. Es necesario dar de alta la Page 25 en 'Servicios Web' de BC con el nombre 'Customer_Ledger_Entries'.";
+  }
+
+  return { success: false, entryNo: item.entryNo, error: lastDetailedError };
 }
