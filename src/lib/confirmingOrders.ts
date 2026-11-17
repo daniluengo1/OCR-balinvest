@@ -181,10 +181,14 @@ export async function matchWithBcCustomerLedgerEntries(
   // Intentamos primero con servicios de Page (Customer_Ledger_Entries) o con Query (Cust_LedgerEntries)
   let bcEntries: any[] = [];
   const candidateLookupServices = [
+    'custLedgerEntries',
+    'CustLedgerEntries',
+    'Customer_ledger_entries',
     'Customer_Ledger_Entries',
+    'Movs_clientes',
+    'Movs_Clientes',
     'CustLedgerEntriesPage',
     'CustomerLedgerEntries',
-    'Movs_Clientes',
     'Cust_LedgerEntries',
   ];
 
@@ -351,152 +355,193 @@ export async function updateCustomerLedgerEntryInBc(
     };
   }
 
-  // Servicios candidatos en orden de prioridad
-  const candidateServices = [
-    'Customer_ledger_entries',
-    'Movs_clientes',
-    'Customer_Ledger_Entries',
-    'Movs_Clientes',
-    'Movs_clientes_Excel',
-    'CustLedgerEntriesPage',
-    'CustomerLedgerEntries',
-    'MovsClientes',
-    'Cust_Entry_Edit',
-  ];
+  // 1. Recopilar candidatos de endpoints: OData, API custom (indicado por el técnico: custLedgerEntries)
+  const candidateEndpointUrls: string[] = [];
 
-  // 1. Descubrir dinámicamente servicios publicados en el tenant de BC
-  let discoveredServices: string[] = [];
+  // Candidatos prioritarios indicados por el técnico: custLedgerEntries
+  candidateEndpointUrls.push(`${ctx.odataCompanyBase}/custLedgerEntries`);
+  candidateEndpointUrls.push(`${ctx.odataCompanyBase}/CustLedgerEntries`);
+
+  // Endpoints API de Business Central (PageType = API)
   try {
-    const rootOdataUrl = ctx.odataCompanyBase.split('/Company(')[0];
-    const catalogRes = await fetch(rootOdataUrl, {
+    const apiRoot = `${ctx.root}/api`;
+    const res = await fetch(apiRoot, {
       headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+      cache: 'no-store',
     });
-    if (catalogRes.ok) {
-      const catalogData = await catalogRes.json();
-      const services = (catalogData.value || []) as Array<{ name: string }>;
-      const matched = services
-        .map(s => s.name)
-        .filter(name => /cust|ledger|mov|client|entry|confirm|orden/i.test(name));
-      discoveredServices = matched.filter(n => n !== 'Cust_LedgerEntries');
+    if (res.ok) {
+      const data = await res.json();
+      const publishers = (data.value || []) as Array<{ name: string }>;
+      for (const pub of publishers) {
+        if (pub.name === 'microsoft') continue;
+        try {
+          const pubRes = await fetch(`${apiRoot}/${pub.name}`, {
+            headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+            cache: 'no-store',
+          });
+          if (pubRes.ok) {
+            const pubData = await pubRes.json();
+            const groups = (pubData.value || []) as Array<{ name: string }>;
+            for (const grp of groups) {
+              try {
+                const grpRes = await fetch(`${apiRoot}/${pub.name}/${grp.name}`, {
+                  headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+                  cache: 'no-store',
+                });
+                if (grpRes.ok) {
+                  const grpData = await grpRes.json();
+                  const versions = (grpData.value || []) as Array<{ name: string }>;
+                  for (const ver of versions) {
+                    candidateEndpointUrls.push(`${apiRoot}/${pub.name}/${grp.name}/${ver.name}/companies(${ctx.companyId})/custLedgerEntries`);
+                  }
+                }
+              } catch {}
+            }
+          }
+        } catch {}
+      }
     }
   } catch {}
 
-  const servicesToTry = Array.from(new Set([...candidateServices, ...discoveredServices]));
+  // Rutas API habituales de extensiones AIT / JSV / Craze
+  candidateEndpointUrls.push(`${ctx.root}/api/ait/integrations/v1.0/companies(${ctx.companyId})/custLedgerEntries`);
+  candidateEndpointUrls.push(`${ctx.root}/api/ait/api/v1.0/companies(${ctx.companyId})/custLedgerEntries`);
+  candidateEndpointUrls.push(`${ctx.root}/api/ait/v1.0/companies(${ctx.companyId})/custLedgerEntries`);
+  candidateEndpointUrls.push(`${ctx.root}/api/jsv/integrations/v1.0/companies(${ctx.companyId})/custLedgerEntries`);
+  candidateEndpointUrls.push(`${ctx.root}/api/jsv/api/v1.0/companies(${ctx.companyId})/custLedgerEntries`);
+  candidateEndpointUrls.push(`${ctx.root}/api/jsv/v1.0/companies(${ctx.companyId})/custLedgerEntries`);
+  candidateEndpointUrls.push(`${ctx.root}/api/craze/integrations/v1.0/companies(${ctx.companyId})/custLedgerEntries`);
+  candidateEndpointUrls.push(`${ctx.root}/api/v2.0/companies(${ctx.companyId})/custLedgerEntries`);
+
+  // Servicios estándar OData comprobados
+  candidateEndpointUrls.push(`${ctx.odataCompanyBase}/Customer_ledger_entries`);
+  candidateEndpointUrls.push(`${ctx.odataCompanyBase}/Movs_clientes`);
+  candidateEndpointUrls.push(`${ctx.odataCompanyBase}/Customer_Ledger_Entries`);
+  candidateEndpointUrls.push(`${ctx.odataCompanyBase}/Movs_Clientes`);
+
+  const uniqueEndpoints = Array.from(new Set(candidateEndpointUrls));
 
   let bestFailureResult: any = null;
-  let collectedCustomKeys: string[] = [];
-  let sampleRecordToReturn: Record<string, any> | undefined = undefined;
 
-  for (const s of servicesToTry) {
+  for (const endpointUrl of uniqueEndpoints) {
     try {
-      // 2. Consultar el registro actual en este servicio
-      const testUrl = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
-        $filter: `Entry_No eq ${item.entryNo}`,
-        $top: '1',
-      });
+      // Extraer nombre legible para logs y visualización
+      const endpointName = endpointUrl.split('/').pop()?.split('(')[0] || 'custLedgerEntries';
 
-      const getRes = await fetch(testUrl, {
-        headers: {
-          Authorization: `Bearer ${ctx.token}`,
-          Accept: 'application/json',
-        },
-        cache: 'no-store',
-      });
+      // Consultar el registro con múltiples filtros compatibles (entryNo, Entry_No, documentNo)
+      const filterQueries = [
+        `entryNo eq ${item.entryNo}`,
+        `Entry_No eq ${item.entryNo}`,
+        `entryNumber eq ${item.entryNo}`,
+        `documentNo eq '${item.documentNo}'`,
+        `Document_No eq '${item.documentNo}'`,
+      ];
 
-      if (!getRes.ok) {
-        continue;
+      let record: any = null;
+      let recordUrlUsed = '';
+
+      for (const f of filterQueries) {
+        const sep = endpointUrl.includes('?') ? '&' : '?';
+        const qUrl = `${endpointUrl}${sep}$filter=${encodeURIComponent(f)}&$top=1`;
+        try {
+          const gRes = await fetch(qUrl, {
+            headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+            cache: 'no-store',
+          });
+          if (gRes.ok) {
+            const gData = await gRes.json();
+            const rec = gData?.value?.[0];
+            if (rec) {
+              record = rec;
+              recordUrlUsed = qUrl;
+              break;
+            }
+          }
+        } catch {}
       }
 
-      const getData = await getRes.json().catch(() => null);
-      const record = getData?.value?.[0];
       if (!record) {
         continue;
       }
 
-      // 3. Inspeccionar todas las claves del registro devuelto por Business Central
+      // Analizar propiedades del registro devuelto
       const recordKeys = Object.keys(record);
       const customKeysFound = recordKeys.filter(k => !k.startsWith('@') && !STANDARD_PAGE25_KEYS.has(k));
-      collectedCustomKeys = customKeysFound;
-
-      // Guardar muestra limpia para diagnóstico
-      sampleRecordToReturn = Object.fromEntries(
+      const sampleRecordToReturn = Object.fromEntries(
         Object.entries(record).filter(([k]) => !k.startsWith('@') && !k.startsWith('Dimension'))
       );
 
-      // Buscar campo de vencimiento estándar y personalizado (AIT en JSV)
-      const standardDueDateKey = recordKeys.find(k => /^(Due_Date|DueDate|Fecha_Vencimiento|FechaVencimiento)$/i.test(k));
-      const aitDueDateKey = recordKeys.find(k => /^(AIT_Due_Date|AIT_DueDate|Due_Date_AIT)$/i.test(k));
-      const dueDateKey = aitDueDateKey || standardDueDateKey || 'Due_Date';
-
-      // Buscar campo de fecha de recepción (específico JSV/AIT y genérico)
-      let receiptDateKey = recordKeys.find(k => /^(AIT_Receipt_Date|Receipt_Date|ReceiptDate)$/i.test(k))
+      // 1. Campo Fecha recepción: Priorizar 'receiptDate' (indicado por el técnico) y 'AIT_Receipt_Date'
+      const receiptDateKey = recordKeys.find(k => /^receiptDate$/i.test(k))
+        || recordKeys.find(k => /^AIT_Receipt_Date$/i.test(k))
         || recordKeys.find(k => /receipt.*date|date.*receipt/i.test(k))
         || recordKeys.find(k => /fecha.*(?:recep|conf|pago|ent|doc_recibido)/i.test(k))
-        || recordKeys.find(k => /recep|receipt/i.test(k))
-        || recordKeys.find(k => /jsv.*fecha/i.test(k))
-        || (recordKeys.includes('AIT_Receipt_Date') ? 'AIT_Receipt_Date' : null)
-        || (recordKeys.includes('Fecha_recepci_x00F3_n') ? 'Fecha_recepci_x00F3_n' : null)
-        || (recordKeys.includes('Fecha_recepcion') ? 'Fecha_recepcion' : null);
+        || recordKeys.find(k => /recep|receipt/i.test(k));
 
-      // Buscar campo de banco de cobro (específico JSV/AIT y genérico)
-      let bankKey = recordKeys.find(k => /^(AIT_Payment_Bank|Payment_Bank|PaymentBank)$/i.test(k))
+      // 2. Campo Banco cobro: Priorizar 'paymentBank' (indicado por el técnico) y 'AIT_Payment_Bank'
+      const bankKey = recordKeys.find(k => /^paymentBank$/i.test(k))
+        || recordKeys.find(k => /^AIT_Payment_Bank$/i.test(k))
         || recordKeys.find(k => /payment.*bank|bank.*payment/i.test(k))
-        || recordKeys.find(k => /banco.*cobro|cobro.*banco|collection.*bank|bank.*collec/i.test(k))
-        || recordKeys.find(k => /jsv.*banco/i.test(k))
-        || recordKeys.find(k => /(banco|bank)/i.test(k) && !/recipient|bal.*acc|account/i.test(k))
-        || (recordKeys.includes('AIT_Payment_Bank') ? 'AIT_Payment_Bank' : null)
-        || (recordKeys.includes('Banco_cobro') ? 'Banco_cobro' : null)
-        || (recordKeys.includes('BancoCobro') ? 'BancoCobro' : null);
+        || recordKeys.find(k => /banco.*cobro|cobro.*banco|collection.*bank/i.test(k))
+        || recordKeys.find(k => /banco/i.test(k) && !/type|tipo/i.test(k))
+        || recordKeys.find(k => /bank/i.test(k) && !/recipient|bal.*acc|account/i.test(k));
 
-      // Heurística por valor previo en el registro (si el usuario ya rellenó manualmente algún banco en BC)
-      if (!bankKey) {
-        const entryWithBankVal = Object.entries(record).find(([k, v]) =>
-          typeof v === 'string' && /caixa|bbva|santander|sabadell/i.test(v) && !/type|tipo/i.test(k)
-        );
-        if (entryWithBankVal) {
-          bankKey = entryWithBankVal[0];
-        }
-      }
+      // 3. Campo Fecha vencimiento: Priorizar 'aitDueDate' (indicado por el técnico), 'dueDate', 'AIT_Due_Date', 'Due_Date'
+      const aitDueDateKey = recordKeys.find(k => /^aitDueDate$/i.test(k)) || recordKeys.find(k => /^AIT_Due_Date$/i.test(k));
+      const standardDueDateKey = recordKeys.find(k => /^dueDate$/i.test(k)) || recordKeys.find(k => /^(Due_Date|DueDate|Fecha_Vencimiento)$/i.test(k));
+      const dueDateKey = aitDueDateKey || standardDueDateKey || 'Due_Date';
 
-      // Preparar payload de actualización SOLO con propiedades que realmente existan en esta página
+      // Preparar payload de actualización con SOLO campos que la entidad realmente posea
       const patchBody: Record<string, any> = {};
 
-      if (standardDueDateKey && recordKeys.includes(standardDueDateKey) && item.proposedDueDate) {
-        patchBody[standardDueDateKey] = item.proposedDueDate;
-      }
-      if (aitDueDateKey && recordKeys.includes(aitDueDateKey) && item.proposedDueDate) {
-        patchBody[aitDueDateKey] = item.proposedDueDate;
-      }
-      if (!standardDueDateKey && !aitDueDateKey && item.proposedDueDate) {
-        patchBody['Due_Date'] = item.proposedDueDate;
-      }
-
-      if (receiptDateKey && recordKeys.includes(receiptDateKey) && item.proposedReceiptDate) {
+      if (item.proposedReceiptDate && receiptDateKey) {
         patchBody[receiptDateKey] = item.proposedReceiptDate;
       }
-      if (bankKey && recordKeys.includes(bankKey) && item.proposedBank) {
+
+      if (item.proposedBank && bankKey) {
         patchBody[bankKey] = item.proposedBank;
+      }
+
+      if (item.proposedDueDate) {
+        if (aitDueDateKey && recordKeys.includes(aitDueDateKey)) {
+          patchBody[aitDueDateKey] = item.proposedDueDate;
+        }
+        if (standardDueDateKey && recordKeys.includes(standardDueDateKey) && standardDueDateKey !== aitDueDateKey) {
+          patchBody[standardDueDateKey] = item.proposedDueDate;
+        }
+        if (!aitDueDateKey && !standardDueDateKey && recordKeys.includes('Due_Date')) {
+          patchBody['Due_Date'] = item.proposedDueDate;
+        }
       }
 
       const etag = record['@odata.etag'] || '*';
 
       // Construir URLs de PATCH
       const patchUrls: string[] = [];
+
+      // 1. editLink oficial si está presente
       if (record['@odata.editLink']) {
         const editLink = String(record['@odata.editLink']);
         patchUrls.push(
           editLink.startsWith('http')
             ? editLink
-            : `${ctx.odataCompanyBase.split('/Company(')[0]}/${editLink}`
+            : `${ctx.root}/${editLink.replace(/^\//, '')}`
         );
       }
-      patchUrls.push(`${ctx.odataCompanyBase}/${s}(${item.entryNo})`);
-      patchUrls.push(`${ctx.odataCompanyBase}/${s}(Entry_No=${item.entryNo})`);
+
+      // 2. Por ID (GUID) si es una API page
+      if (record.id) {
+        patchUrls.push(`${endpointUrl}(${record.id})`);
+      }
+
+      // 3. Por entryNo / Entry_No
+      patchUrls.push(`${endpointUrl}(${item.entryNo})`);
+      patchUrls.push(`${endpointUrl}(entryNo=${item.entryNo})`);
+      patchUrls.push(`${endpointUrl}(Entry_No=${item.entryNo})`);
 
       const uniquePatchUrls = Array.from(new Set(patchUrls));
 
       for (const patchUrl of uniquePatchUrls) {
-        // Enviar PATCH con los campos
         const patchRes = await fetch(patchUrl, {
           method: 'PATCH',
           headers: {
@@ -509,14 +554,13 @@ export async function updateCustomerLedgerEntryInBc(
         });
 
         if (patchRes.ok || patchRes.status === 204 || patchRes.status === 200) {
-          // VERIFICACIÓN POST-PATCH: Volver a leer inmediatamente de BC para comprobar si se guardaron
+          // VERIFICACIÓN POST-PATCH: Volver a consultar directamente para confirmar el guardado real
           let verifiedDue: any = null;
           let verifiedReceipt: any = null;
           let verifiedBank: any = null;
-          let verifiedCustomsSaved = false;
 
           try {
-            const vRes = await fetch(testUrl, {
+            const vRes = await fetch(recordUrlUsed || `${endpointUrl}?$filter=entryNo eq ${item.entryNo}`, {
               headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
               cache: 'no-store',
             });
@@ -524,35 +568,34 @@ export async function updateCustomerLedgerEntryInBc(
               const vData = await vRes.json();
               const vRec = vData?.value?.[0];
               if (vRec) {
-                verifiedDue = (aitDueDateKey && vRec[aitDueDateKey]) || (standardDueDateKey && vRec[standardDueDateKey]) || vRec['Due_Date'] || null;
                 verifiedReceipt = receiptDateKey ? vRec[receiptDateKey] : null;
                 verifiedBank = bankKey ? vRec[bankKey] : null;
+                verifiedDue = (aitDueDateKey && vRec[aitDueDateKey]) || (standardDueDateKey && vRec[standardDueDateKey]) || vRec['Due_Date'] || null;
 
                 const dueMatches = Boolean(verifiedDue && String(verifiedDue).startsWith(item.proposedDueDate));
                 const receiptMatches = Boolean(receiptDateKey && verifiedReceipt && String(verifiedReceipt).startsWith(item.proposedReceiptDate));
                 const bankMatches = Boolean(bankKey && verifiedBank && String(verifiedBank).toUpperCase() === item.proposedBank.toUpperCase());
 
-                verifiedCustomsSaved = receiptMatches && bankMatches;
+                const allSaved = receiptMatches && bankMatches;
 
-                if (verifiedCustomsSaved && dueMatches) {
+                if (allSaved && dueMatches) {
                   return {
                     success: true,
                     entryNo: item.entryNo,
                     customFieldsUpdated: true,
                     dueDateUpdated: true,
-                    serviceUsed: s,
+                    serviceUsed: endpointName,
                     customKeysFound,
                     rawRecordSample: sampleRecordToReturn,
                     verifiedValues: {
-                      Due_Date: verifiedDue,
-                      AIT_Due_Date: aitDueDateKey ? vRec[aitDueDateKey] : undefined,
-                      AIT_Receipt_Date: verifiedReceipt,
-                      AIT_Payment_Bank: verifiedBank,
+                      receiptDate: verifiedReceipt,
+                      paymentBank: verifiedBank,
+                      dueDate: verifiedDue,
                     },
                     detectedFields: {
-                      dueDateKey: aitDueDateKey || standardDueDateKey || 'Due_Date',
-                      receiptDateKey: receiptDateKey || undefined,
-                      bankKey: bankKey || undefined,
+                      dueDateKey: aitDueDateKey || standardDueDateKey || 'dueDate',
+                      receiptDateKey,
+                      bankKey,
                     },
                   };
                 }
@@ -560,19 +603,13 @@ export async function updateCustomerLedgerEntryInBc(
             }
           } catch {}
 
-          // Si llegamos aquí, BC respondió 200/204 pero la verificación detectó que los campos personalizados NO se grabaron
+          // Si respondió 200/204 pero la verificación no confirmó el valor en BD
           const missingMsg: string[] = [];
-          if (!receiptDateKey) {
-            missingMsg.push('Fecha recepción (no encontrada en la página)');
-          } else if (!verifiedReceipt) {
-            missingMsg.push(`Fecha recepción ('${receiptDateKey}' devuelto vacío tras guardar)`);
-          }
+          if (!receiptDateKey) missingMsg.push('Fecha recepción (receiptDate / AIT_Receipt_Date no detectado)');
+          else if (!verifiedReceipt) missingMsg.push(`Fecha recepción ('${receiptDateKey}' devuelto vacío tras guardar)`);
 
-          if (!bankKey) {
-            missingMsg.push('Banco cobro (no encontrado en la página)');
-          } else if (!verifiedBank) {
-            missingMsg.push(`Banco cobro ('${bankKey}' devuelto vacío tras guardar)`);
-          }
+          if (!bankKey) missingMsg.push('Banco cobro (paymentBank / AIT_Payment_Bank no detectado)');
+          else if (!verifiedBank) missingMsg.push(`Banco cobro ('${bankKey}' devuelto vacío tras guardar)`);
 
           if (!bestFailureResult) {
             bestFailureResult = {
@@ -580,65 +617,34 @@ export async function updateCustomerLedgerEntryInBc(
               entryNo: item.entryNo,
               customFieldsUpdated: false,
               dueDateUpdated: verifiedDue === item.proposedDueDate,
-              serviceUsed: s,
+              serviceUsed: endpointName,
               customKeysFound,
               rawRecordSample: sampleRecordToReturn,
-              verifiedValues: { Due_Date: verifiedDue, receiptDate: verifiedReceipt, bank: verifiedBank },
+              verifiedValues: { dueDate: verifiedDue, receiptDate: verifiedReceipt, paymentBank: verifiedBank },
               detectedFields: {
                 dueDateKey,
                 receiptDateKey: receiptDateKey || undefined,
                 bankKey: bankKey || undefined,
               },
-              error: `BC respondió OK (204), pero los datos no quedaron grabados en la base de datos de BC. Campos pendientes: ${missingMsg.join(', ')}. Revisa si la Page 25 tiene estos campos como 'Editable = No' o si pertenecen a otra página.`,
+              error: `BC respondió OK (204), pero los datos no quedaron grabados. Campos pendientes: ${missingMsg.join(', ')}.`,
             };
           }
-          // Intentar el siguiente servicio candidato (ej. Movs_clientes) por si otro servicio tiene los campos
           continue;
         }
 
         const errText = await patchRes.text().catch(() => '');
 
         if (patchRes.status === 400 && errText.includes('does not exist on type')) {
-          // Intentar actualizar sólo Due_Date para confirmar si la página es editable
-          let dueDateFallbackOk = false;
-          try {
-            const fbRes = await fetch(patchUrl, {
-              method: 'PATCH',
-              headers: {
-                Authorization: `Bearer ${ctx.token}`,
-                'Content-Type': 'application/json',
-                'If-Match': etag,
-                Accept: 'application/json',
-              },
-              body: JSON.stringify({ [dueDateKey]: item.proposedDueDate }),
-            });
-            dueDateFallbackOk = fbRes.ok || fbRes.status === 204;
-          } catch {}
-
-          if (!bestFailureResult) {
-            bestFailureResult = {
-              success: false,
-              entryNo: item.entryNo,
-              customFieldsUpdated: false,
-              dueDateUpdated: dueDateFallbackOk,
-              serviceUsed: s,
-              customKeysFound,
-              rawRecordSample: sampleRecordToReturn,
-              error: `Los campos 'Fecha recepción' o 'Banco cobro' no existen en el servicio '${s}'. Error BC: ${errText}. Campos disponibles: ${customKeysFound.length ? customKeysFound.join(', ') : 'Solo campos estándar'}.`,
-            };
-          }
-          continue;
-        }
-
-        if (patchRes.status === 403 || /permission|permiso/i.test(errText)) {
           if (!bestFailureResult) {
             bestFailureResult = {
               success: false,
               entryNo: item.entryNo,
               customFieldsUpdated: false,
               dueDateUpdated: false,
-              serviceUsed: s,
-              error: `Permiso denegado en BC (${patchRes.status}): ${errText}`,
+              serviceUsed: endpointName,
+              customKeysFound,
+              rawRecordSample: sampleRecordToReturn,
+              error: `Error en endpoint '${endpointName}': ${errText}`,
             };
           }
           continue;
@@ -650,8 +656,8 @@ export async function updateCustomerLedgerEntryInBc(
             entryNo: item.entryNo,
             customFieldsUpdated: false,
             dueDateUpdated: false,
-            serviceUsed: s,
-            error: `BC (${patchRes.status}): ${errText}`,
+            serviceUsed: endpointName,
+            error: `BC (${patchRes.status}) en '${endpointName}': ${errText}`,
           };
         }
       }
@@ -673,8 +679,6 @@ export async function updateCustomerLedgerEntryInBc(
     entryNo: item.entryNo,
     customFieldsUpdated: false,
     dueDateUpdated: false,
-    customKeysFound: collectedCustomKeys,
-    rawRecordSample: sampleRecordToReturn,
-    error: 'No se pudo actualizar el movimiento en Business Central. Ningún servicio web candidato respondió satisfactoriamente.',
+    error: 'No se pudo actualizar el movimiento en Business Central. No se encontró el endpoint custLedgerEntries con los campos indicados.',
   };
 }
