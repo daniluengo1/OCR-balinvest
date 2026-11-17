@@ -333,6 +333,8 @@ export async function updateCustomerLedgerEntryInBc(
   dueDateUpdated: boolean;
   serviceUsed?: string;
   customKeysFound?: string[];
+  rawRecordSample?: Record<string, any>;
+  verifiedValues?: Record<string, any>;
   detectedFields?: {
     dueDateKey?: string;
     receiptDateKey?: string;
@@ -349,19 +351,17 @@ export async function updateCustomerLedgerEntryInBc(
     };
   }
 
-  // Lista de servicios candidatos (Page 25 / Page 83)
+  // Servicios candidatos en orden de prioridad
   const candidateServices = [
     'Customer_ledger_entries',
-    'Customer_Ledger_Entries',
     'Movs_clientes',
+    'Customer_Ledger_Entries',
     'Movs_Clientes',
+    'Movs_clientes_Excel',
     'CustLedgerEntriesPage',
     'CustomerLedgerEntries',
     'MovsClientes',
-    'Movs_clientes_Excel',
     'Cust_Entry_Edit',
-    'Cust_Ledger_Entries',
-    'Cust_LedgerEntries',
   ];
 
   // 1. Descubrir dinámicamente servicios publicados en el tenant de BC
@@ -381,15 +381,15 @@ export async function updateCustomerLedgerEntryInBc(
     }
   } catch {}
 
-  const servicesToTry = Array.from(new Set([...discoveredServices, ...candidateServices]));
+  const servicesToTry = Array.from(new Set([...candidateServices, ...discoveredServices]));
 
-  let detectedQueryOnly = false;
-  let lastDetailedError = '';
+  let bestFailureResult: any = null;
   let collectedCustomKeys: string[] = [];
+  let sampleRecordToReturn: Record<string, any> | undefined = undefined;
 
   for (const s of servicesToTry) {
     try {
-      // 2. Consultar el registro en este servicio para comprobar si existe y analizar sus campos
+      // 2. Consultar el registro actual en este servicio
       const testUrl = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
         $filter: `Entry_No eq ${item.entryNo}`,
         $top: '1',
@@ -400,6 +400,7 @@ export async function updateCustomerLedgerEntryInBc(
           Authorization: `Bearer ${ctx.token}`,
           Accept: 'application/json',
         },
+        cache: 'no-store',
       });
 
       if (!getRes.ok) {
@@ -412,43 +413,62 @@ export async function updateCustomerLedgerEntryInBc(
         continue;
       }
 
-      // 3. Detectar nombres de campos y listar campos personalizados
+      // 3. Inspeccionar todas las claves del registro devuelto por Business Central
       const recordKeys = Object.keys(record);
       const customKeysFound = recordKeys.filter(k => !k.startsWith('@') && !STANDARD_PAGE25_KEYS.has(k));
       collectedCustomKeys = customKeysFound;
 
+      // Guardar muestra limpia para diagnóstico
+      sampleRecordToReturn = Object.fromEntries(
+        Object.entries(record).filter(([k]) => !k.startsWith('@') && !k.startsWith('Dimension'))
+      );
+
       // Buscar campo de vencimiento
       const dueDateKey = recordKeys.find(k => /^(Due_Date|DueDate|Fecha_Vencimiento|FechaVencimiento)$/i.test(k)) || 'Due_Date';
 
-      // Buscar campo de recepción (con todas las variantes posibles y encoding de acentos de BC)
-      const receiptDateKey = recordKeys.find(k => /recep/i.test(k))
-        || recordKeys.find(k => /fecha.*(?:conf|pago|doc|ent)/i.test(k))
-        || recordKeys.find(k => /jsv.*fecha/i.test(k));
+      // Buscar campo de fecha de recepción (probar todas las variantes posibles de nombre en AL)
+      let receiptDateKey = recordKeys.find(k => /fecha.*recep|recep.*fecha/i.test(k))
+        || recordKeys.find(k => /recep/i.test(k))
+        || recordKeys.find(k => /fecha.*(?:conf|pago|ent|doc_recibido)/i.test(k))
+        || recordKeys.find(k => /jsv.*fecha/i.test(k))
+        || (recordKeys.includes('Fecha_recepci_x00F3_n') ? 'Fecha_recepci_x00F3_n' : null)
+        || (recordKeys.includes('Fecha_recepcion') ? 'Fecha_recepcion' : null);
 
-      // Buscar campo de banco
-      const bankKey = recordKeys.find(k => /(banco|bank)/i.test(k))
-        || recordKeys.find(k => /(cobro|entidad|remesa)/i.test(k))
-        || recordKeys.find(k => /jsv.*banco/i.test(k));
+      // Buscar campo de banco de cobro (probar todas las variantes posibles de nombre en AL)
+      let bankKey = recordKeys.find(k => /banco.*cobro|cobro.*banco|collection.*bank|bank.*collec/i.test(k))
+        || recordKeys.find(k => /jsv.*banco/i.test(k))
+        || recordKeys.find(k => /(banco|bank)/i.test(k) && !/bal.*acc|account/i.test(k))
+        || (recordKeys.includes('Banco_cobro') ? 'Banco_cobro' : null)
+        || (recordKeys.includes('BancoCobro') ? 'BancoCobro' : null);
 
-      // Preparar payload de actualización con todos los campos detectados
+      // Heurística por valor previo en el registro (si el usuario ya rellenó manualmente algún banco en BC)
+      if (!bankKey) {
+        const entryWithBankVal = Object.entries(record).find(([k, v]) =>
+          typeof v === 'string' && /caixa|bbva|santander|sabadell/i.test(v) && !/type|tipo/i.test(k)
+        );
+        if (entryWithBankVal) {
+          bankKey = entryWithBankVal[0];
+        }
+      }
+
+      // Preparar payload de actualización
       const patchBody: Record<string, any> = {
         [dueDateKey]: item.proposedDueDate,
       };
 
-      // Si no se encontró clave explícita para recepción o banco, probar con los nombres estándar
-      const effectiveReceiptKey = receiptDateKey || (recordKeys.includes('Fecha_recepci_x00F3_n') ? 'Fecha_recepci_x00F3_n' : (recordKeys.includes('Fecha_recepcion') ? 'Fecha_recepcion' : null));
-      const effectiveBankKey = bankKey || (recordKeys.includes('Banco_cobro') ? 'Banco_cobro' : (recordKeys.includes('BancoCobro') ? 'BancoCobro' : null));
+      const effectiveReceiptKey = receiptDateKey || (recordKeys.includes('Fecha_recepci_x00F3_n') ? 'Fecha_recepci_x00F3_n' : 'Fecha_recepcion');
+      const effectiveBankKey = bankKey || (recordKeys.includes('Banco_cobro') ? 'Banco_cobro' : 'BancoCobro');
 
-      if (effectiveReceiptKey && item.proposedReceiptDate) {
+      if (item.proposedReceiptDate) {
         patchBody[effectiveReceiptKey] = item.proposedReceiptDate;
       }
-      if (effectiveBankKey && item.proposedBank) {
+      if (item.proposedBank) {
         patchBody[effectiveBankKey] = item.proposedBank;
       }
 
       const etag = record['@odata.etag'] || '*';
 
-      // Probar URLs de PATCH
+      // Construir URLs de PATCH
       const patchUrls: string[] = [];
       if (record['@odata.editLink']) {
         const editLink = String(record['@odata.editLink']);
@@ -464,7 +484,7 @@ export async function updateCustomerLedgerEntryInBc(
       const uniquePatchUrls = Array.from(new Set(patchUrls));
 
       for (const patchUrl of uniquePatchUrls) {
-        // Intento 1: Enviar payload completo con fechas y banco
+        // Enviar PATCH con los campos
         const patchRes = await fetch(patchUrl, {
           method: 'PATCH',
           headers: {
@@ -477,83 +497,167 @@ export async function updateCustomerLedgerEntryInBc(
         });
 
         if (patchRes.ok || patchRes.status === 204 || patchRes.status === 200) {
-          const hasCustom = Boolean(effectiveReceiptKey && effectiveBankKey);
-          return {
-            success: hasCustom,
-            entryNo: item.entryNo,
-            customFieldsUpdated: hasCustom,
-            dueDateUpdated: true,
-            serviceUsed: s,
-            customKeysFound,
-            detectedFields: {
-              dueDateKey,
-              receiptDateKey: effectiveReceiptKey || undefined,
-              bankKey: effectiveBankKey || undefined,
-            },
-            error: !hasCustom
-              ? `Se actualizó la Fecha de Vencimiento (${item.proposedDueDate}), pero no se encontraron los campos 'Fecha recepción' y 'Banco cobro' en la página de Business Central. Campos personalizados en esta página: ${customKeysFound.length ? customKeysFound.join(', ') : 'Ninguno'}.`
-              : undefined,
-          };
+          // VERIFICACIÓN POST-PATCH: Volver a leer inmediatamente de BC para comprobar si se guardaron
+          let verifiedDue: any = null;
+          let verifiedReceipt: any = null;
+          let verifiedBank: any = null;
+          let verifiedCustomsSaved = false;
+
+          try {
+            const vRes = await fetch(testUrl, {
+              headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+              cache: 'no-store',
+            });
+            if (vRes.ok) {
+              const vData = await vRes.json();
+              const vRec = vData?.value?.[0];
+              if (vRec) {
+                verifiedDue = vRec[dueDateKey];
+                verifiedReceipt = receiptDateKey ? vRec[receiptDateKey] : (vRec['Fecha_recepci_x00F3_n'] || vRec['Fecha_recepcion'] || null);
+                verifiedBank = bankKey ? vRec[bankKey] : (vRec['Banco_cobro'] || vRec['BancoCobro'] || null);
+
+                const dueMatches = verifiedDue === item.proposedDueDate;
+                const receiptMatches = Boolean(verifiedReceipt && String(verifiedReceipt).startsWith(item.proposedReceiptDate));
+                const bankMatches = Boolean(verifiedBank && String(verifiedBank).toUpperCase() === item.proposedBank.toUpperCase());
+
+                verifiedCustomsSaved = receiptMatches && bankMatches;
+
+                if (verifiedCustomsSaved && dueMatches) {
+                  return {
+                    success: true,
+                    entryNo: item.entryNo,
+                    customFieldsUpdated: true,
+                    dueDateUpdated: true,
+                    serviceUsed: s,
+                    customKeysFound,
+                    rawRecordSample: sampleRecordToReturn,
+                    verifiedValues: { Due_Date: verifiedDue, receiptDate: verifiedReceipt, bank: verifiedBank },
+                    detectedFields: {
+                      dueDateKey,
+                      receiptDateKey: receiptDateKey || effectiveReceiptKey,
+                      bankKey: bankKey || effectiveBankKey,
+                    },
+                  };
+                }
+              }
+            }
+          } catch {}
+
+          // Si llegamos aquí, BC respondió 200/204 pero la verificación detectó que los campos personalizados NO se grabaron
+          const missingMsg: string[] = [];
+          if (!receiptDateKey && !recordKeys.includes('Fecha_recepci_x00F3_n') && !recordKeys.includes('Fecha_recepcion')) {
+            missingMsg.push('Fecha recepción (no expuesta en esta página OData)');
+          } else if (!verifiedReceipt) {
+            missingMsg.push(`Fecha recepción ('${effectiveReceiptKey}' devuelto vacío tras guardar)`);
+          }
+
+          if (!bankKey && !recordKeys.includes('Banco_cobro') && !recordKeys.includes('BancoCobro')) {
+            missingMsg.push('Banco cobro (no expuesto en esta página OData)');
+          } else if (!verifiedBank) {
+            missingMsg.push(`Banco cobro ('${effectiveBankKey}' devuelto vacío tras guardar)`);
+          }
+
+          if (!bestFailureResult) {
+            bestFailureResult = {
+              success: false,
+              entryNo: item.entryNo,
+              customFieldsUpdated: false,
+              dueDateUpdated: verifiedDue === item.proposedDueDate,
+              serviceUsed: s,
+              customKeysFound,
+              rawRecordSample: sampleRecordToReturn,
+              verifiedValues: { Due_Date: verifiedDue, receiptDate: verifiedReceipt, bank: verifiedBank },
+              detectedFields: {
+                dueDateKey,
+                receiptDateKey: receiptDateKey || undefined,
+                bankKey: bankKey || undefined,
+              },
+              error: `BC respondió OK (204), pero los datos no quedaron grabados en la base de datos de BC. Campos pendientes: ${missingMsg.join(', ')}. Revisa si la Page 25 tiene estos campos como 'Editable = No' o si pertenecen a otra página.`,
+            };
+          }
+          // Intentar el siguiente servicio candidato (ej. Movs_clientes) por si otro servicio tiene los campos
+          continue;
         }
 
         const errText = await patchRes.text().catch(() => '');
 
-        // Detectar si el error fue que alguno de los campos no existe
         if (patchRes.status === 400 && errText.includes('does not exist on type')) {
           // Intentar actualizar sólo Due_Date para confirmar si la página es editable
-          const fallbackBody = { [dueDateKey]: item.proposedDueDate };
-          const fallbackRes = await fetch(patchUrl, {
-            method: 'PATCH',
-            headers: {
-              Authorization: `Bearer ${ctx.token}`,
-              'Content-Type': 'application/json',
-              'If-Match': etag,
-              Accept: 'application/json',
-            },
-            body: JSON.stringify(fallbackBody),
-          });
+          let dueDateFallbackOk = false;
+          try {
+            const fbRes = await fetch(patchUrl, {
+              method: 'PATCH',
+              headers: {
+                Authorization: `Bearer ${ctx.token}`,
+                'Content-Type': 'application/json',
+                'If-Match': etag,
+                Accept: 'application/json',
+              },
+              body: JSON.stringify({ [dueDateKey]: item.proposedDueDate }),
+            });
+            dueDateFallbackOk = fbRes.ok || fbRes.status === 204;
+          } catch {}
 
-          const fallbackOk = fallbackRes.ok || fallbackRes.status === 204 || fallbackRes.status === 200;
-          return {
-            success: false,
-            entryNo: item.entryNo,
-            customFieldsUpdated: false,
-            dueDateUpdated: fallbackOk,
-            serviceUsed: s,
-            customKeysFound,
-            error: `Business Central no tiene los campos de Fecha recepción o Banco cobro en '${s}'. BC respondió: ${errText}. Campos detectados en esta página: ${customKeysFound.length ? customKeysFound.join(', ') : 'Ningún campo personalizado en esta Page 25'}.`,
-          };
+          if (!bestFailureResult) {
+            bestFailureResult = {
+              success: false,
+              entryNo: item.entryNo,
+              customFieldsUpdated: false,
+              dueDateUpdated: dueDateFallbackOk,
+              serviceUsed: s,
+              customKeysFound,
+              rawRecordSample: sampleRecordToReturn,
+              error: `Los campos 'Fecha recepción' o 'Banco cobro' no existen en el servicio '${s}'. Error BC: ${errText}. Campos disponibles: ${customKeysFound.length ? customKeysFound.join(', ') : 'Solo campos estándar'}.`,
+            };
+          }
+          continue;
         }
 
         if (patchRes.status === 403 || /permission|permiso/i.test(errText)) {
-          return {
+          if (!bestFailureResult) {
+            bestFailureResult = {
+              success: false,
+              entryNo: item.entryNo,
+              customFieldsUpdated: false,
+              dueDateUpdated: false,
+              serviceUsed: s,
+              error: `Permiso denegado en BC (${patchRes.status}): ${errText}`,
+            };
+          }
+          continue;
+        }
+
+        if (!bestFailureResult) {
+          bestFailureResult = {
             success: false,
             entryNo: item.entryNo,
             customFieldsUpdated: false,
             dueDateUpdated: false,
-            error: `Permiso denegado en BC (${patchRes.status}): ${errText}`,
+            serviceUsed: s,
+            error: `BC (${patchRes.status}): ${errText}`,
           };
         }
-
-        if (patchRes.status === 501 || errText.includes('does not support modifying data')) {
-          detectedQueryOnly = true;
-          lastDetailedError = `El servicio '${s}' es una Query de solo lectura.`;
-          break;
-        }
-
-        lastDetailedError = `BC (${patchRes.status}): ${errText}`;
       }
     } catch (e: any) {
-      lastDetailedError = e.message;
+      if (!bestFailureResult) {
+        bestFailureResult = {
+          success: false,
+          entryNo: item.entryNo,
+          customFieldsUpdated: false,
+          dueDateUpdated: false,
+          error: e.message,
+        };
+      }
     }
   }
 
-  return {
+  return bestFailureResult || {
     success: false,
     entryNo: item.entryNo,
     customFieldsUpdated: false,
     dueDateUpdated: false,
     customKeysFound: collectedCustomKeys,
-    error: lastDetailedError || 'No se pudo actualizar el movimiento en Business Central.',
+    rawRecordSample: sampleRecordToReturn,
+    error: 'No se pudo actualizar el movimiento en Business Central. Ningún servicio web candidato respondió satisfactoriamente.',
   };
 }

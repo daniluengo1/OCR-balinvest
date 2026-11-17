@@ -23,6 +23,8 @@ export async function POST(req: NextRequest) {
       dueDateUpdated: boolean;
       serviceUsed?: string;
       customKeysFound?: string[];
+      rawRecordSample?: Record<string, any>;
+      verifiedValues?: Record<string, any>;
       error?: string;
     }> = [];
 
@@ -36,6 +38,8 @@ export async function POST(req: NextRequest) {
         dueDateUpdated: res.dueDateUpdated,
         serviceUsed: res.serviceUsed,
         customKeysFound: res.customKeysFound,
+        rawRecordSample: res.rawRecordSample,
+        verifiedValues: res.verifiedValues,
         error: res.error,
       });
     }
@@ -43,6 +47,8 @@ export async function POST(req: NextRequest) {
     const fullySuccessCount = results.filter(r => r.success && r.customFieldsUpdated).length;
     const partialCount = results.filter(r => r.dueDateUpdated && !r.customFieldsUpdated).length;
     const failCount = results.length - fullySuccessCount;
+    const sampleRecord = results.find(r => r.rawRecordSample)?.rawRecordSample;
+    const sampleCustomKeys = results.find(r => r.customKeysFound && r.customKeysFound.length > 0)?.customKeysFound || [];
 
     return NextResponse.json({
       success: fullySuccessCount === results.length,
@@ -51,6 +57,8 @@ export async function POST(req: NextRequest) {
       successCount: fullySuccessCount,
       partialCount,
       failCount,
+      rawRecordSample: sampleRecord,
+      customKeysFound: sampleCustomKeys,
       results,
     });
   } catch (err: any) {
