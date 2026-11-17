@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText } from 'lucide-react';
+import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText, Landmark } from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
 import { CompanyCombobox } from '@/components/CompanyCombobox';
 
@@ -14,6 +14,7 @@ export default function Sidebar() {
     { href: '/', label: 'Panel Principal', icon: LayoutDashboard },
     { href: '/ocr', label: 'OCR Facturas Compra', icon: FileScan },
     { href: '/ocr-ventas', label: 'OCR Facturas Venta', icon: ReceiptText },
+    { href: '/ordenes-pago', label: 'Órdenes de Pago (Confirming)', icon: Landmark },
     { href: '/audit', label: 'Registro de Actividad', icon: History },
     { href: '/settings', label: 'Conexión Business Central', icon: Settings },
   ];

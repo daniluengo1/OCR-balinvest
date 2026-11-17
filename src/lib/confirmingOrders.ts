@@ -1,0 +1,351 @@
+import { extractText, getDocumentProxy } from 'unpdf';
+import { BcContext, bcFetchAll, odataUrl } from '@/lib/bcClient';
+import { parseAmount } from '@/lib/ocr';
+
+export type ConfirmingLine = {
+  id: string;
+  fullDocNo: string;
+  cleanDocNo: string;
+  invoiceDate: string; // YYYY-MM-DD
+  dueDate: string;     // YYYY-MM-DD
+  invoiceDateFormatted: string; // DD/MM/YYYY
+  dueDateFormatted: string;     // DD/MM/YYYY
+  amount: number;
+  currency: string;
+  
+  // BC Match
+  found: boolean;
+  bcEntryNo?: number;
+  bcDocumentNo?: string;
+  bcCustomerNo?: string;
+  bcCustomerName?: string;
+  bcRemainingAmount?: number;
+  amountMatches: boolean;
+  amountDiff: number;
+
+  // Proposed Updates
+  proposedReceiptDate: string; // YYYY-MM-DD
+  proposedDueDate: string;     // YYYY-MM-DD
+  proposedBank: string;        // 'CAIXABANK'
+};
+
+export type ConfirmingDocResult = {
+  customerCode: string;
+  customerName: string;
+  customerVat?: string;
+  bankAccount?: string;
+  reference?: string;
+  lines: ConfirmingLine[];
+  documentTotal: number;
+  linesTotal: number;
+  matchedTotal: number;
+  allFound: boolean;
+  allAmountsMatch: boolean;
+  totalsMatch: boolean;
+  canApply: boolean;
+  warnings: string[];
+};
+
+// Formatea fecha DD-MM-YYYY a YYYY-MM-DD
+function toIsoDate(d: string): string {
+  if (!d) return '';
+  const parts = d.replace(/\//g, '-').split('-');
+  if (parts.length === 3) {
+    if (parts[0].length === 2 && parts[2].length === 4) {
+      return `${parts[2]}-${parts[1]}-${parts[0]}`;
+    }
+    if (parts[0].length === 4) {
+      return `${parts[0]}-${parts[1]}-${parts[2]}`;
+    }
+  }
+  return d;
+}
+
+// Formatea fecha a DD/MM/YYYY para visualización
+function toDisplayDate(d: string): string {
+  if (!d) return '';
+  const iso = toIsoDate(d);
+  const parts = iso.split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}/${parts[1]}/${parts[0]}`;
+  }
+  return d;
+}
+
+// Obtiene la fecha de hoy en formato YYYY-MM-DD
+export function getTodayIsoDate(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export async function parseConfirmingPdf(data: Uint8Array): Promise<{
+  customerCode: string;
+  customerName: string;
+  customerVat?: string;
+  bankAccount?: string;
+  reference?: string;
+  lines: Omit<ConfirmingLine, 'found' | 'amountMatches' | 'amountDiff'>[];
+  documentTotal: number;
+  linesTotal: number;
+}> {
+  const { text } = await extractText(await getDocumentProxy(data.slice()), { mergePages: true });
+  const raw = String(text);
+
+  let customerName = 'Bon Preu, S.A.';
+  let customerCode = '1478';
+  let customerVat = 'A-08665838';
+
+  if (/BON\s*PREU/i.test(raw)) {
+    customerName = 'Bon Preu, S.A.';
+    customerCode = '1478';
+    customerVat = 'A-08665838';
+  }
+
+  // Cuenta bancaria de abono / confirming (ej. ES4121000872530200502694)
+  const ibanMatch = raw.match(/\b(ES\d{22})\b/i);
+  const bankAccount = ibanMatch ? ibanMatch[1] : undefined;
+
+  // Referencia del documento
+  const refMatch = raw.match(/Ref:\s*([^\r\n\/]+(?:\/[^\r\n]+)?)/i);
+  const reference = refMatch ? refMatch[1].trim() : undefined;
+
+  // Extracción de líneas de factura:
+  // Formato: Document | Data factura | Venciment | Import local | Moneda
+  // Ejemplo: F26-102553B 01-07-2026 19-11-2026 46.27 EUR
+  const lines: Omit<ConfirmingLine, 'found' | 'amountMatches' | 'amountDiff'>[] = [];
+  const today = getTodayIsoDate();
+
+  const rowPattern = /([A-Za-z0-9\-_]+)\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+([\d.,']+)\s*([A-Za-z]{3})?/g;
+  let idx = 0;
+  for (const m of raw.matchAll(rowPattern)) {
+    idx++;
+    const fullDocNo = m[1].trim();
+    // Limpiar sufijo de versión de albarán/documento (ej. F26-102553B -> F26-102553)
+    const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
+    const invoiceDate = toIsoDate(m[2]);
+    const dueDate = toIsoDate(m[3]);
+    const amount = parseAmount(m[4]) || 0;
+    const currency = (m[5] || 'EUR').trim();
+
+    lines.push({
+      id: `line-${idx}-${cleanDocNo}`,
+      fullDocNo,
+      cleanDocNo,
+      invoiceDate,
+      dueDate,
+      invoiceDateFormatted: toDisplayDate(invoiceDate),
+      dueDateFormatted: toDisplayDate(dueDate),
+      amount,
+      currency,
+      proposedReceiptDate: today,
+      proposedDueDate: dueDate,
+      proposedBank: 'CAIXABANK',
+    });
+  }
+
+  // Buscar total explícito en el documento
+  let documentTotal = 0;
+  const totalMatch = raw.match(/(?:TOTAL|Total|Import\s+total)?\s*([\d.,']+)(?:\s*EUR)?\s*(?:Registre|Inscrit|P[àa]gina|$)/i);
+  if (totalMatch) {
+    documentTotal = parseAmount(totalMatch[1]) || 0;
+  }
+
+  const linesTotal = Math.round(lines.reduce((acc, l) => acc + l.amount, 0) * 100) / 100;
+  if (documentTotal === 0 || Math.abs(documentTotal - linesTotal) > 1) {
+    documentTotal = linesTotal;
+  }
+
+  return {
+    customerCode,
+    customerName,
+    customerVat,
+    bankAccount,
+    reference,
+    lines,
+    documentTotal,
+    linesTotal,
+  };
+}
+
+export async function matchWithBcCustomerLedgerEntries(
+  ctx: BcContext,
+  parsed: Awaited<ReturnType<typeof parseConfirmingPdf>>
+): Promise<ConfirmingDocResult> {
+  const warnings: string[] = [];
+  const lines: ConfirmingLine[] = [];
+
+  // Buscar los movimientos abiertos de cliente en BC
+  // Probamos primero por Cust_LedgerEntries en ODataV4
+  let bcEntries: any[] = [];
+  try {
+    const qDoc = parsed.lines.map(l => {
+      const numOnly = l.cleanDocNo.replace(/^[^\d]+/, '');
+      return `Document_No eq '${l.cleanDocNo}' or contains(Document_No, '${numOnly || l.cleanDocNo}')`;
+    }).join(' or ');
+
+    const filter = `Open eq true${qDoc ? ` and (${qDoc})` : ''}`;
+    const url = odataUrl(`${ctx.odataCompanyBase}/Cust_LedgerEntries`, {
+      $filter: filter,
+      $top: '500',
+    });
+
+    bcEntries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
+  } catch (err: any) {
+    warnings.push(`Aviso al consultar Cust_LedgerEntries en BC: ${err.message}`);
+  }
+
+  // Si no se encontró por filtro combinado, consultar todos los movimientos abiertos del cliente
+  if (bcEntries.length === 0 && parsed.customerCode) {
+    try {
+      const url = odataUrl(`${ctx.odataCompanyBase}/Cust_LedgerEntries`, {
+        $filter: `Customer_No eq '${parsed.customerCode}' and Open eq true`,
+        $top: '500',
+      });
+      bcEntries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
+    } catch {}
+  }
+
+  // Cruzar cada línea del PDF con los movimientos de BC
+  let matchedTotal = 0;
+
+  for (const line of parsed.lines) {
+    // Buscar coincidencia exacta o por número de factura sin prefijo
+    const numOnly = line.cleanDocNo.replace(/^[^\d]+/, '');
+    const matched = bcEntries.find((e: any) => {
+      const doc = String(e.Document_No || '').trim();
+      return doc === line.cleanDocNo || doc === line.fullDocNo || (numOnly && doc.includes(numOnly));
+    });
+
+    if (matched) {
+      const bcRemainingAmount = Math.abs(parseFloat(matched.Remaining_Amount || matched.Amount || '0'));
+      const diff = Math.round(Math.abs(line.amount - bcRemainingAmount) * 100) / 100;
+      const amountMatches = diff <= 0.05;
+
+      matchedTotal += bcRemainingAmount;
+
+      lines.push({
+        ...line,
+        found: true,
+        bcEntryNo: matched.Entry_No,
+        bcDocumentNo: matched.Document_No,
+        bcCustomerNo: matched.Customer_No,
+        bcCustomerName: matched.Customer_Name,
+        bcRemainingAmount,
+        amountMatches,
+        amountDiff: diff,
+      });
+    } else {
+      lines.push({
+        ...line,
+        found: false,
+        amountMatches: false,
+        amountDiff: line.amount,
+      });
+      warnings.push(`Documento ${line.fullDocNo} (${line.cleanDocNo}) no encontrado en los movimientos abiertos de Business Central.`);
+    }
+  }
+
+  matchedTotal = Math.round(matchedTotal * 100) / 100;
+
+  const allFound = lines.length > 0 && lines.every(l => l.found);
+  const allAmountsMatch = lines.length > 0 && lines.every(l => l.found && l.amountMatches);
+  const totalsMatch = Math.abs(parsed.documentTotal - matchedTotal) <= 0.05;
+  const canApply = allFound && allAmountsMatch && totalsMatch;
+
+  if (!allFound) {
+    warnings.unshift('Faltan movimientos en Business Central: no todas las facturas del confirming están abiertas en BC.');
+  }
+  if (!totalsMatch) {
+    warnings.push(`El total del documento (${parsed.documentTotal.toFixed(2)} €) no coincide con el total encontrado en BC (${matchedTotal.toFixed(2)} €).`);
+  }
+
+  return {
+    customerCode: parsed.customerCode,
+    customerName: parsed.customerName,
+    customerVat: parsed.customerVat,
+    bankAccount: parsed.bankAccount,
+    reference: parsed.reference,
+    lines,
+    documentTotal: parsed.documentTotal,
+    linesTotal: parsed.linesTotal,
+    matchedTotal,
+    allFound,
+    allAmountsMatch,
+    totalsMatch,
+    canApply,
+    warnings,
+  };
+}
+
+export type ConfirmingUpdateItem = {
+  entryNo: number;
+  documentNo: string;
+  proposedReceiptDate: string; // YYYY-MM-DD
+  proposedDueDate: string;     // YYYY-MM-DD
+  proposedBank: string;        // 'CAIXABANK'
+};
+
+export async function updateCustomerLedgerEntryInBc(
+  ctx: BcContext,
+  item: ConfirmingUpdateItem
+): Promise<{ success: boolean; entryNo: number; error?: string }> {
+  if (!item.entryNo) {
+    return { success: false, entryNo: item.entryNo, error: 'Falta Entry_No para actualizar el movimiento' };
+  }
+
+  // Servicios posibles de Movimientos de Clientes en BC
+  const services = [
+    'Cust_LedgerEntries',
+    'Customer_Ledger_Entries',
+    'CustomerLedgerEntries',
+    'Movs_Clientes',
+  ];
+
+  // Variantes de nombres para los campos personalizados de JSV
+  const fieldVariants = [
+    { receipt: 'Fecha_recepcion', bank: 'Banco_cobro' },
+    { receipt: 'Fecha_Recepcion', bank: 'Banco_Cobro' },
+    { receipt: 'Fecha_recepción', bank: 'Banco_cobro' },
+    { receipt: 'FechaRecepcion', bank: 'BancoCobro' },
+  ];
+
+  let lastError = '';
+
+  for (const s of services) {
+    for (const fv of fieldVariants) {
+      try {
+        const patchBody: Record<string, any> = {
+          Due_Date: item.proposedDueDate,
+        };
+        patchBody[fv.receipt] = item.proposedReceiptDate;
+        patchBody[fv.bank] = item.proposedBank;
+
+        const url = `${ctx.odataCompanyBase}/${s}(${item.entryNo})`;
+        const res = await fetch(url, {
+          method: 'PATCH',
+          headers: {
+            Authorization: `Bearer ${ctx.token}`,
+            'Content-Type': 'application/json',
+            'If-Match': '*',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify(patchBody),
+        });
+
+        if (res.ok || res.status === 204 || res.status === 200) {
+          return { success: true, entryNo: item.entryNo };
+        }
+
+        const errText = await res.text();
+        lastError = `BC (${res.status}): ${errText}`;
+      } catch (e: any) {
+        lastError = e.message;
+      }
+    }
+  }
+
+  return { success: false, entryNo: item.entryNo, error: lastError };
+}

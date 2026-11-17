@@ -123,8 +123,9 @@ export async function pdfText(data: Uint8Array): Promise<string> {
   const { text } = await extractText(await getDocumentProxy(data.slice()), { mergePages: true });
   let t = String(text).replace(/[ \t]+/g, ' ').trim();
   // Separar números decimales pegados sin espacio por maquetación de columnas PDF (ej. 36,9621,00176,00 -> 36,96 21,00 176,00)
-  t = t.replace(/(\d+,\d{2})(?=\d)/g, '$1 ');
-  t = t.replace(/(\d+\.\d{2})(?=\d)/g, '$1 ');
+  // IMPORTANTE: Solo separar si van seguidos de otro número decimal completo, nunca partir números con separador de miles (ej. 30.000,00)
+  t = t.replace(/(\d+,\d{2})(?=\d{1,3},\d{2})/g, '$1 ');
+  t = t.replace(/(\d+\.\d{2})(?=\d{1,3}\.\d{2})/g, '$1 ');
   return t;
 }
 
@@ -1333,6 +1334,23 @@ export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
     }
   }
 
+  // Patrón 2b: Formato Base [EUR] [Rate]% [VAT] [Total] (ej. "30.000,00 EUR 21% 6.300,00 36.300,00 EUR" o "TOTAL 30.000,00 EUR 21% 6.300,00 36.300,00 EUR")
+  if (breakdowns.length === 0) {
+    const re2b = /(?:TOTAL\s+)?([\d.,']+)\s*(?:EUR|€)?\s+(\d{1,2}(?:[.,]\d+)?)\s*%\s+([\d.,']+)(?:\s+([\d.,']+))?/gi;
+    for (const m of t.matchAll(re2b)) {
+      const base = parseAmount(m[1]);
+      const rate = parseFloat(m[2].replace(',', '.'));
+      const vat = parseAmount(m[3]);
+      if (base != null && vat != null && rate > 0) {
+        const expectedVat = Math.round(base * (rate / 100) * 100) / 100;
+        if (Math.abs(expectedVat - vat) <= 0.05) {
+          breakdowns.push({ rate, base, vat });
+          break;
+        }
+      }
+    }
+  }
+
   // Patrón 3: 3 importes consecutivos en una línea donde uno es cuota/base de un tipo de IVA estándar (ej. "36,96 21,00 176,00")
   if (breakdowns.length === 0) {
     const lines = t.split('\n').map(l => l.trim()).filter(Boolean);
@@ -1430,6 +1448,13 @@ export function totals(t: string) {
   let total: number | null = null;
   let net: number | null = null;
   let vat: number | null = null;
+
+  // Si hay desglose de impuestos detectado (ej. 30.000,00 EUR 21% 6.300,00 36.300,00 EUR), inicializar base y cuota
+  if (taxBreakdown.length > 0 && sumBreakdownBase != null && sumBreakdownVat != null) {
+    net = sumBreakdownBase;
+    vat = sumBreakdownVat;
+    total = Math.round((sumBreakdownBase + sumBreakdownVat) * 100) / 100;
+  }
 
   // 0. Línea de resumen de 3 importes (Amazon / SAP: "Total -EUR 2.54 EUR 0.00 -EUR 2.54" o "Gesamtsumme -EUR 1176.36 -EUR 247.04 -EUR 1423.40")
   const sum3Match = t.match(/(?:(?:total|gesamtsumme|summe)\s+)([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)\s+([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)\s+([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)/i);
@@ -2920,7 +2945,33 @@ async function enrichLinesWithBcItems(
     });
   }
 
-  // Patrón 2: Formato estándar español: Código corto + Descripción + Cantidad + Precio + Total (ej. "01 M.O.Oficial de 1ª 4,00 44,00 176,00")
+  // Patrón 2: Formato estándar español: Código corto + Descripción + Cantidad + Precio + Total (ej. "01 M.O.Oficial de 1ª 4,00 44,00 176,00" o "SPONSOR PATROCINIO DAKAR CLASSIC RALLY 2027 1,0 30.000,00 EUR 30.000,00 EUR")
+  if (extractedLines.length === 0) {
+    const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
+    const lineEndRe = /^\s*([A-Za-z0-9\-_]{1,10})\s+([^\n]+?)\s+(\d+(?:[.,]\d+)?)\s+([\d.,']+)(?:\s*(?:EUR|€))?\s+([\d.,']+)(?:\s*(?:EUR|€))?\s*$/i;
+    for (const l of lines) {
+      const m = l.match(lineEndRe);
+      if (m) {
+        const code = m[1].trim();
+        const desc = m[2].trim();
+        const qty = parseAmount(m[3]);
+        const price = parseAmount(m[4]);
+        const tot = parseAmount(m[5]);
+        if (qty != null && price != null && tot != null) {
+          if (Math.abs(Math.round(qty * price * 100) - Math.round(tot * 100)) <= 5 || Math.abs(price - tot) <= 0.05) {
+            extractedLines.push({
+              code,
+              description: desc,
+              quantity: qty,
+              unitCost: price,
+              total: tot,
+            });
+          }
+        }
+      }
+    }
+  }
+
   if (extractedLines.length === 0) {
     const p2 = /(?:^|\n)\s*([A-Za-z0-9\-_]{1,10})\s+([A-Za-zÁÉÍÓÚÀÈÒÑçÇ·\d\s\.\,\-\/\+\*\@\(\)\'\`\ª\º]{3,60}?)\s+(\d+(?:[.,]\d+)?)\s+([\d.,']+)\s+([\d.,']+)(?=\s|$|\n)/gi;
     for (const m of text.matchAll(p2)) {
