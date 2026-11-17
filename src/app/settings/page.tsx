@@ -43,11 +43,31 @@ export default function SettingsPage() {
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
 
   useEffect(() => {
+    // 1. Carga inmediata de localStorage y cookies para evitar reseteos tras actualizar la página
+    try {
+      const stored = localStorage.getItem('enable_ordenes_pago');
+      if (stored !== null) {
+        setEnableOrdenesPago(stored === 'true');
+      } else {
+        const match = document.cookie.match(/(?:^|;\s*)enable_ordenes_pago=([^;]*)/);
+        if (match) {
+          setEnableOrdenesPago(match[1] === 'true');
+        }
+      }
+    } catch {}
+
+    // 2. Sincronizar con el servidor
     fetch('/api/settings/modules')
       .then(res => res.json())
       .then(data => {
-        if (data.ok) {
-          setEnableOrdenesPago(Boolean(data.enableOrdenesPago));
+        if (data.ok && typeof data.enableOrdenesPago === 'boolean') {
+          const localStored = localStorage.getItem('enable_ordenes_pago');
+          if (data.enableOrdenesPago || localStored === null) {
+            setEnableOrdenesPago(data.enableOrdenesPago);
+            try {
+              localStorage.setItem('enable_ordenes_pago', String(data.enableOrdenesPago));
+            } catch {}
+          }
         }
       })
       .catch(() => {});
@@ -57,6 +77,7 @@ export default function SettingsPage() {
     setEnableOrdenesPago(checked);
     try {
       localStorage.setItem('enable_ordenes_pago', String(checked));
+      document.cookie = `enable_ordenes_pago=${checked}; path=/; max-age=${365 * 24 * 60 * 60}; SameSite=Lax`;
       window.dispatchEvent(new CustomEvent('settings:modules_updated', { detail: { enableOrdenesPago: checked } }));
       
       const res = await fetch('/api/settings/modules', {

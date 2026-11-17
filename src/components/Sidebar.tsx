@@ -18,6 +18,11 @@ export default function Sidebar() {
       const stored = localStorage.getItem('enable_ordenes_pago');
       if (stored !== null) {
         setEnableOrdenesPago(stored === 'true');
+      } else {
+        const match = document.cookie.match(/(?:^|;\s*)enable_ordenes_pago=([^;]*)/);
+        if (match) {
+          setEnableOrdenesPago(match[1] === 'true');
+        }
       }
     } catch {}
 
@@ -25,10 +30,13 @@ export default function Sidebar() {
       .then(res => res.json())
       .then(data => {
         if (data.ok && typeof data.enableOrdenesPago === 'boolean') {
-          setEnableOrdenesPago(data.enableOrdenesPago);
-          try {
-            localStorage.setItem('enable_ordenes_pago', String(data.enableOrdenesPago));
-          } catch {}
+          const localStored = localStorage.getItem('enable_ordenes_pago');
+          if (data.enableOrdenesPago || localStored === null) {
+            setEnableOrdenesPago(data.enableOrdenesPago);
+            try {
+              localStorage.setItem('enable_ordenes_pago', String(data.enableOrdenesPago));
+            } catch {}
+          }
         }
       })
       .catch(() => {});
