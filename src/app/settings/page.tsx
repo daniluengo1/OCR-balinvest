@@ -11,6 +11,7 @@ import {
   ChevronDown,
   ChevronUp,
   ShieldCheck,
+  Landmark,
   Calendar,
   CalendarCheck,
   Clock,
@@ -39,6 +40,39 @@ export default function SettingsPage() {
   // Política de fecha de registro (Posting Date)
   const [postingPolicy, setPostingPolicy] = useState<'auto' | 'today' | 'document'>('auto');
   const [customPostingFrom, setCustomPostingFrom] = useState<string>('');
+  const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
+
+  useEffect(() => {
+    fetch('/api/settings/modules')
+      .then(res => res.json())
+      .then(data => {
+        if (data.ok) {
+          setEnableOrdenesPago(Boolean(data.enableOrdenesPago));
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleToggleOrdenesPago = async (checked: boolean) => {
+    setEnableOrdenesPago(checked);
+    try {
+      localStorage.setItem('enable_ordenes_pago', String(checked));
+      window.dispatchEvent(new CustomEvent('settings:modules_updated', { detail: { enableOrdenesPago: checked } }));
+      
+      const res = await fetch('/api/settings/modules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enableOrdenesPago: checked }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setSavedNotice(checked ? 'Módulo de Órdenes de Pago activado' : 'Módulo de Órdenes de Pago ocultado');
+        setTimeout(() => setSavedNotice(null), 3000);
+      }
+    } catch (err: any) {
+      console.error('Error guardando configuración de módulos:', err);
+    }
+  };
   const [postingLimits, setPostingLimits] = useState<any>(null);
   const [postingLoading, setPostingLoading] = useState<boolean>(true);
   const [postingSaving, setPostingSaving] = useState<boolean>(false);
@@ -573,6 +607,48 @@ export default function SettingsPage() {
             </div>
             <div className="mt-3 pt-2.5 border-t border-gray-100 text-[11px] text-gray-500">
               Puede provocar errores de registro en BC si el periodo no está abierto.
+            </div>
+          </div>
+        </div>
+
+        {/* Módulos y Funcionalidades Opcionales */}
+        <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm space-y-4">
+          <div className="flex items-center justify-between border-b border-gray-100 pb-3">
+            <div>
+              <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
+                <Landmark size={18} className="text-indigo-600" />
+                Módulos y Funcionalidades Adicionales
+              </h2>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Activa o desactiva módulos especializados para adaptarlos a las necesidades de cada cliente o instalación de Vercel.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-start justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl">
+            <div className="pr-4">
+              <label htmlFor="toggle-ordenes-pago" className="text-sm font-bold text-gray-900 flex items-center gap-2 cursor-pointer">
+                <span>Importador de Órdenes de Pago (Confirming Clientes)</span>
+                <span className="text-[10px] bg-indigo-50 text-indigo-700 font-semibold px-2 py-0.5 rounded border border-indigo-200">
+                  JSV
+                </span>
+              </label>
+              <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+                Permite importar ficheros PDF de confirming de clientes (ej. Bon Preu) y cruzar automáticamente los movimientos en Movs. Clientes (Customer Ledger Entries), rellenando la Fecha de Recepción, Fecha de Vencimiento y Banco de Cobro.
+              </p>
+              <p className="text-[11px] text-gray-400 mt-1">
+                Si está desactivado, esta opción se oculta automáticamente del menú lateral para que no la vean los clientes que no la utilicen.
+              </p>
+            </div>
+
+            <div className="flex items-center pt-1">
+              <input
+                id="toggle-ordenes-pago"
+                type="checkbox"
+                checked={enableOrdenesPago}
+                onChange={(e) => handleToggleOrdenesPago(e.target.checked)}
+                className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
+              />
             </div>
           </div>
         </div>

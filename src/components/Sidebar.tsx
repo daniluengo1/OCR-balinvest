@@ -6,15 +6,51 @@ import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, 
 import { useCompany } from '@/contexts/CompanyContext';
 import { CompanyCombobox } from '@/components/CompanyCombobox';
 
+import { useState, useEffect } from 'react';
+
 export default function Sidebar() {
   const pathname = usePathname();
   const { companies, selectedCompany, setSelectedCompany, isLoading } = useCompany();
+  const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      const stored = localStorage.getItem('enable_ordenes_pago');
+      if (stored !== null) {
+        setEnableOrdenesPago(stored === 'true');
+      }
+    } catch {}
+
+    fetch('/api/settings/modules')
+      .then(res => res.json())
+      .then(data => {
+        if (data.ok && typeof data.enableOrdenesPago === 'boolean') {
+          setEnableOrdenesPago(data.enableOrdenesPago);
+          try {
+            localStorage.setItem('enable_ordenes_pago', String(data.enableOrdenesPago));
+          } catch {}
+        }
+      })
+      .catch(() => {});
+
+    const handleModulesUpdated = (e: any) => {
+      if (typeof e.detail?.enableOrdenesPago === 'boolean') {
+        setEnableOrdenesPago(e.detail.enableOrdenesPago);
+      } else {
+        const stored = localStorage.getItem('enable_ordenes_pago');
+        if (stored !== null) setEnableOrdenesPago(stored === 'true');
+      }
+    };
+
+    window.addEventListener('settings:modules_updated', handleModulesUpdated);
+    return () => window.removeEventListener('settings:modules_updated', handleModulesUpdated);
+  }, []);
 
   const menuItems = [
     { href: '/', label: 'Panel Principal', icon: LayoutDashboard },
     { href: '/ocr', label: 'OCR Facturas Compra', icon: FileScan },
     { href: '/ocr-ventas', label: 'OCR Facturas Venta', icon: ReceiptText },
-    { href: '/ordenes-pago', label: 'Órdenes de Pago (Confirming)', icon: Landmark },
+    ...(enableOrdenesPago ? [{ href: '/ordenes-pago', label: 'Órdenes de Pago (Confirming)', icon: Landmark }] : []),
     { href: '/audit', label: 'Registro de Actividad', icon: History },
     { href: '/settings', label: 'Conexión Business Central', icon: Settings },
   ];
