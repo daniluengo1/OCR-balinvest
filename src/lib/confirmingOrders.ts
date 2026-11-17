@@ -307,24 +307,59 @@ export type ConfirmingUpdateItem = {
   proposedBank: string;        // 'CAIXABANK'
 };
 
+const STANDARD_PAGE25_KEYS = new Set([
+  'Entry_No', 'Posting_Date', 'Document_Type', 'Document_No', 'Customer_No',
+  'Customer_Name', 'Description', 'Currency_Code', 'Original_Amount', 'Amount',
+  'Remaining_Amount', 'Due_Date', 'Pmt_Discount_Date', 'Payment_Method_Code',
+  'Open', 'On_Hold', 'Global_Dimension_1_Code', 'Global_Dimension_2_Code',
+  'Salesperson_Code', 'User_ID', 'Source_Code', 'Reason_Code', 'External_Document_No',
+  'Transaction_No', 'Debit_Amount', 'Credit_Amount', 'Amount_LCY', 'Debit_Amount_LCY',
+  'Credit_Amount_LCY', 'Remaining_Amt_LCY', 'Original_Amt_LCY', 'Dimension_Set_ID',
+  'IC_Partner_Code', 'Document_Date', 'Pmt_Disc_Tolerance_Date', 'Max_Payment_Tolerance',
+  'Accepted_Payment_Tolerance', 'Accepted_Pmt_Disc_Tolerance', 'Amount_to_Apply',
+  'Applying_Entry', 'Reversed', 'Reversed_by_Entry_No', 'Reversed_Entry_No',
+  'Exported_to_Payment_File', 'Direct_Debit_Mandate_ID', 'Message_to_Recipient',
+  'Payment_Reference'
+]);
+
 export async function updateCustomerLedgerEntryInBc(
   ctx: BcContext,
   item: ConfirmingUpdateItem
-): Promise<{ success: boolean; entryNo: number; error?: string }> {
+): Promise<{
+  success: boolean;
+  entryNo: number;
+  error?: string;
+  customFieldsUpdated: boolean;
+  dueDateUpdated: boolean;
+  serviceUsed?: string;
+  customKeysFound?: string[];
+  detectedFields?: {
+    dueDateKey?: string;
+    receiptDateKey?: string;
+    bankKey?: string;
+  };
+}> {
   if (!item.entryNo) {
-    return { success: false, entryNo: item.entryNo, error: 'Falta Entry_No para actualizar el movimiento' };
+    return {
+      success: false,
+      entryNo: item.entryNo,
+      error: 'Falta Entry_No para actualizar el movimiento',
+      customFieldsUpdated: false,
+      dueDateUpdated: false,
+    };
   }
 
-  // Lista base de servicios candidatos para Movimientos de Clientes (Page 25 / Page 83)
+  // Lista de servicios candidatos (Page 25 / Page 83)
   const candidateServices = [
+    'Customer_ledger_entries',
     'Customer_Ledger_Entries',
+    'Movs_clientes',
+    'Movs_Clientes',
     'CustLedgerEntriesPage',
     'CustomerLedgerEntries',
-    'Cust_Entry_Edit',
-    'CustEntryEdit',
-    'Movs_Clientes',
     'MovsClientes',
-    'Movimientos_Clientes',
+    'Movs_clientes_Excel',
+    'Cust_Entry_Edit',
     'Cust_Ledger_Entries',
     'Cust_LedgerEntries',
   ];
@@ -342,7 +377,6 @@ export async function updateCustomerLedgerEntryInBc(
       const matched = services
         .map(s => s.name)
         .filter(name => /cust|ledger|mov|client|entry|confirm|orden/i.test(name));
-      // Priorizar los que NO sean 'Cust_LedgerEntries' (que es la Query de solo lectura)
       discoveredServices = matched.filter(n => n !== 'Cust_LedgerEntries');
     }
   } catch {}
@@ -351,10 +385,11 @@ export async function updateCustomerLedgerEntryInBc(
 
   let detectedQueryOnly = false;
   let lastDetailedError = '';
+  let collectedCustomKeys: string[] = [];
 
   for (const s of servicesToTry) {
     try {
-      // 2. Probar consultar el registro en este servicio para comprobar si existe y analizar sus campos
+      // 2. Consultar el registro en este servicio para comprobar si existe y analizar sus campos
       const testUrl = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
         $filter: `Entry_No eq ${item.entryNo}`,
         $top: '1',
@@ -377,26 +412,43 @@ export async function updateCustomerLedgerEntryInBc(
         continue;
       }
 
-      // 3. Detectar dinámicamente los nombres de campos en este servicio
+      // 3. Detectar nombres de campos y listar campos personalizados
       const recordKeys = Object.keys(record);
+      const customKeysFound = recordKeys.filter(k => !k.startsWith('@') && !STANDARD_PAGE25_KEYS.has(k));
+      collectedCustomKeys = customKeysFound;
 
+      // Buscar campo de vencimiento
       const dueDateKey = recordKeys.find(k => /^(Due_Date|DueDate|Fecha_Vencimiento|FechaVencimiento)$/i.test(k)) || 'Due_Date';
-      const receiptDateKey = recordKeys.find(k => /recep/i.test(k)) || 'Fecha_recepcion';
-      const bankKey = recordKeys.find(k => /(banco|bank)/i.test(k)) || 'Banco_cobro';
 
+      // Buscar campo de recepción (con todas las variantes posibles y encoding de acentos de BC)
+      const receiptDateKey = recordKeys.find(k => /recep/i.test(k))
+        || recordKeys.find(k => /fecha.*(?:conf|pago|doc|ent)/i.test(k))
+        || recordKeys.find(k => /jsv.*fecha/i.test(k));
+
+      // Buscar campo de banco
+      const bankKey = recordKeys.find(k => /(banco|bank)/i.test(k))
+        || recordKeys.find(k => /(cobro|entidad|remesa)/i.test(k))
+        || recordKeys.find(k => /jsv.*banco/i.test(k));
+
+      // Preparar payload de actualización con todos los campos detectados
       const patchBody: Record<string, any> = {
         [dueDateKey]: item.proposedDueDate,
       };
-      if (item.proposedReceiptDate) {
-        patchBody[receiptDateKey] = item.proposedReceiptDate;
+
+      // Si no se encontró clave explícita para recepción o banco, probar con los nombres estándar
+      const effectiveReceiptKey = receiptDateKey || (recordKeys.includes('Fecha_recepci_x00F3_n') ? 'Fecha_recepci_x00F3_n' : (recordKeys.includes('Fecha_recepcion') ? 'Fecha_recepcion' : null));
+      const effectiveBankKey = bankKey || (recordKeys.includes('Banco_cobro') ? 'Banco_cobro' : (recordKeys.includes('BancoCobro') ? 'BancoCobro' : null));
+
+      if (effectiveReceiptKey && item.proposedReceiptDate) {
+        patchBody[effectiveReceiptKey] = item.proposedReceiptDate;
       }
-      if (item.proposedBank) {
-        patchBody[bankKey] = item.proposedBank;
+      if (effectiveBankKey && item.proposedBank) {
+        patchBody[effectiveBankKey] = item.proposedBank;
       }
 
       const etag = record['@odata.etag'] || '*';
 
-      // 4. Probar los formatos de llamada PATCH de ODataV4
+      // Probar URLs de PATCH
       const patchUrls: string[] = [];
       if (record['@odata.editLink']) {
         const editLink = String(record['@odata.editLink']);
@@ -412,6 +464,7 @@ export async function updateCustomerLedgerEntryInBc(
       const uniquePatchUrls = Array.from(new Set(patchUrls));
 
       for (const patchUrl of uniquePatchUrls) {
+        // Intento 1: Enviar payload completo con fechas y banco
         const patchRes = await fetch(patchUrl, {
           method: 'PATCH',
           headers: {
@@ -424,39 +477,30 @@ export async function updateCustomerLedgerEntryInBc(
         });
 
         if (patchRes.ok || patchRes.status === 204 || patchRes.status === 200) {
-          return { success: true, entryNo: item.entryNo };
+          const hasCustom = Boolean(effectiveReceiptKey && effectiveBankKey);
+          return {
+            success: hasCustom,
+            entryNo: item.entryNo,
+            customFieldsUpdated: hasCustom,
+            dueDateUpdated: true,
+            serviceUsed: s,
+            customKeysFound,
+            detectedFields: {
+              dueDateKey,
+              receiptDateKey: effectiveReceiptKey || undefined,
+              bankKey: effectiveBankKey || undefined,
+            },
+            error: !hasCustom
+              ? `Se actualizó la Fecha de Vencimiento (${item.proposedDueDate}), pero no se encontraron los campos 'Fecha recepción' y 'Banco cobro' en la página de Business Central. Campos personalizados en esta página: ${customKeysFound.length ? customKeysFound.join(', ') : 'Ninguno'}.`
+              : undefined,
+          };
         }
 
         const errText = await patchRes.text().catch(() => '');
 
-        // Detectar error de permisos (403 o mensaje de permissions)
-        if (
-          patchRes.status === 403 ||
-          /permission|permiso|no tiene permiso|does not have.*permission/i.test(errText)
-        ) {
-          return {
-            success: false,
-            entryNo: item.entryNo,
-            error: `Permiso denegado en BC (${patchRes.status}): La aplicación API no tiene permisos de modificación sobre la tabla de Movimientos de cliente (TableData 21) o los campos de JSV. En BC, ve a 'Aplicaciones de Microsoft Entra', abre tu app y asígnale el conjunto de permisos 'SUPER' o el de la extensión de JSV. Detalle: ${errText}`,
-          };
-        }
-
-        // Detectar si la página tiene Editable = No
-        if (
-          patchRes.status === 400 &&
-          /editable|not editable|no es editable/i.test(errText)
-        ) {
-          lastDetailedError = `La página '${s}' tiene la propiedad 'Editable = No' en Business Central. Para permitir la edición, se debe publicar en Servicios Web la Page 83 (Cust. Entry-Edit / Edición movs. clientes) o una Page con edición activada. Detalle: ${errText}`;
-          break;
-        }
-
-        // Detectar Query de solo lectura
-        if (patchRes.status === 501 || errText.includes('does not support modifying data')) {
-          detectedQueryOnly = true;
-          lastDetailedError = `El servicio '${s}' es una Query (consulta) de solo lectura en Business Central. Para habilitar la modificación, publica en 'Servicios Web' de BC la Page 25 o Page 83 con el nombre 'Customer_Ledger_Entries'.`;
-          break;
-        } else if (patchRes.status === 400 && errText.includes('does not exist on type')) {
-          // Si alguno de los campos personalizados no existe en esta entidad, intentar actualizar sólo la fecha de vencimiento
+        // Detectar si el error fue que alguno de los campos no existe
+        if (patchRes.status === 400 && errText.includes('does not exist on type')) {
+          // Intentar actualizar sólo Due_Date para confirmar si la página es editable
           const fallbackBody = { [dueDateKey]: item.proposedDueDate };
           const fallbackRes = await fetch(patchUrl, {
             method: 'PATCH',
@@ -469,28 +513,47 @@ export async function updateCustomerLedgerEntryInBc(
             body: JSON.stringify(fallbackBody),
           });
 
-          if (fallbackRes.ok || fallbackRes.status === 204 || fallbackRes.status === 200) {
-            return {
-              success: true,
-              entryNo: item.entryNo,
-              error: `Se actualizó la Fecha de Vencimiento (${item.proposedDueDate}), pero los campos personalizados '${receiptDateKey}' y '${bankKey}' no están publicados en el servicio '${s}' de Business Central.`,
-            };
-          }
-          lastDetailedError = `BC (${patchRes.status}): ${errText}`;
-        } else {
-          lastDetailedError = `BC (${patchRes.status}): ${errText}`;
+          const fallbackOk = fallbackRes.ok || fallbackRes.status === 204 || fallbackRes.status === 200;
+          return {
+            success: false,
+            entryNo: item.entryNo,
+            customFieldsUpdated: false,
+            dueDateUpdated: fallbackOk,
+            serviceUsed: s,
+            customKeysFound,
+            error: `Business Central no tiene los campos de Fecha recepción o Banco cobro en '${s}'. BC respondió: ${errText}. Campos detectados en esta página: ${customKeysFound.length ? customKeysFound.join(', ') : 'Ningún campo personalizado en esta Page 25'}.`,
+          };
         }
+
+        if (patchRes.status === 403 || /permission|permiso/i.test(errText)) {
+          return {
+            success: false,
+            entryNo: item.entryNo,
+            customFieldsUpdated: false,
+            dueDateUpdated: false,
+            error: `Permiso denegado en BC (${patchRes.status}): ${errText}`,
+          };
+        }
+
+        if (patchRes.status === 501 || errText.includes('does not support modifying data')) {
+          detectedQueryOnly = true;
+          lastDetailedError = `El servicio '${s}' es una Query de solo lectura.`;
+          break;
+        }
+
+        lastDetailedError = `BC (${patchRes.status}): ${errText}`;
       }
     } catch (e: any) {
       lastDetailedError = e.message;
     }
   }
 
-  if (detectedQueryOnly && !lastDetailedError.includes('publica')) {
-    lastDetailedError = "El servicio 'Cust_LedgerEntries' de Business Central es una Query de solo lectura. Para actualizar estos campos, publica la Page 25 o Page 83 en 'Servicios Web' de BC con el nombre 'Customer_Ledger_Entries'.";
-  } else if (!lastDetailedError) {
-    lastDetailedError = "No se encontró ningún servicio web editable para Movimientos de Clientes en Business Central. Es necesario dar de alta la Page 25 en 'Servicios Web' de BC con el nombre 'Customer_Ledger_Entries'.";
-  }
-
-  return { success: false, entryNo: item.entryNo, error: lastDetailedError };
+  return {
+    success: false,
+    entryNo: item.entryNo,
+    customFieldsUpdated: false,
+    dueDateUpdated: false,
+    customKeysFound: collectedCustomKeys,
+    error: lastDetailedError || 'No se pudo actualizar el movimiento en Business Central.',
+  };
 }

@@ -30,10 +30,21 @@ export default function OrdenesPagoPage() {
   const [applying, setApplying] = useState(false);
   const [applyResult, setApplyResult] = useState<{
     success: boolean;
+    allCustomFieldsUpdated?: boolean;
     total: number;
     successCount: number;
+    partialCount?: number;
     failCount: number;
-    results: Array<{ entryNo: number; documentNo: string; success: boolean; error?: string }>;
+    results: Array<{
+      entryNo: number;
+      documentNo: string;
+      success: boolean;
+      customFieldsUpdated?: boolean;
+      dueDateUpdated?: boolean;
+      serviceUsed?: string;
+      customKeysFound?: string[];
+      error?: string;
+    }>;
   } | null>(null);
 
   const handleFileUpload = async (selectedFile: File) => {
@@ -251,33 +262,35 @@ export default function OrdenesPagoPage() {
         {applyResult && (
           <div className="space-y-4">
             <div className={`rounded-xl border p-4 shadow-sm flex items-start gap-3 text-sm ${
-              applyResult.success
+              applyResult.allCustomFieldsUpdated
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
-                : applyResult.successCount > 0
-                ? 'bg-amber-50 border-amber-200 text-amber-900'
-                : 'bg-amber-50 border-amber-300 text-amber-950'
+                : applyResult.partialCount && applyResult.partialCount > 0
+                ? 'bg-amber-50 border-amber-300 text-amber-950'
+                : 'bg-red-50 border-red-200 text-red-900'
             }`}>
-              {applyResult.success ? (
+              {applyResult.allCustomFieldsUpdated ? (
                 <CheckCircle2 size={20} className="text-emerald-600 flex-shrink-0 mt-0.5" />
               ) : (
                 <AlertTriangle size={20} className="text-amber-600 flex-shrink-0 mt-0.5" />
               )}
               <div className="flex-1">
                 <p className="font-bold text-base">
-                  {applyResult.success
+                  {applyResult.allCustomFieldsUpdated
                     ? `¡Todos los movimientos (${applyResult.total}) se han actualizado con éxito en Business Central!`
-                    : `Se actualizaron ${applyResult.successCount} de ${applyResult.total} movimientos`}
+                    : applyResult.partialCount && applyResult.partialCount > 0
+                    ? `Atención: Se actualizó la Fecha de Vencimiento, pero los campos 'Fecha recepción' y 'Banco cobro' no se pudieron guardar en Business Central.`
+                    : `No se pudieron actualizar los movimientos en Business Central`}
                 </p>
                 <p className="text-xs mt-1">
-                  {applyResult.success
-                    ? 'Se han actualizado correctamente los campos Fecha recepción, Fecha vencimiento y Banco cobro en Business Central.'
-                    : 'Business Central rechazó la modificación de los movimientos porque el servicio actual es de solo lectura o faltan campos publicados.'}
+                  {applyResult.allCustomFieldsUpdated
+                    ? 'Se han guardado correctamente la Fecha de recepción, Fecha de vencimiento y Banco de cobro en BC.'
+                    : 'Revisa el diagnóstico de campos y respuesta de Business Central a continuación.'}
                 </p>
               </div>
             </div>
 
-            {/* Panel de diagnóstico y solución en Business Central si falló algún movimiento */}
-            {applyResult.failCount > 0 && (
+            {/* Panel de diagnóstico de campos si falló la actualización personalizada */}
+            {!applyResult.allCustomFieldsUpdated && (
               <div className="bg-white border border-amber-300 rounded-xl p-5 shadow-sm text-gray-800 space-y-4">
                 <div className="flex items-start gap-3 border-b border-amber-100 pb-3">
                   <div className="w-9 h-9 rounded-lg bg-amber-100 text-amber-800 flex items-center justify-center flex-shrink-0">
@@ -285,44 +298,44 @@ export default function OrdenesPagoPage() {
                   </div>
                   <div>
                     <h3 className="font-bold text-sm text-gray-900">
-                      ¿Por qué Business Central no incorpora estos datos?
+                      Diagnóstico de campos en Business Central
                     </h3>
                     <p className="text-xs text-gray-600 mt-1 leading-relaxed">
-                      El servicio estándar <code className="bg-gray-100 px-1.5 py-0.5 rounded font-mono text-gray-800">Cust_LedgerEntries</code> de Microsoft Dynamics es una <strong>consulta (Query) nativa de solo lectura</strong> y además no contiene los campos personalizados de JSV (<code className="font-mono text-indigo-700">Fecha recepción</code> y <code className="font-mono text-indigo-700">Banco cobro</code>).
+                      Servicio Web consultado: <code className="bg-gray-100 px-1.5 py-0.5 rounded font-mono font-bold text-indigo-700">{applyResult.results[0]?.serviceUsed || 'Customer_ledger_entries'}</code>
                     </p>
                   </div>
                 </div>
 
-                <div className="bg-amber-50/70 border border-amber-200 rounded-lg p-4 space-y-2.5 text-xs text-gray-800">
-                  <p className="font-bold text-amber-950 flex items-center gap-1.5 text-sm">
-                    <span>⚡</span> Solución en 1 minuto en Business Central (empresa JSV):
+                {/* Campos detectados */}
+                <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-2 text-xs">
+                  <p className="font-semibold text-gray-900">
+                    Campos adicionales / personalizados detectados en este servicio de BC:
                   </p>
-                  <p className="text-gray-700">
-                    Para que Business Central permita modificar los movimientos y exponga los campos personalizados, solo hay que publicar la <strong>Page 25</strong> en <strong>Servicios Web</strong>:
-                  </p>
-                  <ol className="list-decimal list-inside space-y-1.5 pl-1 text-gray-800 font-medium">
-                    <li>Entra en Business Central y pulsa la lupa de búsqueda (o <kbd className="bg-white px-1.5 py-0.5 border border-gray-300 rounded shadow-xs font-mono">Alt+Q</kbd>).</li>
-                    <li>Escribe y abre <strong>Servicios Web</strong> (Web Services).</li>
-                    <li>Haz clic en <strong>+ Nuevo</strong> y añade una fila con estos valores:
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 mt-2 font-mono text-[11px] bg-white p-2.5 rounded border border-amber-200">
-                        <div><span className="text-gray-500 block text-[10px]">Tipo objeto:</span><strong>Page</strong></div>
-                        <div><span className="text-gray-500 block text-[10px]">Id. objeto:</span><strong>25</strong></div>
-                        <div><span className="text-gray-500 block text-[10px]">Nombre servicio:</span><strong className="text-indigo-600">Customer_Ledger_Entries</strong></div>
-                        <div><span className="text-gray-500 block text-[10px]">Publicado:</span><strong className="text-emerald-600">Sí (marcado)</strong></div>
-                      </div>
-                    </li>
-                    <li>Al marcar <strong>Publicado</strong>, Business Central habilitará inmediatamente la edición y la plataforma actualizará las fechas y banco automáticamente.</li>
-                  </ol>
+                  {applyResult.results[0]?.customKeysFound && applyResult.results[0].customKeysFound.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {applyResult.results[0].customKeysFound.map((k, idx) => (
+                        <span key={idx} className="bg-indigo-50 text-indigo-700 border border-indigo-200 px-2 py-0.5 rounded font-mono text-[11px] font-semibold">
+                          {k}
+                        </span>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-amber-800 font-medium bg-amber-50 p-2.5 rounded border border-amber-200">
+                      ⚠️ Esta página publicada solo expone los campos estándar de Microsoft BaseApp. Los campos <strong>Fecha recepción</strong> y <strong>Banco cobro</strong> no están incluidos en esta Page 25 en AL (o fueron añadidos únicamente mediante Personalización de pantalla o en otra página de JSV).
+                    </p>
+                  )}
                 </div>
 
-                {/* Detalle de errores */}
+                {/* Detalle por factura */}
                 <div className="space-y-1.5 pt-1">
-                  <p className="text-xs font-semibold text-gray-700">Respuesta de error de Business Central:</p>
+                  <p className="text-xs font-semibold text-gray-700">Detalle devuelto por Business Central:</p>
                   <div className="space-y-1.5">
-                    {applyResult.results.filter(r => !r.success).map((r, i) => (
+                    {applyResult.results.map((r, i) => (
                       <div key={i} className="text-xs bg-slate-50 border border-slate-200 rounded px-3 py-2 flex flex-col md:flex-row md:items-center justify-between gap-2">
                         <span className="font-semibold text-gray-900 font-mono">Factura {r.documentNo} (Asiento #{r.entryNo})</span>
-                        <span className="text-red-700 text-[11px] font-mono">{r.error || 'Entity does not support modifying data'}</span>
+                        <span className={r.customFieldsUpdated ? 'text-emerald-700 font-mono text-[11px]' : 'text-amber-800 font-mono text-[11px]'}>
+                          {r.error || (r.customFieldsUpdated ? 'Guardado completo' : 'Sin error reportado')}
+                        </span>
                       </div>
                     ))}
                   </div>
@@ -540,15 +553,20 @@ export default function OrdenesPagoPage() {
                         {/* Estado */}
                         <td className="px-4 py-3 text-center">
                           {rowResult ? (
-                            rowResult.success ? (
+                            rowResult.customFieldsUpdated ? (
                               <span className="text-[11px] font-semibold text-emerald-700 inline-flex items-center gap-1 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200">
                                 <CheckCircle2 size={13} className="text-emerald-600" />
-                                Actualizado
+                                Guardado
+                              </span>
+                            ) : rowResult.dueDateUpdated ? (
+                              <span className="text-[11px] font-semibold text-amber-700 inline-flex items-center gap-1 bg-amber-50 px-2 py-0.5 rounded border border-amber-200" title={rowResult.error}>
+                                <AlertTriangle size={13} className="text-amber-600" />
+                                Solo vencimiento
                               </span>
                             ) : (
                               <span className="text-[11px] font-semibold text-red-700 inline-flex items-center gap-1 bg-red-50 px-2 py-0.5 rounded border border-red-200" title={rowResult.error}>
                                 <AlertCircle size={13} className="text-red-600" />
-                                Fallo al aplicar
+                                Fallo
                               </span>
                             )
                           ) : line.found ? (
