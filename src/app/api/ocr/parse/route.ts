@@ -27,16 +27,17 @@ export async function POST(req: Request) {
     const ctx = await getBcContext(company);
     const data = new Uint8Array(await file.arrayBuffer());
     const explicitVendor = String(form.get('vendor') || '') || undefined;
+    const explicitGeminiKey = String(form.get('geminiApiKey') || req.headers.get('x-gemini-key') || '').trim() || undefined;
 
     // 1. Detectar si es un PDF unificado que contiene más de una factura o abono
     if (!explicitVendor) {
       try {
-        const splitDocs = await splitMultiDocumentPdf(file.name, data.slice());
+        const splitDocs = await splitMultiDocumentPdf(file.name, data.slice(), explicitGeminiKey);
         if (splitDocs.length > 1) {
           const documents = [];
           for (const doc of splitDocs) {
             try {
-              const ocrRes = await processPdf(ctx, doc.fileName, doc.pdfBytes.slice());
+              const ocrRes = await processPdf(ctx, doc.fileName, doc.pdfBytes.slice(), undefined, explicitGeminiKey);
               documents.push({
                 ...ocrRes,
                 file: doc.fileName,
@@ -66,7 +67,7 @@ export async function POST(req: Request) {
     }
 
     // 2. Documento único estándar
-    const result = await processPdf(ctx, file.name, data.slice(), explicitVendor);
+    const result = await processPdf(ctx, file.name, data.slice(), explicitVendor, explicitGeminiKey);
     return NextResponse.json({
       company: ctx.companyName,
       companyId: ctx.companyId,

@@ -127,10 +127,18 @@ export default function OcrPage() {
   const [geminiConfigured, setGeminiConfigured] = useState<boolean>(false);
 
   useEffect(() => {
+    const localKey = typeof window !== 'undefined' ? localStorage.getItem('ocr:gemini_api_key') || '' : '';
+    if (localKey && localKey.length > 10) {
+      setGeminiConfigured(true);
+    }
     fetch('/api/ocr/gemini-config')
       .then(res => res.json())
       .then(data => {
-        if (data.hasKey) setGeminiConfigured(true);
+        if (data.hasKey) {
+          setGeminiConfigured(true);
+        } else if (!localKey) {
+          setGeminiConfigured(false);
+        }
       })
       .catch(() => {});
   }, []);
@@ -302,10 +310,15 @@ export default function OcrPage() {
       form.append('file', file);
       if (vendor) form.append('vendor', vendor);
       if (selectedCompany) form.append('company', selectedCompany);
+      const localGeminiKey = typeof window !== 'undefined' ? localStorage.getItem('ocr:gemini_api_key') || '' : '';
+      if (localGeminiKey) form.append('geminiApiKey', localGeminiKey);
       const res = await fetch(`/api/ocr/parse?company=${encodeURIComponent(selectedCompany || '')}`, {
         method: 'POST',
         body: form,
-        headers: selectedCompany ? { 'x-bc-company': selectedCompany } : {},
+        headers: {
+          ...(selectedCompany ? { 'x-bc-company': selectedCompany } : {}),
+          ...(localGeminiKey ? { 'x-gemini-key': localGeminiKey } : {}),
+        },
       });
       let json: any;
       const rawText = await res.text();

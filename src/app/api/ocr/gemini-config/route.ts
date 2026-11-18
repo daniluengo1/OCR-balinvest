@@ -16,7 +16,7 @@ export async function GET() {
       ? `${key.slice(0, 6)}...${key.slice(-4)}`
       : '';
 
-    return NextResponse.json({ hasKey, keyMasked });
+    return NextResponse.json({ hasKey, keyMasked, apiKey: key || '' });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

@@ -1,7 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
 import { getBcContext } from '@/lib/bcClient';
-import { getCompanyFiscalSetup, saveCompanyFiscalSetup, FiscalRegime, CompanyFiscalSetup } from '@/lib/companySetup';
+import {
+  getCompanyFiscalSetup,
+  saveCompanyFiscalSetup,
+  saveAllCompaniesFiscalSetup,
+  getDefaultCountry,
+  FiscalRegime,
+  CompanyFiscalSetup,
+} from '@/lib/companySetup';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,6 +19,7 @@ export async function GET(req: NextRequest) {
 
     // 1. Carga masiva eficiente (1 sola consulta SQL a la base de datos)
     if (getAll) {
+      const defaultCountry = await getDefaultCountry();
       const rows = await prisma.apiConfig.findMany({
         where: { key: { startsWith: 'setting:company-fiscal:' } },
       });
@@ -19,13 +27,14 @@ export async function GET(req: NextRequest) {
       for (const r of rows) {
         try {
           const compName = r.key.replace('setting:company-fiscal:', '');
+          if (compName === 'default_country') continue;
           if (r.config) {
             const parsed = JSON.parse(r.config);
             setups[compName] = parsed;
           }
         } catch {}
       }
-      return NextResponse.json({ ok: true, setups });
+      return NextResponse.json({ ok: true, setups, defaultCountry });
     }
 
     const company = url.searchParams.get('company') || req.cookies.get('empresa_activa')?.value || undefined;
@@ -55,6 +64,20 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+
+    // Actualización masiva de todas las empresas
+    if (body.all) {
+      const { country, companies } = body;
+      if (!country || (country !== 'ES' && country !== 'AD')) {
+        return NextResponse.json({ ok: false, error: 'Se requiere país válido (ES o AD).' }, { status: 400 });
+      }
+      const setups = await saveAllCompaniesFiscalSetup(
+        Array.isArray(companies) ? companies : [],
+        country as FiscalRegime
+      );
+      return NextResponse.json({ ok: true, setups, defaultCountry: country });
+    }
+
     const { company, country } = body;
     if (!company || !country) {
       return NextResponse.json({ ok: false, error: 'Se requiere nombre de empresa y país (ES o AD).' }, { status: 400 });

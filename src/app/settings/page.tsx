@@ -19,6 +19,9 @@ import {
   AlertTriangle,
   Save,
   Check,
+  Sparkles,
+  ExternalLink,
+  Trash2,
 } from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
 
@@ -100,23 +103,198 @@ export default function SettingsPage() {
   const [postingSuccess, setPostingSuccess] = useState<boolean>(false);
   const [postingError, setPostingError] = useState<string | null>(null);
 
+  // Configuración de IA Google Gemini Vision (Lectura de fotocopias / escaneos)
+  const [geminiApiKey, setGeminiApiKey] = useState<string>('');
+  const [geminiHasKey, setGeminiHasKey] = useState<boolean>(false);
+  const [geminiKeyMasked, setGeminiKeyMasked] = useState<string>('');
+  const [geminiLoading, setGeminiLoading] = useState<boolean>(true);
+  const [geminiSaving, setGeminiSaving] = useState<boolean>(false);
+  const [geminiTesting, setGeminiTesting] = useState<boolean>(false);
+  const [geminiNotice, setGeminiNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   // Configuración fiscal por empresa (España / Andorra)
   const [companyFiscalMap, setCompanyFiscalMap] = useState<Record<string, { country: 'ES' | 'AD'; isAndorra: boolean; taxLabel: string; idLabel: string }>>({});
   const [savingCompanyFiscal, setSavingCompanyFiscal] = useState<string | null>(null);
   const [companyFiscalSaved, setCompanyFiscalSaved] = useState<string | null>(null);
+  const [defaultFiscalCountry, setDefaultFiscalCountry] = useState<'ES' | 'AD'>('ES');
+  const [savingAllFiscal, setSavingAllFiscal] = useState<boolean>(false);
+  const [allFiscalSavedNotice, setAllFiscalSavedNotice] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!companies || companies.length === 0) return;
-    // Carga masiva ultra-rápida en 1 sola llamada (<10ms) en vez de saturar con 100+ peticiones
+    // 1. Cargar Gemini API key de localStorage / cookies
+    let localGeminiKey = '';
+    if (typeof window !== 'undefined') {
+      try {
+        localGeminiKey = localStorage.getItem('ocr:gemini_api_key') || '';
+        if (!localGeminiKey && typeof document !== 'undefined') {
+          const match = document.cookie.match(/(?:^|;\s*)ocr_gemini_api_key=([^;]*)/);
+          if (match) localGeminiKey = decodeURIComponent(match[1]);
+        }
+        if (localGeminiKey && localGeminiKey.trim().length > 10) {
+          setGeminiApiKey(localGeminiKey.trim());
+          setGeminiHasKey(true);
+          setGeminiKeyMasked(`${localGeminiKey.trim().slice(0, 6)}...${localGeminiKey.trim().slice(-4)}`);
+        }
+      } catch {}
+    }
+
+    // 2. Cargar Gemini API key del servidor
+    fetch('/api/ocr/gemini-config')
+      .then(res => res.json())
+      .then(data => {
+        if (data.hasKey) {
+          setGeminiHasKey(true);
+          if (data.keyMasked) setGeminiKeyMasked(data.keyMasked);
+          if (data.apiKey) {
+            setGeminiApiKey(data.apiKey);
+            try {
+              localStorage.setItem('ocr:gemini_api_key', data.apiKey);
+              document.cookie = `ocr_gemini_api_key=${encodeURIComponent(data.apiKey)}; path=/; max-age=31536000; SameSite=Lax`;
+            } catch {}
+          }
+        }
+      })
+      .catch(() => {})
+      .finally(() => setGeminiLoading(false));
+
+    // 3. Cargar régimen fiscal por defecto guardado
+    try {
+      const storedCountry = localStorage.getItem('bc_fiscal_default_country');
+      if (storedCountry === 'AD' || storedCountry === 'ES') {
+        setDefaultFiscalCountry(storedCountry);
+      }
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    // Carga masiva de régimen fiscal de empresas
     fetch('/api/company-setup?all=true')
       .then(r => r.json())
       .then(data => {
         if (data.setups) {
           setCompanyFiscalMap(data.setups);
         }
+        if (data.defaultCountry) {
+          setDefaultFiscalCountry(data.defaultCountry);
+          try { localStorage.setItem('bc_fiscal_default_country', data.defaultCountry); } catch {}
+        }
       })
       .catch(console.error);
   }, [companies]);
+
+  const handleSaveGeminiKey = async (testFirst = false) => {
+    setGeminiNotice(null);
+    const cleanKey = geminiApiKey.trim();
+    if (!cleanKey || cleanKey.length < 10) {
+      setGeminiNotice({ type: 'error', text: 'Por favor, introduce una clave API válida de Google AI Studio (empieza por AIzaSy...).' });
+      return;
+    }
+
+    if (testFirst) setGeminiTesting(true);
+    else setGeminiSaving(true);
+
+    try {
+      localStorage.setItem('ocr:gemini_api_key', cleanKey);
+      document.cookie = `ocr_gemini_api_key=${encodeURIComponent(cleanKey)}; path=/; max-age=31536000; SameSite=Lax`;
+    } catch {}
+
+    try {
+      const res = await fetch('/api/ocr/gemini-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: cleanKey, test: testFirst }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Error al validar la clave con Google');
+      }
+
+      setGeminiHasKey(true);
+      setGeminiKeyMasked(`${cleanKey.slice(0, 6)}...${cleanKey.slice(-4)}`);
+      setGeminiNotice({
+        type: 'success',
+        text: testFirst
+          ? '✅ ¡Clave probada y conectada con éxito con Google Gemini 2.0 Flash!'
+          : '✅ Clave API guardada permanentemente en el servidor y navegador.',
+      });
+      setTimeout(() => setGeminiNotice(null), 6000);
+    } catch (err: any) {
+      setGeminiNotice({ type: 'error', text: err.message || 'Error guardando la clave' });
+    } finally {
+      setGeminiSaving(false);
+      setGeminiTesting(false);
+    }
+  };
+
+  const handleClearGeminiKey = async () => {
+    if (!confirm('¿Deseas eliminar la clave de Gemini y volver al OCR predeterminado?')) return;
+    setGeminiNotice(null);
+    setGeminiSaving(true);
+    try {
+      localStorage.removeItem('ocr:gemini_api_key');
+      document.cookie = 'ocr_gemini_api_key=; path=/; max-age=0; SameSite=Lax';
+    } catch {}
+    try {
+      await fetch('/api/ocr/gemini-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ apiKey: '' }),
+      }).catch(() => {});
+      setGeminiHasKey(false);
+      setGeminiApiKey('');
+      setGeminiKeyMasked('');
+      setGeminiNotice({ type: 'success', text: 'Clave de IA eliminada.' });
+      setTimeout(() => setGeminiNotice(null), 4000);
+    } catch (err: any) {
+      setGeminiNotice({ type: 'error', text: err.message });
+    } finally {
+      setGeminiSaving(false);
+    }
+  };
+
+  const handleSetAllCompaniesCountry = async (country: 'ES' | 'AD') => {
+    setSavingAllFiscal(true);
+    setAllFiscalSavedNotice(null);
+    setDefaultFiscalCountry(country);
+    try {
+      localStorage.setItem('bc_fiscal_default_country', country);
+    } catch {}
+
+    const allCompanyNames = companies.map(c => c.name || c.displayName).filter(Boolean);
+    const updatedMap: typeof companyFiscalMap = { ...companyFiscalMap };
+    for (const name of allCompanyNames) {
+      updatedMap[name] = {
+        country,
+        isAndorra: country === 'AD',
+        taxLabel: country === 'AD' ? 'IGI 4.5%' : 'IVA 21%',
+        idLabel: country === 'AD' ? 'NRT' : 'CIF / NIF',
+      };
+    }
+    setCompanyFiscalMap(updatedMap);
+
+    try {
+      const res = await fetch('/api/company-setup', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ all: true, country, companies: allCompanyNames }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setAllFiscalSavedNotice(
+          country === 'AD'
+            ? `🇦🇩 Se han marcado las ${allCompanyNames.length || 'todas las'} empresas como Andorra (IGI / NRT) y guardado para todas las sesiones.`
+            : `🇪🇸 Se han marcado las ${allCompanyNames.length || 'todas las'} empresas como España (IVA 21%) y guardado para todas las sesiones.`
+        );
+        setTimeout(() => setAllFiscalSavedNotice(null), 6000);
+      }
+    } catch (e: any) {
+      console.error('Error guardando configuración masiva:', e);
+      setAllFiscalSavedNotice(`✅ Guardado localmente en este navegador como ${country === 'AD' ? 'Andorra' : 'España'}.`);
+      setTimeout(() => setAllFiscalSavedNotice(null), 5000);
+    } finally {
+      setSavingAllFiscal(false);
+    }
+  };
 
   const handleSetCompanyCountry = async (companyName: string, country: 'ES' | 'AD') => {
     setSavingCompanyFiscal(companyName);
@@ -503,6 +681,139 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      {/* Tarjeta de Inteligencia Artificial (Google Gemini Vision) */}
+      <div className="bg-white border border-purple-200/80 rounded-xl shadow-sm p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-purple-100 pb-4">
+          <div className="flex items-start sm:items-center gap-3">
+            <div className="p-2.5 bg-purple-50 text-purple-600 rounded-xl border border-purple-200">
+              <Sparkles size={22} className="text-purple-600" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2">
+                <h2 className="text-base font-semibold text-gray-900">
+                  Inteligencia Artificial (Google Gemini Vision)
+                </h2>
+                <span className="text-[11px] px-2.5 py-0.5 rounded-full font-semibold bg-purple-100 text-purple-800 border border-purple-200">
+                  OCR Fotocopias &amp; Multi-Página
+                </span>
+              </div>
+              <p className="text-xs text-gray-500 mt-0.5">
+                Lectura ultrarrápida (1,5s) de facturas escaneadas, fotos borrosas y separación automática de PDFs multi-documento. Funciona de manera autónoma, con o sin Business Central.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 self-start sm:self-auto">
+            {geminiHasKey ? (
+              <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 flex items-center gap-1.5">
+                <CheckCircle2 size={14} className="text-emerald-600" />
+                <span>IA Conectada ({geminiKeyMasked || 'activa'})</span>
+              </span>
+            ) : (
+              <span className="text-xs font-medium px-2.5 py-1 rounded-md bg-amber-50 text-amber-800 border border-amber-200 flex items-center gap-1.5">
+                <AlertCircle size={14} className="text-amber-600" />
+                <span>Sin clave de IA</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div className="md:col-span-2 space-y-2">
+            <label className="block text-xs font-semibold text-gray-700">
+              Clave API de Google AI Studio (Gemini 2.0 Flash / 1.5 Flash)
+            </label>
+            <div className="relative">
+              <KeyRound className="absolute left-3 top-2.5 w-4 h-4 text-gray-400" />
+              <input
+                type="password"
+                value={geminiApiKey}
+                onChange={(e) => setGeminiApiKey(e.target.value)}
+                placeholder="Pega tu clave de Google AI Studio (empieza por AIzaSy...)"
+                className="w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg font-mono text-gray-800 focus:outline-none focus:ring-2 focus:ring-purple-500 focus:border-purple-500 bg-gray-50/50 focus:bg-white"
+              />
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between text-[11px] text-gray-500 gap-1">
+              <span>Se guarda de forma permanente en tu navegador y en la base de datos de tu aplicación.</span>
+              <a
+                href="https://aistudio.google.com/apikey"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-purple-600 hover:text-purple-800 font-semibold inline-flex items-center gap-1 hover:underline"
+              >
+                Obtener clave gratis en Google AI Studio <ExternalLink size={11} />
+              </a>
+            </div>
+          </div>
+
+          <div className="bg-purple-50/50 border border-purple-100 rounded-xl p-3.5 text-xs text-purple-900 space-y-1.5">
+            <span className="font-bold block text-purple-950 flex items-center gap-1">
+              <Sparkles size={13} className="text-purple-600" /> ¿Cómo funciona?
+            </span>
+            <p className="text-[11px] text-purple-800 leading-relaxed">
+              Cuando subas un PDF escaneado (como un archivo con varias facturas grapadas de Andorgest o Bricollar), Gemini Vision transcribirá los importes, fechas, NRT/CIF y separará cada factura automáticamente.
+            </p>
+          </div>
+        </div>
+
+        {geminiNotice && (
+          <div
+            className={`p-3 rounded-xl text-xs flex items-center gap-2 ${
+              geminiNotice.type === 'success'
+                ? 'bg-emerald-50 border border-emerald-200 text-emerald-800'
+                : 'bg-red-50 border border-red-200 text-red-800'
+            }`}
+          >
+            {geminiNotice.type === 'success' ? (
+              <CheckCircle2 size={16} className="text-emerald-600 shrink-0" />
+            ) : (
+              <AlertCircle size={16} className="text-red-600 shrink-0" />
+            )}
+            <span>{geminiNotice.text}</span>
+          </div>
+        )}
+
+        <div className="pt-3 border-t border-purple-100 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+          <div className="text-xs text-gray-500">
+            {geminiHasKey
+              ? 'La IA está configurada y lista. Las fotocopias se procesarán automáticamente.'
+              : 'Pega tu clave para activar el reconocimiento de fotocopias y documentos escaneados.'}
+          </div>
+          <div className="flex items-center gap-2 self-end sm:self-auto">
+            {geminiHasKey && (
+              <button
+                type="button"
+                onClick={handleClearGeminiKey}
+                disabled={geminiSaving || geminiTesting}
+                className="flex items-center gap-1 text-red-600 hover:text-red-700 hover:bg-red-50 border border-transparent hover:border-red-200 text-xs font-semibold px-3 py-2 rounded-lg transition-colors cursor-pointer"
+              >
+                <Trash2 size={13} />
+                <span>Eliminar Clave</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleSaveGeminiKey(true)}
+              disabled={geminiTesting || geminiSaving || !geminiApiKey.trim()}
+              className="flex items-center gap-1.5 bg-white hover:bg-purple-50 border border-purple-300 text-purple-700 font-semibold text-xs px-3.5 py-2 rounded-lg shadow-2xs transition-all cursor-pointer disabled:opacity-50"
+              title="Valida que la clave responde correctamente contra la API de Google"
+            >
+              {geminiTesting ? <RefreshCw size={13} className="animate-spin text-purple-600" /> : <ShieldCheck size={13} className="text-purple-600" />}
+              <span>Probar Conexión</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => handleSaveGeminiKey(false)}
+              disabled={geminiSaving || geminiTesting || !geminiApiKey.trim()}
+              className="flex items-center gap-1.5 bg-purple-600 hover:bg-purple-700 text-white font-medium text-xs px-4 py-2 rounded-lg shadow-sm transition-all cursor-pointer disabled:opacity-50"
+            >
+              {geminiSaving ? <RefreshCw size={13} className="animate-spin" /> : <Save size={13} />}
+              <span>Guardar Clave de IA</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
       {/* Tarjeta de Política de Fecha de Registro (Posting Date) */}
       <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
@@ -806,6 +1117,56 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        {/* Panel de Configuración Masiva / Régimen por Defecto */}
+        <div className="bg-amber-50/70 border border-amber-200/90 rounded-xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2">
+              <label className="text-xs font-bold text-amber-950 flex items-center gap-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={defaultFiscalCountry === 'AD'}
+                  onChange={(e) => handleSetAllCompaniesCountry(e.target.checked ? 'AD' : 'ES')}
+                  className="w-4 h-4 text-amber-600 border-gray-300 rounded focus:ring-amber-500 cursor-pointer"
+                />
+                <span>🇦🇩 Configuración por defecto: Andorra (IGI 4.5% / NRT)</span>
+              </label>
+              <span className="text-[10px] bg-amber-200/80 text-amber-900 font-bold px-2 py-0.5 rounded-full border border-amber-300">
+                Guardado permanente
+              </span>
+            </div>
+            <p className="text-[11px] text-amber-800">
+              Marca automáticamente todas las empresas del tenant ({companies.length || 275}) con régimen fiscal andorrano (IGI 4.5% y NRT). Se guardará para las siguientes sesiones.
+            </p>
+            {allFiscalSavedNotice && (
+              <p className="text-xs font-semibold text-emerald-800 bg-emerald-100/80 border border-emerald-300 px-2.5 py-1 rounded-md mt-1 animate-in fade-in">
+                {allFiscalSavedNotice}
+              </p>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+            <button
+              type="button"
+              disabled={savingAllFiscal || companies.length === 0}
+              onClick={() => handleSetAllCompaniesCountry('ES')}
+              className="px-3 py-2 rounded-lg text-xs font-semibold border border-gray-300 bg-white hover:bg-gray-50 text-gray-700 transition cursor-pointer disabled:opacity-50"
+              title="Establece todas las empresas en España (IVA 21% / CIF)"
+            >
+              Marcar todas 🇪🇸 España
+            </button>
+            <button
+              type="button"
+              disabled={savingAllFiscal || companies.length === 0}
+              onClick={() => handleSetAllCompaniesCountry('AD')}
+              className="px-3.5 py-2 rounded-lg text-xs font-bold border border-amber-600 bg-amber-600 hover:bg-amber-700 text-white shadow-xs transition cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              title="Establece todas las empresas en Andorra (IGI 4.5% / NRT)"
+            >
+              {savingAllFiscal ? <RefreshCw size={13} className="animate-spin" /> : null}
+              <span>Marcar todas 🇦🇩 Andorra ({companies.length || 275})</span>
+            </button>
+          </div>
+        </div>
+
         {companies.length === 0 ? (
           <div className="py-6 text-center text-xs text-gray-500 bg-gray-50 rounded-xl border border-dashed border-gray-200">
             Conecta primero con Business Central arriba para cargar las empresas del tenant.
@@ -815,7 +1176,7 @@ export default function SettingsPage() {
             {companies.map((c) => {
               const compName = c.name || c.displayName;
               const setup = companyFiscalMap[compName];
-              const isAndorra = setup ? setup.isAndorra : /STRATEGOS|ANDORRA|PRODSTR|HEREU/i.test(compName);
+              const isAndorra = setup ? setup.isAndorra : (defaultFiscalCountry === 'AD' || /STRATEGOS|ANDORRA|PRODSTR|HEREU/i.test(compName));
               const isSaving = savingCompanyFiscal === compName;
               const isSaved = companyFiscalSaved === compName;
 

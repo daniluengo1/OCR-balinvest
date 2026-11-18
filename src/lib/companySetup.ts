@@ -57,6 +57,21 @@ export async function getCompanyFiscalSetup(ctx: BcContext): Promise<CompanyFisc
     };
   }
 
+  // 1b. Revisar si hay un régimen fiscal por defecto fijado para todas las empresas
+  const defaultCountry = await getDefaultCountry();
+  if (defaultCountry) {
+    return {
+      company: companyName,
+      country: defaultCountry,
+      taxLabel: defaultCountry === 'AD' ? 'IGI' : 'IVA',
+      idLabel: defaultCountry === 'AD' ? 'NRT' : 'CIF / NIF',
+      defaultTaxCode: defaultCountry === 'AD' ? 'IGI4.5' : 'IVA21',
+      defaultTaxRate: defaultCountry === 'AD' ? 4.5 : 21,
+      isAndorra: defaultCountry === 'AD',
+      isManual: true,
+    };
+  }
+
   // 2. Detección automática
   let isAndorra = false;
 
@@ -142,4 +157,45 @@ export async function saveCompanyFiscalSetup(
   const key = `company-fiscal:${companyName}`;
   await writeSetting(key, setup);
   return setup;
+}
+
+/**
+ * Guarda el régimen por defecto global para todas las empresas actuales y futuras.
+ */
+export async function saveDefaultCountry(country: FiscalRegime): Promise<void> {
+  await writeSetting('company-fiscal:default_country', country);
+}
+
+export async function getDefaultCountry(): Promise<FiscalRegime | null> {
+  return await readSetting<FiscalRegime | null>('company-fiscal:default_country', null);
+}
+
+/**
+ * Guarda masivamente el régimen fiscal para una lista de empresas y fija el valor predeterminado global.
+ */
+export async function saveAllCompaniesFiscalSetup(
+  companies: string[],
+  country: FiscalRegime
+): Promise<Record<string, CompanyFiscalSetup>> {
+  await saveDefaultCountry(country);
+  const isAndorra = country === 'AD';
+  const result: Record<string, CompanyFiscalSetup> = {};
+
+  for (const comp of companies) {
+    if (!comp) continue;
+    const setup: CompanyFiscalSetup = {
+      company: comp,
+      country,
+      taxLabel: isAndorra ? 'IGI' : 'IVA',
+      idLabel: isAndorra ? 'NRT' : 'CIF / NIF',
+      defaultTaxCode: isAndorra ? 'IGI4.5' : 'IVA21',
+      defaultTaxRate: isAndorra ? 4.5 : 21,
+      isAndorra,
+      isManual: true,
+    };
+    result[comp] = setup;
+    await writeSetting(`company-fiscal:${comp}`, setup);
+  }
+
+  return result;
 }
