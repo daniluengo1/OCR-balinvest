@@ -34,22 +34,33 @@ export async function POST(req: Request) {
       try {
         const splitDocs = await splitMultiDocumentPdf(file.name, data.slice(), explicitGeminiKey);
         if (splitDocs.length > 1) {
-          const documents = [];
-          for (const doc of splitDocs) {
-            try {
-              const ocrRes = await processPdf(ctx, doc.fileName, doc.pdfBytes.slice(), undefined, explicitGeminiKey);
-              documents.push({
-                ...ocrRes,
-                file: doc.fileName,
-                originalFile: file.name,
-                pages: doc.pageNumbers,
-                pdfBase64: doc.pdfBase64,
-                isSplitDoc: true,
-              });
-            } catch (docErr: any) {
-              console.warn(`Aviso procesando subdocumento ${doc.fileName}:`, docErr?.message);
-            }
-          }
+          const documents = (
+            await Promise.all(
+              splitDocs.map(async (doc) => {
+                try {
+                  const ocrRes = await processPdf(
+                    ctx,
+                    doc.fileName,
+                    doc.pdfBytes.slice(),
+                    undefined,
+                    explicitGeminiKey,
+                    doc.extractedText
+                  );
+                  return {
+                    ...ocrRes,
+                    file: doc.fileName,
+                    originalFile: file.name,
+                    pages: doc.pageNumbers,
+                    pdfBase64: doc.pdfBase64,
+                    isSplitDoc: true,
+                  };
+                } catch (docErr: any) {
+                  console.warn(`Aviso procesando subdocumento ${doc.fileName}:`, docErr?.message);
+                  return null;
+                }
+              })
+            )
+          ).filter(Boolean);
 
           if (documents.length > 0) {
             return NextResponse.json({

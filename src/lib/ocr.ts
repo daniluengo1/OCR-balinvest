@@ -185,116 +185,112 @@ export async function getTesseractWorker() {
   return await tesseractWorkerPromise;
 }
 
-// Llamada a Gemini Vision API con descubrimiento automático de modelos disponibles
+let cachedGeminiModel: string | null = null;
+
+// Llamada a Gemini Vision API ultra-rápida con descubrimiento automático y caché de modelo
 export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string): Promise<string> {
   const base64Pdf = Buffer.from(pdfBytes).toString('base64');
   const cleanKey = apiKey.trim();
 
-  // 1. Descubrir dinámicamente qué modelos exactos tiene habilitados esta clave en Google
-  let availableModels: string[] = [];
-  try {
-    const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`);
-    if (listRes.ok) {
-      const data = await listRes.json();
-      if (Array.isArray(data.models)) {
-        availableModels = data.models
-          .filter((m: any) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-          .map((m: any) => String(m.name || '').replace(/^models\//, ''))
-          .filter(Boolean);
-      }
-    } else if (listRes.status === 400 || listRes.status === 403) {
-      const errJson = await listRes.json().catch(() => ({}));
-      const msg = errJson?.error?.message || `Error HTTP ${listRes.status}`;
-      throw new Error(`Google API Key no válida (${listRes.status}): ${msg}`);
-    }
-  } catch (err: any) {
-    if (err?.message?.includes('Google API Key')) throw err;
+  // Si ya tenemos el modelo en caché para esta instancia, probarlo primero
+  const modelsToTry: string[] = [];
+  if (cachedGeminiModel) {
+    modelsToTry.push(cachedGeminiModel);
   }
 
-  // Ordenar priorizando modelos flash rápidos y visión
-  const prioritizedModels: string[] = [];
-  const modelPatterns = [
-    /2\.5-flash/i,
-    /2\.0-flash/i,
-    /1\.5-flash-latest/i,
-    /1\.5-flash-002/i,
-    /1\.5-flash-001/i,
-    /1\.5-flash/i,
-    /flash/i,
-    /1\.5-pro/i,
-    /pro/i,
-  ];
+  // Descubrir qué modelos exactos están activos si no los conocemos aún
+  if (modelsToTry.length === 0) {
+    try {
+      const listController = new AbortController();
+      const listTimeout = setTimeout(() => listController.abort(), 2500);
+      const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`, {
+        signal: listController.signal,
+      });
+      clearTimeout(listTimeout);
 
-  for (const pat of modelPatterns) {
-    for (const m of availableModels) {
-      if (pat.test(m) && !prioritizedModels.includes(m)) {
-        prioritizedModels.push(m);
-      }
-    }
-  }
-  for (const m of availableModels) {
-    if (!prioritizedModels.includes(m)) prioritizedModels.push(m);
-  }
+      if (listRes.ok) {
+        const data = await listRes.json();
+        if (Array.isArray(data.models)) {
+          const contentModels = data.models
+            .filter((m: any) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+            .map((m: any) => String(m.name || '').replace(/^models\//, ''))
+            .filter(Boolean);
 
-  // Si no se pudo listar por red, usar lista de reserva con nombres exactos de API v1beta y v1
-  if (prioritizedModels.length === 0) {
-    prioritizedModels.push(
-      'gemini-2.0-flash',
-      'gemini-2.5-flash',
-      'gemini-1.5-flash-latest',
-      'gemini-1.5-flash-002',
-      'gemini-1.5-flash-001',
-      'gemini-1.5-pro-latest'
-    );
-  }
+          const best =
+            contentModels.find((m: string) => /2\.0-flash/i.test(m)) ||
+            contentModels.find((m: string) => /2\.5-flash/i.test(m)) ||
+            contentModels.find((m: string) => /1\.5-flash-latest/i.test(m)) ||
+            contentModels.find((m: string) => /1\.5-flash-002/i.test(m)) ||
+            contentModels.find((m: string) => /1\.5-flash-001/i.test(m)) ||
+            contentModels.find((m: string) => /1\.5-flash/i.test(m)) ||
+            contentModels.find((m: string) => /flash/i.test(m)) ||
+            contentModels[0];
 
-  const errors: string[] = [];
-  const apiVersions = ['v1beta', 'v1'];
-
-  for (const model of prioritizedModels) {
-    for (const apiVer of apiVersions) {
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/models/${model}:generateContent?key=${cleanKey}`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [
-              {
-                parts: [
-                  {
-                    text: 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed. If the document has multiple pages or distinct invoices, separate each page clearly with [PAGE 1], [PAGE 2], [PAGE 3], etc.',
-                  },
-                  {
-                    inlineData: {
-                      mimeType: 'application/pdf',
-                      data: base64Pdf,
-                    },
-                  },
-                ],
-              },
-            ],
-          }),
-        });
-
-        if (!res.ok) {
-          const errText = await res.text().catch(() => '');
-          errors.push(`${apiVer}/${model} (${res.status}): ${errText.slice(0, 120)}`);
-          continue;
+          if (best) {
+            modelsToTry.push(best);
+            cachedGeminiModel = best;
+          }
         }
-
-        const json = await res.json();
-        const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-        if (text && text.trim().length > 20) {
-          return text;
-        }
-      } catch (e: any) {
-        errors.push(`${apiVer}/${model}: ${e.message}`);
       }
+    } catch {}
+  }
+
+  // Modelos de reserva estándar
+  if (modelsToTry.length === 0) {
+    modelsToTry.push('gemini-2.0-flash', 'gemini-1.5-flash-latest', 'gemini-2.5-flash');
+  }
+
+  let lastErr = '';
+  // Intentar como máximo los 2 mejores modelos con timeout estricto de 7s para no agotar Vercel (15s)
+  for (const model of modelsToTry.slice(0, 2)) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${cleanKey}`;
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 7000);
+
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  text: 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed. If the document has multiple pages or distinct invoices, separate each page clearly with [PAGE 1], [PAGE 2], [PAGE 3], etc.',
+                },
+                {
+                  inlineData: {
+                    mimeType: 'application/pdf',
+                    data: base64Pdf,
+                  },
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      clearTimeout(timeoutId);
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        lastErr = `${model} (${res.status}): ${errText.slice(0, 100)}`;
+        cachedGeminiModel = null;
+        continue;
+      }
+
+      const json = await res.json();
+      const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (text && text.trim().length > 20) {
+        cachedGeminiModel = model;
+        return text;
+      }
+    } catch (e: any) {
+      lastErr = `${model}: ${e.message}`;
     }
   }
 
-  throw new Error(`Google API: No se pudo obtener respuesta válida. (${errors.slice(0, 2).join(' | ')})`);
+  throw new Error(`Google API: ${lastErr || 'Sin respuesta'}`);
 }
 
 // OCR de alto rendimiento para PDFs escaneados o fotocopias
@@ -3135,11 +3131,14 @@ export async function processPdf(
   file: string,
   data: Uint8Array,
   vendorNo?: string,
-  customGeminiKey?: string
+  customGeminiKey?: string,
+  preExtractedText?: string
 ): Promise<OcrResult> {
   const warnings: string[] = [];
-  let text = '';
-  try { text = await pdfText(data, customGeminiKey, warnings); } catch (e: any) { warnings.push(`No se ha podido leer el texto del PDF (${e.message}).`); }
+  let text = preExtractedText || '';
+  if (!text) {
+    try { text = await pdfText(data, customGeminiKey, warnings); } catch (e: any) { warnings.push(`No se ha podido leer el texto del PDF (${e.message}).`); }
+  }
   const scanned = text.replace(/\s/g, '').length < 40;
   if (scanned) {
     text = '';
@@ -3150,7 +3149,7 @@ export async function processPdf(
   let parties = extractInvoiceParties(text, ctx.companyName, ownVat);
 
   // Si no se detectó nombre de proveedor o el encabezado/logo es una imagen raster sin capa de texto (ej. Cristalleries Valira)
-  if (!parties.vendor.name || (!parties.vendor.vat && (!parties.vendor.address || parties.vendor.country === 'ES'))) {
+  if (!preExtractedText && (!parties.vendor.name || (!parties.vendor.vat && (!parties.vendor.address || parties.vendor.country === 'ES')))) {
     try {
       const headerOcr = await ocrPdfBuffer(data, 1, customGeminiKey, warnings);
       if (headerOcr && headerOcr.trim().length > 20) {
@@ -3499,6 +3498,7 @@ export type SplitDocument = {
   isCreditNote: boolean;
   pdfBytes: Uint8Array;
   pdfBase64: string;
+  extractedText?: string;
 };
 
 export function parsePageIndicator(text: string): { current: number; total: number } | null {
@@ -3644,59 +3644,61 @@ export async function splitMultiDocumentPdf(
     // Si las páginas están escaneadas y no tienen texto nativo:
     if (text.join('').replace(/\s/g, '').length < 40) {
       // 1. Probar Gemini si hay clave configurada (procesa todas las páginas en 1,5s)
-      try {
-        const geminiKey = customGeminiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (await readSetting<string>('ocr:gemini_api_key', ''));
-        if (geminiKey && geminiKey.trim().length > 10) {
+      const geminiKey = customGeminiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (await readSetting<string>('ocr:gemini_api_key', ''));
+      if (geminiKey && geminiKey.trim().length > 10) {
+        try {
           const gText = await callGeminiVisionOcr(data, geminiKey.trim());
-          if (gText && /\[PAGE\s*2\]/i.test(gText)) {
-            const pageChunks = gText.split(/\[PAGE\s*\d+\]/i).map(s => s.trim()).filter(Boolean);
+          if (gText) {
+            let pageChunks: string[] = [];
+            if (/\[PAGE\s*\d+\]/i.test(gText)) {
+              pageChunks = gText.split(/\[PAGE\s*\d+\]/i).map(s => s.trim()).filter(Boolean);
+            } else if (/(?:^|\n)(?:---+|\*\*\*+)?\s*(?:Page|Página|Pàgina)\s*\d+/i.test(gText)) {
+              pageChunks = gText.split(/(?:^|\n)(?:---+|\*\*\*+)?\s*(?:Page|Página|Pàgina)\s*\d+[^\n]*/i).map(s => s.trim()).filter(Boolean);
+            }
             if (pageChunks.length >= 2) {
               text = pageChunks;
+            } else if (gText.trim().length > 40) {
+              text = [gText];
             }
           }
+        } catch (gemErr: any) {
+          console.warn('Aviso en split con Gemini:', gemErr?.message);
+          if (warningsCollector) warningsCollector.push(`Aviso IA Gemini en división: ${gemErr?.message}`);
         }
-      } catch (gemErr: any) {
-        console.warn('Aviso en split con Gemini:', gemErr?.message);
-        if (warningsCollector) warningsCollector.push(`Aviso IA Gemini en división: ${gemErr?.message}`);
-      }
-
-      // Si no hay texto tras Gemini y son 4 páginas o menos sin OCR local previo, no duplicar OCR
-      if (text.join('').replace(/\s/g, '').length < 40) {
-        if (totalPages <= 4) {
-          return [];
-        }
-      }
-      try {
-        const splitOcrWork = async () => {
-          const { renderPageAsImage } = await import('unpdf');
-          const worker = await getTesseractWorker();
-          const ocrPages: string[] = [];
-          const maxP = Math.min(totalPages, 4);
-          for (let p = 1; p <= maxP; p++) {
-            try {
-              const img = await renderPageAsImage(data.slice(), p, {
-                canvasImport: () => getCanvasModule(),
-                scale: 1.2,
-              });
-              const res = await worker.recognize(Buffer.from(img));
-              ocrPages.push(res?.data?.text || '');
-            } catch {
+      } else {
+        // Solo intentar OCR local si NO hay clave de Gemini
+        try {
+          const splitOcrWork = async () => {
+            const { renderPageAsImage } = await import('unpdf');
+            const worker = await getTesseractWorker();
+            const ocrPages: string[] = [];
+            const maxP = Math.min(totalPages, 4);
+            for (let p = 1; p <= maxP; p++) {
+              try {
+                const img = await renderPageAsImage(data.slice(), p, {
+                  canvasImport: () => getCanvasModule(),
+                  scale: 1.2,
+                });
+                const res = await worker.recognize(Buffer.from(img));
+                ocrPages.push(res?.data?.text || '');
+              } catch {
+                ocrPages.push('');
+              }
+            }
+            for (let p = maxP + 1; p <= totalPages; p++) {
               ocrPages.push('');
             }
-          }
-          for (let p = maxP + 1; p <= totalPages; p++) {
-            ocrPages.push('');
-          }
-          return ocrPages;
-        };
+            return ocrPages;
+          };
 
-        const timeoutPromise = new Promise<string[]>((_, reject) =>
-          setTimeout(() => reject(new Error('Split OCR timeout')), 6500)
-        );
+          const timeoutPromise = new Promise<string[]>((_, reject) =>
+            setTimeout(() => reject(new Error('Split OCR timeout')), 4500)
+          );
 
-        text = await Promise.race([splitOcrWork(), timeoutPromise]);
-      } catch (err: any) {
-        console.warn('Aviso ejecutando OCR en páginas para división de PDF:', err?.message);
+          text = await Promise.race([splitOcrWork(), timeoutPromise]);
+        } catch (err: any) {
+          console.warn('Aviso ejecutando OCR en páginas para división de PDF:', err?.message);
+        }
       }
     }
 
@@ -3720,6 +3722,7 @@ export async function splitMultiDocumentPdf(
       const docTag = seg.isCreditNote ? 'abono' : 'factura';
       const cleanInv = seg.invoiceNo ? `_${seg.invoiceNo.replace(/[^a-zA-Z0-9\-_]/g, '')}` : '';
       const subFileName = `${baseName}_${docTag}_${pageStr}${cleanInv}.pdf`;
+      const segText = seg.pages.map(p => text[p] || '').filter(Boolean).join('\n\n');
 
       results.push({
         docIndex: seg.docIndex,
@@ -3730,6 +3733,7 @@ export async function splitMultiDocumentPdf(
         isCreditNote: seg.isCreditNote,
         pdfBytes: subBytes,
         pdfBase64: Buffer.from(subBytes).toString('base64'),
+        extractedText: segText,
       });
     }
 
