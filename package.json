@@ -10,6 +10,7 @@
   },
   "dependencies": {
     "@kenjiuno/msgreader": "1.28.0",
+    "@napi-rs/canvas": "^1.1.1",
     "@prisma/client": "^5.20.0",
     "lucide-react": "^1.27.0",
     "next": "16.2.12",

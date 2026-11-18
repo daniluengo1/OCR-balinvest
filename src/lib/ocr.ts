@@ -119,6 +119,17 @@ const q = (s: string) => s.replace(/'/g, "''");
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/ß/g, 'ss');
 const squash = (s: string) => s.replace(/[\s.\-/]/g, '').toUpperCase();
 
+// Helper seguro para importar @napi-rs/canvas en runtime evitando que webpack falle en build time si falta el binario nativo
+export async function getCanvasModule() {
+  try {
+    const importFn = new Function('specifier', 'return import(specifier)');
+    return await importFn('@napi-rs/canvas');
+  } catch (e: any) {
+    console.warn('Canvas no disponible para renderizar imágenes de páginas PDF:', e?.message);
+    return null;
+  }
+}
+
 // Worker singleton reutilizable de Tesseract para OCR local de alto rendimiento
 let tesseractWorkerPromise: Promise<any> | null = null;
 export async function getTesseractWorker() {
@@ -194,7 +205,7 @@ export async function ocrPdfBuffer(data: Uint8Array, maxPages = 4): Promise<stri
     for (let p = 1; p <= numPages; p++) {
       try {
         const img = await renderPageAsImage(data.slice(), p, {
-          canvasImport: () => import('@napi-rs/canvas'),
+          canvasImport: () => getCanvasModule(),
           scale: 1.5,
         });
         const res = await worker.recognize(Buffer.from(img));
@@ -3322,7 +3333,7 @@ export async function splitMultiDocumentPdf(originalName: string, data: Uint8Arr
         for (let p = 1; p <= totalPages; p++) {
           try {
             const img = await renderPageAsImage(data.slice(), p, {
-              canvasImport: () => import('@napi-rs/canvas'),
+              canvasImport: () => getCanvasModule(),
               scale: 1.5,
             });
             const res = await worker.recognize(Buffer.from(img));
