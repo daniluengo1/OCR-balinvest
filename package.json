@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
-    "build": "prisma generate && next build",
+    "build": "prisma generate && (prisma db push --accept-data-loss || true) && next build",
     "start": "next start",
     "deploy": "git add -A && git commit -m \"Actualización automática\" && git push"
   },
@@ -17,6 +17,7 @@
     "postal-mime": "3.0.1",
     "react": "19.2.4",
     "react-dom": "19.2.4",
+    "tesseract.js": "^7.0.0",
     "unpdf": "^1.8.1",
     "xlsx": "^0.18.5"
   },

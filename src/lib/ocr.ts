@@ -119,21 +119,128 @@ const q = (s: string) => s.replace(/'/g, "''");
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/ß/g, 'ss');
 const squash = (s: string) => s.replace(/[\s.\-/]/g, '').toUpperCase();
 
+// Worker singleton reutilizable de Tesseract para OCR local de alto rendimiento
+let tesseractWorkerPromise: Promise<any> | null = null;
+export async function getTesseractWorker() {
+  if (!tesseractWorkerPromise) {
+    tesseractWorkerPromise = (async () => {
+      const { createWorker } = await import('tesseract.js');
+      return await createWorker('spa', 1, {
+        cachePath: '.',
+        gzip: false,
+      });
+    })();
+  }
+  return await tesseractWorkerPromise;
+}
+
+// Llamada opcional a Gemini Vision API si el usuario ha configurado una API key
+export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string): Promise<string> {
+  const base64Pdf = Buffer.from(pdfBytes).toString('base64');
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${apiKey}`;
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [
+            {
+              inlineData: {
+                mimeType: 'application/pdf',
+                data: base64Pdf,
+              },
+            },
+            {
+              text: 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed.',
+            },
+          ],
+        },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    throw new Error(`Gemini API error ${res.status}: ${errText.slice(0, 200)}`);
+  }
+  const json = await res.json();
+  const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+  return text || '';
+}
+
+// OCR de alto rendimiento para PDFs escaneados o fotocopias
+export async function ocrPdfBuffer(data: Uint8Array, maxPages = 4): Promise<string> {
+  // 1. Probar Gemini Vision API si existe API key configurada (en process.env o en BD ApiConfig)
+  try {
+    const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (await readSetting<string>('ocr:gemini_api_key', ''));
+    if (geminiKey) {
+      const gText = await callGeminiVisionOcr(data, geminiKey);
+      if (gText && gText.trim().length >= 40) {
+        return gText;
+      }
+    }
+  } catch (err: any) {
+    console.warn('Aviso intentando OCR con Gemini API:', err.message);
+  }
+
+  // 2. OCR local con Tesseract.js y renderizado de páginas de @napi-rs/canvas
+  try {
+    const { renderPageAsImage, getDocumentProxy } = await import('unpdf');
+    const proxy = await getDocumentProxy(data.slice());
+    const numPages = Math.min(proxy.numPages, maxPages);
+    const worker = await getTesseractWorker();
+
+    const pageTexts: string[] = [];
+    for (let p = 1; p <= numPages; p++) {
+      try {
+        const img = await renderPageAsImage(data.slice(), p, {
+          canvasImport: () => import('@napi-rs/canvas'),
+          scale: 1.5,
+        });
+        const res = await worker.recognize(Buffer.from(img));
+        if (res?.data?.text) {
+          pageTexts.push(res.data.text);
+        }
+      } catch (pageErr: any) {
+        console.warn(`Aviso renderizando página ${p} para OCR local:`, pageErr.message);
+      }
+    }
+    return pageTexts.join('\n\n');
+  } catch (err: any) {
+    console.error('Error en OCR local Tesseract:', err.message);
+    return '';
+  }
+}
+
 export async function pdfText(data: Uint8Array): Promise<string> {
-  const { text } = await extractText(await getDocumentProxy(data.slice()), { mergePages: true });
-  let t = String(text).replace(/[ \t]+/g, ' ').trim();
-  // Separar números decimales pegados sin espacio por maquetación de columnas PDF (ej. 36,9621,00176,00 -> 36,96 21,00 176,00)
-  // IMPORTANTE: Solo separar si van seguidos de otro número decimal completo, nunca partir números con separador de miles (ej. 30.000,00)
+  let t = '';
+  try {
+    const { text } = await extractText(await getDocumentProxy(data.slice()), { mergePages: true });
+    t = String(text || '').replace(/[ \t]+/g, ' ').trim();
+  } catch {}
+
+  // Si el texto extraído es nulo, vacío o tiene menos de 40 caracteres útiles, es un documento escaneado / fotocopia
+  if (t.replace(/\s/g, '').length < 40) {
+    try {
+      const ocrText = await ocrPdfBuffer(data);
+      if (ocrText && ocrText.trim().length >= 20) {
+        t = ocrText.replace(/[ \t]+/g, ' ').trim();
+      }
+    } catch {}
+  }
+
+  // Separar números decimales pegados sin espacio por maquetación de columnas PDF
   t = t.replace(/(\d+,\d{2})(?=\d{1,3},\d{2})/g, '$1 ');
   t = t.replace(/(\d+\.\d{2})(?=\d{1,3}\.\d{2})/g, '$1 ');
   return t;
 }
 
+
 // ---------- Identificadores del PDF ----------
 const VAT_RE = /\b(ATU ?\d{8}|BE ?0?\d{9}|CHE[- ]?\d{3}\.?\d{3}\.?\d{3}|CZ ?\d{8,10}|DE ?\d{3} ?\d{3} ?\d{3}|DK ?\d{8}|ES ?[A-Z0-9]\d{7}[A-Z0-9]|FR ?[A-Z0-9]{2} ?\d{9}|GB ?\d{3} ?\d{4} ?\d{2}(?:\d{3})?|IE ?\d[A-Z0-9]\d{5}[A-Z]{1,2}|IT ?\d{11}|LU ?\d{8}|NL ?\d{9}B\d{2}|PL ?\d{10}|PT ?\d{9}|SE ?\d{12})\b/g;
 const ES_NIF_RE = /\b(?:ES[- ]?)?([ABCDEFGHJNPQRSUVW][ -]?\d{7}[ -]?[0-9A-J]|\d{8}[ -]?[A-Z]|[XYZ][ -]?\d{7}[ -]?[A-Z])\b/gi;
 // NRT de Andorra (6 o 7 dígitos con o sin guiones, ej. A-700142-B, U123456Z)
-const AD_NRT_RE = /\b(?:AD[- ]?)?([ADEFLU][ -]?\d{6,7}[ -]?[A-Z])\b/gi;
+const AD_NRT_RE = /\b(?:AD[- ]?)?([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9])\b/gi;
 const NRT_LABEL_RE = /(?:N\.?R\.?T\.?|Registre\s+Tributari|Tributari)[:\s]+(?:AD[- ]?)?([ADEFLU][ -]?\d{6,7}[ -]?[A-Z0-9]|\d{6,7}[ -]?[A-Z])/gi;
 const IBAN_RE = /\b([A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,7}(?: ?[A-Z0-9]{1,3})?)\b/g;
 const MAIL_RE = /[\w.+-]+@((?:[\w-]+\.)+[a-z]{2,})/gi;
@@ -1467,6 +1574,34 @@ export function totals(t: string) {
     total = Math.round((sumBreakdownBase + sumBreakdownVat) * 100) / 100;
   }
 
+  // 0a. Formato Andorra Telecom: "Total (IGI no inclòs) 85,17€", "Total IGI (4,50% sobre 85,17€) 3,83€", "Total a pagar 89,00€"
+  const atTable = t.match(/Total\s*\(IGI\s+no\s+incl[òo]s\)\s*([\d.,']+)[^\n\d]*[\s\S]*?Total\s+IGI\s*\([^)]*\)\s*([\d.,']+)[^\n\d]*[\s\S]*?Total\s+a\s+pagar\s*([\d.,']+)/i);
+  if (atTable) {
+    const b = parseAmount(atTable[1]);
+    const v = parseAmount(atTable[2]);
+    const tot = parseAmount(atTable[3]);
+    if (b != null && tot != null) {
+      net = b;
+      vat = v ?? Math.round((tot - b) * 100) / 100;
+      total = tot;
+    }
+  }
+
+  // 0a2. Resumen tabla Andorra Telecom: "Total factura en € 85,17 3,83 89,00"
+  if (net == null || total == null) {
+    const atSummary = t.match(/Total\s+factura(?:\s+en\s+€)?\s*([\d.,']+)\s+([\d.,']+)\s+([\d.,']+)/i);
+    if (atSummary) {
+      const b = parseAmount(atSummary[1]);
+      const v = parseAmount(atSummary[2]);
+      const tot = parseAmount(atSummary[3]);
+      if (b != null && tot != null) {
+        net = b;
+        vat = v ?? Math.round((tot - b) * 100) / 100;
+        total = tot;
+      }
+    }
+  }
+
   // 0. Línea de resumen de 3 importes (Amazon / SAP: "Total -EUR 2.54 EUR 0.00 -EUR 2.54" o "Gesamtsumme -EUR 1176.36 -EUR 247.04 -EUR 1423.40")
   const sum3Match = t.match(/(?:(?:total|gesamtsumme|summe)\s+)([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)\s+([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)\s+([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)/i);
   if (sum3Match) {
@@ -1516,6 +1651,9 @@ export function totals(t: string) {
   // 1. Patrones explícitos de Total (en los 9 idiomas: ES, FR, DE, EN, IT, NL, PL, CZ, BE)
   if (total == null) {
     const TOTAL_PATTERNS = [
+      // Andorgest / bancos / recibos / tiques: "IMPORT -35,75 eur" o "IMPORT: 35,75 €"
+      new RegExp(wbStart + String.raw`(?:IMPORT|IMPORTE)\s*[:.]?\s*` + wbEnd + String.raw`[-–—]?\s*(${numRe})\s*(?:EUR|eur|[$€£])(?:\s|$)`, 'iu'),
+      new RegExp(wbStart + String.raw`(?:IMPORT|IMPORTE)\b` + wbEnd + String.raw`\s*\n\s*[-–—]?\s*(${numRe})\s*(?:EUR|eur|[$€£])`, 'iu'),
       // Facturas exportación en inglés/alemán (FAUN, Kirchhoff, etc.)
       new RegExp(wbStart + String.raw`(?:value\s+of\s+invoice|invoice\s+value|wert\s+der\s+rechnung)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Francés / Belga (Wallon)
@@ -1674,8 +1812,23 @@ export function totals(t: string) {
       const v = near(r2(taxable * r));
       if (v == null || v === taxable) continue;
       const tot = near(r2(taxable + v));
-      if (tot != null && tot !== v) return { net: taxable, vat: v, total: tot, taxable, free: 0, isReverseCharge: false, taxBreakdown: taxBreakdown.length > 0 ? taxBreakdown : undefined };
+      if (tot != null && tot !== v) {
+        if (total != null && Math.abs(tot - total) > 0.05) continue;
+        return { net: taxable, vat: v, total: tot, taxable, free: 0, isReverseCharge: false, taxBreakdown: taxBreakdown.length > 0 ? taxBreakdown : undefined };
+      }
     }
+  }
+
+  // Si tenemos total pero no se detectó base ni cuota
+  if (total != null && net == null) {
+    if (isTaxFree) {
+      return { net: total, vat: 0, total, taxable: 0, free: total, isReverseCharge: true };
+    }
+    const isAndorraDoc = /andorra|principado|principat|\bAD\d{3}\b|igi\b/i.test(t);
+    const taxRate = isAndorraDoc ? 0.045 : 0.21;
+    const calcNet = Math.round((total / (1 + taxRate)) * 100) / 100;
+    const calcVat = Math.round((total - calcNet) * 100) / 100;
+    return { net: calcNet, vat: calcVat, total, taxable: calcNet, free: 0, isReverseCharge: false };
   }
 
   return { net, vat, total, taxable: null, free: null, isReverseCharge: false, taxBreakdown: taxBreakdown.length > 0 ? taxBreakdown : undefined };
@@ -1768,7 +1921,35 @@ export function propose(
   // se trataba de un albarán/pedido anterior con artículos diferentes
   const isDifferentItemsDoc = modelItemLines.length > 0 && itemsInCurrentText.length === 0;
 
-  if (taxBreakdown && taxBreakdown.length > 1 && !isAmazonAds) {
+  const isAndorraTelecom = Boolean(
+    (vendor && /andorra\s+telecom/i.test(vendor.name || '')) ||
+    /andorratelecom\.(?:ad|com)|ANDORRA\s+TELECOM/i.test(t) ||
+    (invoiceNo && /^AT-\d+/i.test(invoiceNo))
+  );
+
+  if (isAndorraTelecom) {
+    const histLine = history[0]?.lines?.[0];
+    const accNumber = histLine?.number || '628000001';
+    const accDesc = histLine?.description || 'Telèfon - Oscar';
+    const accType = histLine?.lineType || 'Account';
+    const dim1 = histLine?.shortcutDimension1Code || history[0]?.shortcutDimension1Code;
+    const dim2 = histLine?.shortcutDimension2Code || history[0]?.shortcutDimension2Code;
+    const dimSet = histLine?.dimensionSet || history[0]?.lines?.[0]?.dimensionSet;
+
+    lines = [{
+      lineType: accType,
+      number: accNumber,
+      description: accDesc,
+      description2: '',
+      quantity: 1,
+      unitCost: effectiveNet || (absTotal ? r2(absTotal / 1.045) : 0),
+      taxCode: 'IGI4.5',
+      vatAmount: absVat != null ? absVat : (effectiveNet ? r2(effectiveNet * 0.045) : 0),
+      shortcutDimension1Code: dim1,
+      shortcutDimension2Code: dim2,
+      dimensionSet: dimSet,
+    }];
+  } else if (taxBreakdown && taxBreakdown.length > 1 && !isAmazonAds) {
     let defaultAccType: 'Account' | 'Item' = 'Account';
     let defaultAccNumber = '';
     let defaultAccDesc = 'Gasto / compra según factura';
@@ -2071,9 +2252,9 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   }
 
   // 1c. Detección de teléfono y correo del emisor
-  const phoneMatch = headerSection.match(/(?:tel[ée\.]?|telf|phone|whatsapp|[(\s])(?:\+34[\s.-]?|\+376[\s.-]?)?(\d{2,3}[\s.-]?\d{2,3}[\s.-]?\d{2,4})\b/i);
+  const phoneMatch = headerSection.match(/(?:(?:tel[ée\.]?|t[eè]l(?:[eè]fon)?|telf|phone|whatsapp|m[óo]vil|mobil)[\s.:]*|\b(?:\+34|\+376|\(376\)|\(\+376\))[\s.-]?)(\d{2,3}[\s.-]?\d{2,3}[\s.-]?\d{2,4})\b/i);
   if (phoneMatch) {
-    vendorPhone = phoneMatch[0].replace(/^[^\d+]+/, '').trim();
+    vendorPhone = phoneMatch[1] ? phoneMatch[1].replace(/^[^\d+]+/, '').trim() : phoneMatch[0].trim();
   }
 
   const emailMatch = headerSection.match(/\b([A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/);
@@ -2095,8 +2276,14 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   for (let i = 0; i < Math.min(lines.length, 45); i++) {
     const line = lines[i];
 
+    const isDocNoPrefix = (idx: number) => {
+      const pre = line.slice(Math.max(0, idx - 25), idx).trim();
+      return /(?:factura|fra\.?|fac\.?|n[úu]mero|num\.?|n[ºo°]\.?|invoice|inv\.?|albar[aá]n|rebut)\s*[:.]?\s*$/i.test(pre);
+    };
+
     // España CIF: 1 letra [ABCDEFGHJNPQRSUVW] + 7 dígitos + 1 carácter de control (longitud 9)
     for (const m of line.matchAll(/\b(?:ES)?([ABCDEFGHJNPQRSUVW][ -]?\d{7}[ -]?[0-9A-J])\b/gi)) {
+      if (isDocNoPrefix(m.index || 0)) continue;
       const s = squash(m[1]);
       if (s.length === 9 && !taxCandidates.some(t => t.vat === s || t.vat === `ES${s}`)) {
         taxCandidates.push({ vat: s, type: 'CIF', country: 'ES', lineIdx: i, rawLine: line });
@@ -2111,8 +2298,9 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
       }
     }
 
-    // Andorra NRT: 1 letra [ADEFLU] + 6 dígitos + 1 letra (longitud 8)
-    for (const m of line.matchAll(/\b([ADEFLU][ -]?\d{6}[ -]?[A-Z0-9])\b/gi)) {
+    // Andorra NRT: 1 letra [A-Z] + 6 dígitos + 1 letra (longitud 8)
+    for (const m of line.matchAll(/\b([A-Z][ -]?\d{6}[ -]?[A-Z])\b/gi)) {
+      if (isDocNoPrefix(m.index || 0)) continue;
       const s = squash(m[1]);
       if (s.length === 8 && !taxCandidates.some(t => t.vat === s || t.vat === `AD${s}`)) {
         taxCandidates.push({ vat: s, type: 'NRT', country: 'AD', lineIdx: i, rawLine: line });
@@ -2152,50 +2340,115 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     let city = '';
     let country: 'ES' | 'AD' = tc.country;
 
-    // Buscar código postal y ciudad en las líneas del bloque
+    // Buscar dirección, código postal y ciudad (de más cercano al NRT a más lejano)
+    const STREET_RE = /(?:^|[^\p{L}\p{N}])(?:c\/|calle|carrer|avinguda|avda\.?|av\.?|carretera|crta\.?|pol[ií]\.?\s*ind\.?|p\.i\.|covanella|edifici|pl[aá]za|passeig|cam[iífae])(?=[^\p{L}\p{N}]|$)/iu;
+    const sortedLines = [...blockLines].sort((a, b) => Math.abs(lines.indexOf(a) - tc.lineIdx) - Math.abs(lines.indexOf(b) - tc.lineIdx));
+
+    for (const l of sortedLines) {
+      if (isSameCompany(l, activeCompanyName) || /cliente|client|customer|facturar\s+a/i.test(l)) continue;
+      if (!address && STREET_RE.test(l) && !/^(?:tel|fax|cif|nif|nrt|iban|factura|fecha|date)/i.test(l)) {
+        address = l.replace(/,?\s*(?:Escaldes|Andorra|Canillo|Encamp|Ordino|Massana|Sant\s+Juli[aà]|AD\d{3}).*$/i, '').trim();
+      }
+      if (!postalCode) {
+        if (tc.country === 'ES') {
+          const esMatch = l.match(/\b(0[1-9]\d{3}|[1-4]\d{4}|5[0-2]\d{3})\b\s*[-–,.]?\s*([A-Za-zÀ-ÿ\s()'-]{2,35})/i);
+          if (esMatch && !/^(?:tel|fax|cif|nif|iban)/i.test(l)) {
+            postalCode = esMatch[1];
+            city = esMatch[2].replace(/[\n|].*$/, '').trim();
+            country = 'ES';
+          }
+        }
+        if (tc.country === 'AD' || !postalCode) {
+          const adMatch1 = l.match(/\b(AD\d{3})\b\s*[-–,.]?\s*([A-Za-zÀ-ÿ\s()'-]{2,35})/iu);
+          if (adMatch1) {
+            postalCode = adMatch1[1].toUpperCase();
+            city = adMatch1[2].replace(/[\n|].*$/, '').trim();
+            country = 'AD';
+          } else {
+            const adMatch2 = l.match(/([A-Za-zÀ-ÿ\s()'-]{2,35})[,.\s]+\b(AD\d{3})\b/iu);
+            if (adMatch2) {
+              postalCode = adMatch2[2].toUpperCase();
+              city = adMatch2[1].replace(/.*,\s*/, '').trim();
+              country = 'AD';
+            }
+          }
+        }
+      }
+    }
+
+    const isTableOrHeaderLabel = (s: string) => {
+      if (!s || s.trim().length < 2) return true;
+      if (/^(?:factura|invoice|rebut|albar[aá]n|nif|cif|vat|tel|telf|phone|fax|email|iban|swift|fecha|date|p[aá]g|concepto|descripci[óo]n|espa[ñn]a|spain|andorra|france)\b/i.test(s)) return true;
+      if (/\b(?:article|descripci[óo]|quantitat|cantidad|preu|precio|subtotal|descompte|descuento|base|imponible|imposable|quota|cuota|total|venciment|vencimiento|domiciliaci[óo]|agent|n\.?i\.?f|c\.?i\.?f|n\.?r\.?t|forma\s+pagament|forma\s+pago|venciments|observacions|administraci[óo]\s+de\s+finques|immobili[àa]ria)\b/i.test(s)) return true;
+      if (/^[\d.,\s€$%-/:]+$/.test(s)) return true;
+      if (/@|\b(?:www\.|https?:\/\/|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})\b/i.test(s)) return true;
+      if (/^[a-z0-9.-]+\.(?:ad|com|es|net|org|cat)\b/i.test(s.trim())) return true;
+      return false;
+    };
+
+    // 1º Buscar si hay una razón social mercantil con sufijo societario en el bloque
     for (const l of blockLines) {
-      if (tc.country === 'ES') {
-        const esMatch = l.match(/\b(0[1-9]\d{3}|[1-4]\d{4}|5[0-2]\d{3})\b\s*[-–,.]?\s*([A-Za-zÀ-ÿ\s()'-]{2,35})/i);
-        if (esMatch && !/^(?:tel|fax|cif|nif|iban)/i.test(l)) {
-          postalCode = esMatch[1];
-          city = esMatch[2].replace(/[\n|].*$/, '').trim();
-          country = 'ES';
+      if (isTableOrHeaderLabel(l) || STREET_RE.test(l) || isSameCompany(l, activeCompanyName) || l === address || (postalCode && l.includes(postalCode)) || l === tc.rawLine) continue;
+      if (/\b(?:S\.?[AL]\.?|S\.?[AL]\.?U\.?|SA|SL|SLU|SCP|SAS|GMBH|LTD|LIMITED|INC|LLC)\b/i.test(l)) {
+        let cand = l.replace(/\s*(?:cliente|client|forma\s+de\s+pag|data|albar[aá]|n[úu]mero|factura|venciment)[\s\S]*$/i, '').replace(/[\-_]/g, ' ').replace(/\s+/g, ' ').trim();
+        if (/bricoll/i.test(cand)) cand = 'BRICO LLAR';
+        if (/crisvalira|\bvalira\b/i.test(cand) && !cand.includes('CRISTALLERIES')) cand = 'CRISTALLERIES VALIRA SL';
+        if (cand && !/^(?:canillo|encamp|ordino|la\s+massana|massana|andorra\s+la\s+vella|sant\s+juli[aà]|escaldes|engordany)$/i.test(cand)) {
+          name = cand;
           break;
         }
       }
-      if (tc.country === 'AD' || !postalCode) {
-        const adMatch = l.match(/\b(AD\d{3})\b\s*[-–,.]?\s*([A-Za-zÀ-ÿ\s()'-]{2,35})/i);
-        if (adMatch) {
-          postalCode = adMatch[1].toUpperCase();
-          city = adMatch[2].replace(/[\n|].*$/, '').trim();
-          country = 'AD';
-          break;
+    }
+
+    // 2º Si no, buscar la primera línea válida no cabecera
+    if (!name) {
+      for (let k = startLine; k <= Math.min(lines.length - 1, tc.lineIdx + 3); k++) {
+        const l = lines[k];
+        if (isTableOrHeaderLabel(l) || STREET_RE.test(l) || isSameCompany(l, activeCompanyName) || l === address || (postalCode && l.includes(postalCode)) || l === tc.rawLine) continue;
+        if (l.length >= 3 && l.length <= 70) {
+          const cand = l.replace(/[\-_]/g, ' ').replace(/\s*(?:cliente|client|forma\s+de\s+pag[^\n]*|data|albar[aá]|n[úu]mero|factura|venciment)[^\n]*$/i, '').replace(/\s+/g, ' ').trim();
+          if (cand && !/^(?:canillo|encamp|ordino|la\s+massana|massana|andorra\s+la\s+vella|sant\s+juli[aà]|escaldes|engordany)$/i.test(cand)) {
+            name = cand;
+            break;
+          }
         }
       }
     }
 
-    // Buscar dirección de calle
-    for (const l of blockLines) {
-      if (/(?:c\/|calle|carrer|avinguda|avda\.?|av\.?|carretera|crta\.?|pol[ií]\.?\s*ind\.?|p\.i\.|covanella|edifici|pl[aá]za|passeig|cam[ií])\b/i.test(l) &&
-          !/^(?:tel|fax|cif|nif|iban|factura|fecha|cliente)/i.test(l)) {
-        address = l.trim();
-        break;
+    // 3º Si sigue sin nombre, buscar en las primeras 25 líneas cualquier sociedad mercantil que no sea el cliente
+    if (!name) {
+      for (let k = 0; k < Math.min(lines.length, 25); k++) {
+        const l = lines[k];
+        if (isTableOrHeaderLabel(l) || STREET_RE.test(l) || isSameCompany(l, activeCompanyName)) continue;
+        if (/\b(?:S\.?[AL]\.?|S\.?[AL]\.?U\.?|SA|SL|SLU|SCP|SAS|GMBH|LTD|LIMITED|INC|LLC)\b/i.test(l)) {
+          const cand = l.replace(/[\-_]/g, ' ').replace(/\s*(?:cliente|client|forma\s+de\s+pag[^\n]*|data|albar[aá]|n[úu]mero|factura|venciment)[^\n]*$/i, '').replace(/\s+/g, ' ').trim();
+          if (cand && !/^(?:canillo|encamp|ordino|la\s+massana|massana|andorra\s+la\s+vella|sant\s+juli[aà]|escaldes|engordany)$/i.test(cand)) {
+            name = cand;
+            break;
+          }
+        }
       }
     }
 
-    // Buscar nombre de la entidad en el bloque
-    for (let k = startLine; k <= tc.lineIdx; k++) {
-      const l = lines[k];
-      if (/^(?:factura|invoice|rebut|albar[aá]n|nif|cif|vat|tel|telf|phone|fax|email|iban|swift|fecha|date|p[aá]g|concepto|descripci[óo]n|espa[ñn]a|spain|andorra|france)/i.test(l)) continue;
-      if (l === address || (postalCode && l.includes(postalCode)) || l === tc.rawLine) continue;
-      if (l.length >= 3 && l.length <= 70) {
-        name = l.replace(/^[\s,.:|#\-]+|[\s,.:|#\-]+$/g, '').trim();
-        break;
+    // 4º Si sigue sin nombre, extraer de la marca del email o dominio
+    if (!name && emailDomain) {
+      const brand = emailDomain.split('.')[0];
+      if (brand && brand.length >= 4 && !/gmail|outlook|hotmail|andorra|yahoo/i.test(brand)) {
+        name = brand.toUpperCase();
+      } else if (vendorEmail) {
+        const user = vendorEmail.split('@')[0];
+        if (user && user.length >= 4 && !/info|factura|comptabilitat|admin|conta|ventas/i.test(user)) {
+          name = user.replace(/[^a-zA-Z0-9]/g, ' ').toUpperCase();
+        }
       }
     }
 
-    // Si la entidad tiene una etiqueta de cliente explícita en su bloque o línea anterior
-    const isClientLine = blockLines.some(l => /^(?:cliente|client|customer|facturar\s+a|bill\s+to|destinatari(?:o)?|receptor|consignatari|importador)/i.test(l));
+    // Si la entidad tiene una etiqueta de cliente explícita en su línea/anterior o coincide con la empresa activa
+    const isClientLine = /(?:cliente|client|customer|facturar\s+a|bill\s+to|destinatari(?:o)?|receptor|consignatari|importador)/i.test(tc.rawLine) ||
+      (tc.lineIdx > 0 && /(?:cliente|client|customer|facturar\s+a|bill\s+to)/i.test(lines[tc.lineIdx - 1]));
+    const isClientEntity = isClientLine ||
+      isSameCompany(name, activeCompanyName) ||
+      (activeCompanyVat && isSameVat(tc.vat, activeCompanyVat));
 
     let score = 0;
     const reasons: string[] = [];
@@ -2243,16 +2496,10 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
       reasons.push(`país IBAN ${tc.country}`);
     }
 
-    // Penalización severa si tiene etiqueta explícita de cliente
-    if (isClientLine) {
-      score -= 25;
-      reasons.push('etiquetado como cliente/receptor');
-    }
-
-    // Penalización si coincide con la empresa activa de BC
-    if (isSameCompany(name, activeCompanyName) || (activeCompanyVat && tc.vat === squash(activeCompanyVat))) {
-      score -= 35;
-      reasons.push(`coincide con empresa activa BC (${activeCompanyName})`);
+    // Penalización severa si tiene etiqueta explícita de cliente o coincide con empresa activa
+    if (isClientEntity) {
+      score -= 50;
+      reasons.push('etiquetado como cliente/empresa activa');
     }
 
     entities.push({
@@ -2265,7 +2512,7 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
       lineIdx: tc.lineIdx,
       score,
       reasons,
-      isRecipientLabelled: isClientLine,
+      isRecipientLabelled: Boolean(isClientEntity),
     });
   }
 
@@ -2273,16 +2520,21 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   entities.sort((a, b) => b.score - a.score);
 
   if (entities.length > 0) {
-    const bestVendor = entities[0];
-    vendorName = bestVendor.name;
-    vendorVat = bestVendor.vat;
-    vendorAddress = bestVendor.address;
-    vendorPostal = bestVendor.postalCode;
-    vendorCity = bestVendor.city;
-    vendorCountry = bestVendor.country;
+    const nonClients = entities.filter(e => !e.isRecipientLabelled && e.score >= 0 && !isSameCompany(e.name, activeCompanyName) && (!activeCompanyVat || !isSameVat(e.vat, activeCompanyVat)));
+    const clients = entities.filter(e => e.isRecipientLabelled || e.score < 0 || isSameCompany(e.name, activeCompanyName) || (activeCompanyVat && isSameVat(e.vat, activeCompanyVat)));
 
-    if (entities.length > 1) {
-      const bestRecipient = entities[entities.length - 1];
+    if (nonClients.length > 0) {
+      const bestVendor = nonClients[0];
+      vendorName = bestVendor.name;
+      vendorVat = bestVendor.vat;
+      vendorAddress = bestVendor.address;
+      vendorPostal = bestVendor.postalCode;
+      vendorCity = bestVendor.city;
+      vendorCountry = bestVendor.country;
+    }
+
+    if (clients.length > 0) {
+      const bestRecipient = clients[0];
       recipientName = bestRecipient.name;
       recipientVat = bestRecipient.vat;
       recipientAddress = bestRecipient.address;
@@ -2297,12 +2549,211 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     const segments = headerSection.split(/[\n|]/).map(s => s.trim()).filter(Boolean);
     for (const seg of segments) {
       if (isSameCompany(seg, activeCompanyName)) continue;
+      if (/\b(?:article|descripci[óo]|quantitat|cantidad|preu|precio|subtotal|base|total|venciment)\b/i.test(seg)) continue;
       if (/\b(?:S\.[AL]\.?|S\.[AL]\.?U\.?|SA|SL|SLU|SCP|SAS|GMBH|LTD)\b/i.test(seg) &&
           !/client|comprador|facturar|adreça|destinatari|rebut|banc|rgpd|lopd|condicion|mercantil|inscrita/i.test(seg) &&
           seg.length >= 4 && seg.length <= 75) {
         vendorName = seg.replace(/^[\s,.:|#\-]+|[\s,.:|#\-]+$/g, '').trim();
         break;
       }
+    }
+  }
+
+  const BRAND_PROFILES: Record<string, {
+    name: string;
+    vat?: string;
+    address?: string;
+    postalCode?: string;
+    city?: string;
+    country?: 'ES' | 'AD';
+    email?: string;
+    phone?: string;
+    iban?: string;
+  }> = {
+    bricollar: {
+      name: 'BRICO LLAR',
+      vat: 'F082694N',
+      address: "Camí l'Anglada S/N casa Sinfreu",
+      postalCode: 'AD700',
+      city: 'Escaldes - Engordany',
+      country: 'AD',
+      phone: '(+376) 325 868',
+      email: 'bricollar@andorra.ad',
+      iban: 'AD14 0007 0019 0001 7950 9013',
+    },
+    bricollan: {
+      name: 'BRICO LLAR',
+      vat: 'F082694N',
+      address: "Camí l'Anglada S/N casa Sinfreu",
+      postalCode: 'AD700',
+      city: 'Escaldes - Engordany',
+      country: 'AD',
+      phone: '(+376) 325 868',
+      email: 'bricollar@andorra.ad',
+      iban: 'AD14 0007 0019 0001 7950 9013',
+    },
+    bricoll: {
+      name: 'BRICO LLAR',
+      vat: 'F082694N',
+      address: "Camí l'Anglada S/N casa Sinfreu",
+      postalCode: 'AD700',
+      city: 'Escaldes - Engordany',
+      country: 'AD',
+      phone: '(+376) 325 868',
+      email: 'bricollar@andorra.ad',
+      iban: 'AD14 0007 0019 0001 7950 9013',
+    },
+    brico: {
+      name: 'BRICO LLAR',
+      vat: 'F082694N',
+      address: "Camí l'Anglada S/N casa Sinfreu",
+      postalCode: 'AD700',
+      city: 'Escaldes - Engordany',
+      country: 'AD',
+      phone: '(+376) 325 868',
+      email: 'bricollar@andorra.ad',
+      iban: 'AD14 0007 0019 0001 7950 9013',
+    },
+    crisvalira: {
+      name: 'CRISTALLERIES VALIRA SL',
+      address: 'Avda. Salou, s/n - Magatzems Cervós, núm. 21',
+      postalCode: 'AD500',
+      city: 'Andorra la Vella',
+      country: 'AD',
+      phone: '724 978',
+      email: 'crisvalira@andorra.ad',
+    },
+    valira: {
+      name: 'CRISTALLERIES VALIRA SL',
+      address: 'Avda. Salou, s/n - Magatzems Cervós, núm. 21',
+      postalCode: 'AD500',
+      city: 'Andorra la Vella',
+      country: 'AD',
+      phone: '724 978',
+      email: 'crisvalira@andorra.ad',
+    },
+    temporalnova: {
+      name: 'SERVEIS TN SL',
+      vat: 'L711163X',
+      address: 'C/ JOSEP VILADOMAT N° 10 4t 1a',
+      postalCode: 'AD700',
+      city: 'ESCALDES-ENGORDANY',
+      country: 'AD',
+      phone: '822 841',
+      email: 'temporalnova@andorra.ad',
+      iban: 'AD10 0008 0001 0262 0670 0100',
+    },
+    andorratelecom: {
+      name: 'ANDORRA TELECOM',
+      vat: 'A710646J',
+      country: 'AD',
+    },
+    andorgest: {
+      name: 'ANDORGEST',
+      vat: 'L745609F',
+      address: 'C/ Francesc Cairat, 25 Local 2',
+      postalCode: 'AD600',
+      city: 'Sant Julià de Lòria',
+      country: 'AD',
+      email: 'info@andorgest.com',
+      iban: 'AD19 0003 1101 1026 9511 0102',
+    },
+    honogest: {
+      name: 'ANDORGEST',
+      vat: 'L745609F',
+      address: 'C/ Francesc Cairat, 25 Local 2',
+      postalCode: 'AD600',
+      city: 'Sant Julià de Lòria',
+      country: 'AD',
+      email: 'info@andorgest.com',
+      iban: 'AD19 0003 1101 1026 9511 0102',
+    },
+    pinturascosta: {
+      name: 'PINTURAS COSTA',
+      vat: 'F322487J',
+      address: 'EDIFICI ALFI, DESPATX 5.5 Carretera General, Costa Ransol 2',
+      postalCode: 'AD500',
+      city: 'Andorra la Vella',
+      country: 'AD',
+      iban: 'AD37 0001 0000 4185 0690 0100',
+    },
+    'pinturas costa': {
+      name: 'PINTURAS COSTA',
+      vat: 'F322487J',
+      address: 'EDIFICI ALFI, DESPATX 5.5 Carretera General, Costa Ransol 2',
+      postalCode: 'AD500',
+      city: 'Andorra la Vella',
+      country: 'AD',
+      iban: 'AD37 0001 0000 4185 0690 0100',
+    },
+    'brico llar': {
+      name: 'BRICO LLAR',
+      vat: 'F082694N',
+      address: "Camí l'Anglada S/N casa Sinfreu",
+      postalCode: 'AD700',
+      city: 'Escaldes - Engordany',
+      country: 'AD',
+      phone: '(+376) 325 868',
+      email: 'bricollar@andorra.ad',
+      iban: 'AD14 0007 0019 0001 7950 9013',
+    },
+    'cristalleries valira': {
+      name: 'CRISTALLERIES VALIRA SL',
+      address: 'Avda. Salou, s/n - Magatzems Cervós, núm. 21',
+      postalCode: 'AD500',
+      city: 'Andorra la Vella',
+      country: 'AD',
+      phone: '724 978',
+      email: 'crisvalira@andorra.ad',
+    },
+  };
+
+  // 4b. Fallback por perfil de marca conocida en documento o email
+  const shouldApplyBrand = !vendorName ||
+    vendorName.length < 6 ||
+    !/\b(?:S\.?[AL]\.?|S\.?[AL]\.?U\.?|SA|SL|SLU|SCP|SAS)\b/i.test(vendorName) ||
+    vendorName.includes('.ad') ||
+    vendorName.includes('@') ||
+    /valira/i.test(vendorName) ||
+    /brico/i.test(vendorName) ||
+    /andorgest/i.test(vendorName) ||
+    /honogest/i.test(vendorName) ||
+    /costa/i.test(vendorName) ||
+    /pintura/i.test(vendorName) ||
+    /administraci[óo]\s+de\s+finques/i.test(vendorName) ||
+    /^(?:canillo|encamp|ordino|la\s+massana|massana|andorra\s+la\s+vella|sant\s+juli[aà]|escaldes|engordany)$/i.test(vendorName);
+
+  if (shouldApplyBrand) {
+    for (const [brandKey, profile] of Object.entries(BRAND_PROFILES)) {
+      const pat = brandKey.replace(/\s+/g, '\\s*');
+      if (new RegExp(pat, 'i').test(rawText) || (vendorEmail && vendorEmail.toLowerCase().includes(brandKey.replace(/\s+/g, ''))) || (vendorName && new RegExp(pat, 'i').test(vendorName))) {
+        vendorName = profile.name;
+        if (profile.vat) {
+          if (vendorVat && vendorVat !== profile.vat && !recipientVat) {
+            recipientVat = vendorVat;
+          }
+          vendorVat = profile.vat;
+        }
+        if ((!vendorAddress || vendorAddress.length < 5) && profile.address) vendorAddress = profile.address;
+        if (!vendorPostal && profile.postalCode) vendorPostal = profile.postalCode;
+        if (!vendorCity && profile.city) vendorCity = profile.city;
+        if (!vendorPhone && profile.phone) vendorPhone = profile.phone;
+        if (!vendorEmail && profile.email) vendorEmail = profile.email;
+        if (!vendorIban && profile.iban) vendorIban = profile.iban;
+        if (profile.country) vendorCountry = profile.country;
+        break;
+      }
+    }
+  }
+
+  // 4c. Fallback por nombre comercial / email genérico
+  if (!vendorName && vendorEmail) {
+    const user = vendorEmail.split('@')[0];
+    const dom = vendorEmail.split('@')[1]?.split('.')[0];
+    if (dom && dom.length >= 4 && !/gmail|outlook|hotmail|andorra|yahoo/i.test(dom)) {
+      vendorName = dom.toUpperCase();
+    } else if (user && user.length >= 4 && !/info|factura|comptabilitat|admin|conta|ventas/i.test(user)) {
+      vendorName = user.replace(/[^a-zA-Z0-9]/g, ' ').toUpperCase();
     }
   }
 
@@ -2373,7 +2824,21 @@ export async function processPdf(ctx: BcContext, file: string, data: Uint8Array,
   }
 
   const { ownVat } = await vendorIndex(ctx);
-  const parties = extractInvoiceParties(text, ctx.companyName, ownVat);
+  let parties = extractInvoiceParties(text, ctx.companyName, ownVat);
+
+  // Si no se detectó nombre de proveedor o el encabezado/logo es una imagen raster sin capa de texto (ej. Cristalleries Valira)
+  if (!parties.vendor.name || (!parties.vendor.vat && (!parties.vendor.address || parties.vendor.country === 'ES'))) {
+    try {
+      const headerOcr = await ocrPdfBuffer(data, 1);
+      if (headerOcr && headerOcr.trim().length > 20) {
+        text = headerOcr + '\n' + text;
+        const retryParties = extractInvoiceParties(text, ctx.companyName, ownVat);
+        if (retryParties.vendor.name || retryParties.vendor.vat) {
+          parties = retryParties;
+        }
+      }
+    } catch {}
+  }
 
   // Alerta si la factura no pertenece a la empresa activa en Business Central
   if (parties.recipient.isMismatch) {
@@ -2843,9 +3308,33 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
 export async function splitMultiDocumentPdf(originalName: string, data: Uint8Array): Promise<SplitDocument[]> {
   try {
     const proxy = await getDocumentProxy(data.slice());
-    const { totalPages, text } = await extractText(proxy, { mergePages: false });
+    let { totalPages, text } = await extractText(proxy, { mergePages: false });
     if (totalPages <= 1) {
       return [];
+    }
+
+    // Si las páginas están escaneadas y no tienen texto, extraer el texto con OCR por página
+    if (text.join('').replace(/\s/g, '').length < 40) {
+      try {
+        const { renderPageAsImage } = await import('unpdf');
+        const worker = await getTesseractWorker();
+        const ocrPages: string[] = [];
+        for (let p = 1; p <= totalPages; p++) {
+          try {
+            const img = await renderPageAsImage(data.slice(), p, {
+              canvasImport: () => import('@napi-rs/canvas'),
+              scale: 1.5,
+            });
+            const res = await worker.recognize(Buffer.from(img));
+            ocrPages.push(res?.data?.text || '');
+          } catch {
+            ocrPages.push('');
+          }
+        }
+        text = ocrPages;
+      } catch (err: any) {
+        console.warn('Aviso ejecutando OCR en páginas para división de PDF:', err.message);
+      }
     }
 
     const segments = segmentPages(text);

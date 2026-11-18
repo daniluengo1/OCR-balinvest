@@ -717,8 +717,8 @@ export default function OcrPage() {
             companyCountry={companyCountry}
             company={selectedCompany !== 'ALL' ? selectedCompany : undefined}
             initialData={{
-              name: modalVendorDoc.suggestedVendor?.name || '',
-              vat: modalVendorDoc.suggestedVendor?.vat || modalVendorDoc.ids?.find(id => id.startsWith('nrt:') || id.startsWith('cif:') || id.startsWith('vat:'))?.split(':')[1]?.replace(/^(?:ES|AD)/i, '') || '',
+              name: modalVendorInitialOverride?.name || modalVendorDoc.suggestedVendor?.name || '',
+              vat: modalVendorInitialOverride?.vat || modalVendorDoc.suggestedVendor?.vat || modalVendorDoc.ids?.find(id => id.startsWith('nrt:') || id.startsWith('cif:') || id.startsWith('vat:'))?.split(':')[1]?.replace(/^(?:ES|AD)/i, '') || '',
               address: modalVendorDoc.suggestedVendor?.address || '',
               postalCode: modalVendorDoc.suggestedVendor?.postalCode || '',
               city: modalVendorDoc.suggestedVendor?.city || '',
