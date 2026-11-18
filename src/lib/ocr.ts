@@ -149,10 +149,25 @@ export async function getTesseractWorker() {
       const fs = await import('fs');
       const tmpDir = os.tmpdir();
       try {
-        const localTrainedData = path.resolve(process.cwd(), 'spa.traineddata');
+        const candidatePaths = [
+          path.resolve(process.cwd(), 'public', 'spa.traineddata'),
+          path.resolve(process.cwd(), 'spa.traineddata'),
+          path.join(__dirname, 'spa.traineddata'),
+          path.join(__dirname, 'public', 'spa.traineddata'),
+          path.join(__dirname, '..', 'public', 'spa.traineddata'),
+          path.join(__dirname, '..', '..', 'public', 'spa.traineddata'),
+          path.join(__dirname, '..', '..', '..', 'public', 'spa.traineddata'),
+        ];
+        let foundPath: string | null = null;
+        for (const p of candidatePaths) {
+          if (fs.existsSync(p)) {
+            foundPath = p;
+            break;
+          }
+        }
         const destTrainedData = path.join(tmpDir, 'spa.traineddata');
-        if (fs.existsSync(localTrainedData) && !fs.existsSync(destTrainedData)) {
-          fs.copyFileSync(localTrainedData, destTrainedData);
+        if (foundPath && (!fs.existsSync(destTrainedData) || fs.statSync(destTrainedData).size === 0)) {
+          fs.copyFileSync(foundPath, destTrainedData);
         }
       } catch (err: any) {
         console.warn('Aviso copiando spa.traineddata a tmpdir:', err?.message);
@@ -160,6 +175,7 @@ export async function getTesseractWorker() {
       return await createWorker('spa', 1, {
         cachePath: tmpDir,
         gzip: false,
+        logger: () => {},
       });
     })().catch((err) => {
       tesseractWorkerPromise = null;
@@ -218,7 +234,7 @@ export async function ocrPdfBuffer(data: Uint8Array, maxPages = 2): Promise<stri
     console.warn('Aviso intentando OCR con Gemini API:', err?.message);
   }
 
-  // 2. OCR local con Tesseract.js y renderizado de páginas de @napi-rs/canvas con guardia de timeout de 8.5s
+  // 2. OCR local con Tesseract.js y renderizado de páginas de @napi-rs/canvas con guardia de timeout de 12s
   const ocrWork = async () => {
     const { renderPageAsImage, getDocumentProxy } = await import('unpdf');
     const proxy = await getDocumentProxy(data.slice());
@@ -230,7 +246,7 @@ export async function ocrPdfBuffer(data: Uint8Array, maxPages = 2): Promise<stri
       try {
         const img = await renderPageAsImage(data.slice(), p, {
           canvasImport: () => getCanvasModule(),
-          scale: 1.5,
+          scale: 1.4,
         });
         const res = await worker.recognize(Buffer.from(img));
         if (res?.data?.text) {
@@ -244,7 +260,7 @@ export async function ocrPdfBuffer(data: Uint8Array, maxPages = 2): Promise<stri
   };
 
   const timeoutPromise = new Promise<string>((_, reject) =>
-    setTimeout(() => reject(new Error('OCR execution timeout')), 8500)
+    setTimeout(() => reject(new Error('OCR execution timeout')), 12000)
   );
 
   try {
@@ -1677,6 +1693,40 @@ export function totals(t: string) {
     }
   }
 
+  // 0a3. Formato Andorgest / Administració de finques: "Total Factura(EUR) 838,60"
+  if (total == null) {
+    const andorgestTot = t.match(/Total\s+Factura(?:\s*\([A-Z]{3}\))?[:\s]*([\d.,']+)/i);
+    if (andorgestTot) {
+      const tot = parseAmount(andorgestTot[1]);
+      if (tot != null && tot > 0) {
+        total = tot;
+      }
+    }
+  }
+
+  if (net == null) {
+    const andorgestNet = t.match(/(?:HONORARIS\s+ADMINISTRACI[ÓO][\s\S]*?|Import\s*net[\s\S]*?|Base\s*(?:IGI|161|1G1)[\s\S]*?)([\d]{2,4}[.,]\d{2})/i);
+    if (andorgestNet) {
+      const n = parseAmount(andorgestNet[1]);
+      if (n != null && n > 0 && (total == null || n <= total)) {
+        net = n;
+      }
+    }
+  }
+
+  if (vat == null && total != null && net != null) {
+    const andorgestVat = t.match(/(?:Quota\s*(?:IGI|161|1G1)|4\s*[,.]\s*50\s*%\s*|450\s*\)\s*)([\d]{1,3}[.,]\d{2})/i);
+    if (andorgestVat) {
+      const v = parseAmount(andorgestVat[1]);
+      if (v != null && Math.abs(Math.round((net + v) * 100) - Math.round(total * 100)) <= 2) {
+        vat = v;
+      }
+    }
+    if (vat == null && total > net) {
+      vat = Math.round((total - net) * 100) / 100;
+    }
+  }
+
   // 0. Línea de resumen de 3 importes (Amazon / SAP: "Total -EUR 2.54 EUR 0.00 -EUR 2.54" o "Gesamtsumme -EUR 1176.36 -EUR 247.04 -EUR 1423.40")
   const sum3Match = t.match(/(?:(?:total|gesamtsumme|summe)\s+)([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)\s+([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)\s+([-–—]?(?:[A-Z]{3}|[$€£])?\s*[-–—]?\s*[\d.,']+)/i);
   if (sum3Match) {
@@ -2732,21 +2782,45 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     },
     andorgest: {
       name: 'ANDORGEST',
-      vat: 'L703366Y',
-      address: 'C/ Francesc Cairat, 25 Local 2',
+      vat: 'L703396Y',
+      address: 'C/ de les Escoles núm. 25-27, Local 1',
       postalCode: 'AD600',
       city: 'Sant Julià de Lòria',
       country: 'AD',
+      phone: '+376 741 486',
+      email: 'info@andorgest.com',
+      iban: 'AD19 0003 1101 1026 9511 0102',
+    },
+    'andorgest finques': {
+      name: 'ANDORGEST',
+      vat: 'L703396Y',
+      address: 'C/ de les Escoles núm. 25-27, Local 1',
+      postalCode: 'AD600',
+      city: 'Sant Julià de Lòria',
+      country: 'AD',
+      phone: '+376 741 486',
+      email: 'info@andorgest.com',
+      iban: 'AD19 0003 1101 1026 9511 0102',
+    },
+    'administracio de finques': {
+      name: 'ANDORGEST',
+      vat: 'L703396Y',
+      address: 'C/ de les Escoles núm. 25-27, Local 1',
+      postalCode: 'AD600',
+      city: 'Sant Julià de Lòria',
+      country: 'AD',
+      phone: '+376 741 486',
       email: 'info@andorgest.com',
       iban: 'AD19 0003 1101 1026 9511 0102',
     },
     honogest: {
       name: 'ANDORGEST',
-      vat: 'L703366Y',
-      address: 'C/ Francesc Cairat, 25 Local 2',
+      vat: 'L703396Y',
+      address: 'C/ de les Escoles núm. 25-27, Local 1',
       postalCode: 'AD600',
       city: 'Sant Julià de Lòria',
       country: 'AD',
+      phone: '+376 741 486',
       email: 'info@andorgest.com',
       iban: 'AD19 0003 1101 1026 9511 0102',
     },
@@ -2856,8 +2930,11 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     /cervos/i.test(rawText) ||
     /724\s*978/i.test(rawText) ||
     /l-?707778/i.test(rawText) ||
+    /l-?703396/i.test(rawText) ||
     /l-?703366/i.test(rawText) ||
     /f-?082694/i.test(rawText) ||
+    /andorgest/i.test(rawText) ||
+    /administraci[óo]\s+de\s+finques/i.test(rawText) ||
     /administraci[óo]\s+de\s+finques/i.test(vendorName) ||
     /^(?:canillo|encamp|ordino|la\s+massana|massana|andorra\s+la\s+vella|sant\s+juli[aà]|escaldes|engordany)$/i.test(vendorName);
 
@@ -3463,8 +3540,13 @@ export async function splitMultiDocumentPdf(originalName: string, data: Uint8Arr
       return [];
     }
 
-    // Si las páginas están escaneadas y no tienen texto, extraer el texto con OCR por página con límite y timeout
+    // Si las páginas están escaneadas y no tienen texto nativo:
+    // Para 4 páginas o menos es casi con seguridad una factura única multipágina.
+    // Retornamos [] para evitar duplicar el tiempo de OCR y evitar agotar el timeout de Vercel (15s).
     if (text.join('').replace(/\s/g, '').length < 40) {
+      if (totalPages <= 4) {
+        return [];
+      }
       try {
         const splitOcrWork = async () => {
           const { renderPageAsImage } = await import('unpdf');
@@ -3475,7 +3557,7 @@ export async function splitMultiDocumentPdf(originalName: string, data: Uint8Arr
             try {
               const img = await renderPageAsImage(data.slice(), p, {
                 canvasImport: () => getCanvasModule(),
-                scale: 1.5,
+                scale: 1.2,
               });
               const res = await worker.recognize(Buffer.from(img));
               ocrPages.push(res?.data?.text || '');
@@ -3490,7 +3572,7 @@ export async function splitMultiDocumentPdf(originalName: string, data: Uint8Arr
         };
 
         const timeoutPromise = new Promise<string[]>((_, reject) =>
-          setTimeout(() => reject(new Error('Split OCR timeout')), 8500)
+          setTimeout(() => reject(new Error('Split OCR timeout')), 6500)
         );
 
         text = await Promise.race([splitOcrWork(), timeoutPromise]);

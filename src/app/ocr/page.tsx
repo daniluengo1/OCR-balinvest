@@ -4,11 +4,12 @@ import { VendorCombobox, type BcVendor } from '@/components/VendorCombobox';
 
 import { Fragment, useState, useEffect } from 'react';
 import Link from 'next/link';
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Tag, Trash2, TrendingUp, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Sparkles, Tag, Trash2, TrendingUp, Upload, X } from 'lucide-react';
 import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
 import { NewVendorModal } from '@/components/NewVendorModal';
+import { GeminiConfigModal } from '@/components/GeminiConfigModal';
 import ReceiptsMatchingSection from '@/components/ReceiptsMatchingSection';
 import type { VendorCandidate } from '@/lib/ocr';
 import type { BcItem } from '@/app/api/items/route';
@@ -122,6 +123,24 @@ export default function OcrPage() {
   const [companyCountry, setCompanyCountry] = useState<string>('ES');
   const [companyVendors, setCompanyVendors] = useState<BcVendor[]>([]);
   const [isRefreshingVendors, setIsRefreshingVendors] = useState<boolean>(false);
+  const [showGeminiModal, setShowGeminiModal] = useState<boolean>(false);
+  const [geminiConfigured, setGeminiConfigured] = useState<boolean>(false);
+
+  useEffect(() => {
+    fetch('/api/ocr/gemini-config')
+      .then(res => res.json())
+      .then(data => {
+        if (data.hasKey) setGeminiConfigured(true);
+      })
+      .catch(() => {});
+  }, []);
+
+  const reprocessFile = (fileName: string) => {
+    const file = files.find(f => f.name === fileName);
+    if (file) {
+      parse(file);
+    }
+  };
 
   const refreshCompanyVendors = async () => {
     if (!selectedCompany || selectedCompany === 'ALL') return;
@@ -582,16 +601,32 @@ export default function OcrPage() {
               Revisa y crea cada una como Purchase Invoice sin registrar, con el PDF adjunto; regístrala (Post) en BC.
             </p>
           </div>
-          <div className="flex items-center bg-gray-200/80 p-1 rounded-xl text-xs font-semibold shrink-0">
-            <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-indigo-900 shadow-sm border border-gray-200 font-bold">
-              <ShoppingCart size={14} className="text-indigo-600" /> Facturas Compra
-            </span>
-            <Link
-              href="/ocr-ventas"
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 hover:text-gray-900 transition-colors"
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <button
+              type="button"
+              onClick={() => setShowGeminiModal(true)}
+              className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border shadow-2xs transition-all cursor-pointer ${
+                geminiConfigured
+                  ? 'bg-purple-50 text-purple-700 border-purple-200 hover:bg-purple-100'
+                  : 'bg-white text-gray-700 border-gray-300 hover:bg-gray-50'
+              }`}
+              title="Configurar IA Gemini Vision para transcripción automática de fotocopias y documentos difíciles"
             >
-              <TrendingUp size={14} /> Facturas Venta
-            </Link>
+              <Sparkles size={14} className={geminiConfigured ? 'text-purple-600' : 'text-gray-400'} />
+              <span>IA Gemini Vision</span>
+              <span className={`w-2 h-2 rounded-full ${geminiConfigured ? 'bg-emerald-500 ring-2 ring-emerald-200' : 'bg-gray-300'}`} />
+            </button>
+            <div className="flex items-center bg-gray-200/80 p-1 rounded-xl text-xs font-semibold shrink-0">
+              <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-indigo-900 shadow-sm border border-gray-200 font-bold">
+                <ShoppingCart size={14} className="text-indigo-600" /> Facturas Compra
+              </span>
+              <Link
+                href="/ocr-ventas"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 hover:text-gray-900 transition-colors"
+              >
+                <TrendingUp size={14} /> Facturas Venta
+              </Link>
+            </div>
           </div>
         </header>
 
@@ -716,7 +751,11 @@ export default function OcrPage() {
             }}
             onCreate={() => create(d)}
             setField={(k, v) => setField(d.file, k, v)} setLine={(i, k, v) => setLine(d.file, i, k, v)}
-            addLine={l => addLine(d.file, l)} removeLine={i => removeLine(d.file, i)} />
+            addLine={l => addLine(d.file, l)} removeLine={i => removeLine(d.file, i)}
+            geminiConfigured={geminiConfigured}
+            onOpenGeminiModal={() => setShowGeminiModal(true)}
+            onReprocess={() => reprocessFile(d.file)}
+          />
         ))}
 
         {modalVendorDoc && (
@@ -738,12 +777,26 @@ export default function OcrPage() {
             }}
           />
         )}
+
+        <GeminiConfigModal
+          isOpen={showGeminiModal}
+          onClose={() => setShowGeminiModal(false)}
+          onSaved={(hasKey) => {
+            setGeminiConfigured(hasKey);
+            if (hasKey) {
+              const scannedDoc = docs.find(d => d.scanned || d.warnings?.some(w => /escaneado|sin capa de texto/i.test(w)));
+              if (scannedDoc) {
+                reprocessFile(scannedDoc.file);
+              }
+            }
+          }}
+        />
       </main>
     </div>
   );
 }
 
-function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine, dimensionsData, loadingDimensions }: {
+function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine, dimensionsData, loadingDimensions, geminiConfigured, onOpenGeminiModal, onReprocess }: {
   d: Doc; f?: Form; fileObj?: File; attachments: Attachment[]; accounts: BcAccount[]; loadingAccounts?: boolean; items: BcItem[]; loadingItems?: boolean; taxGroups: TaxGroup[];
   companyVendors?: BcVendor[]; fiscalSetup?: any;
   onRefreshVendors?: () => Promise<void> | void; isRefreshingVendors?: boolean;
@@ -752,6 +805,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   setField: (k: Exclude<keyof Form, 'lines'>, v: string) => void; setLine: (i: number, k: keyof FormLine, v: string) => void;
   addLine: (l?: Line) => void; removeLine: (i: number) => void;
   dimensionsData?: BcDimensionsResponse | null; loadingDimensions?: boolean;
+  geminiConfigured?: boolean; onOpenGeminiModal?: () => void; onReprocess?: () => void;
 }) {
   const { selectedCompany, setSelectedCompany, companies, tenantId, environment } = useCompany() as any;
   const [showHistory, setShowHistory] = useState(false);
@@ -903,6 +957,18 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             >
               <ExternalLink size={12} />
             </a>
+            {onReprocess && (
+              <button
+                type="button"
+                onClick={onReprocess}
+                disabled={d.loading}
+                className="inline-flex items-center gap-1 text-xs font-medium text-gray-700 bg-white hover:bg-gray-50 border border-gray-300 px-2.5 py-1 rounded-lg transition disabled:opacity-50 cursor-pointer shadow-2xs"
+                title="Volver a ejecutar el análisis OCR de esta factura"
+              >
+                <RotateCcw size={12} className={d.loading ? 'animate-spin text-indigo-600' : ''} />
+                <span>Reintentar</span>
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -1648,7 +1714,39 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
           </div>
         )}
         {s?.comment && <p className="text-xs text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2"><b>Propuesta:</b> {s.comment}</p>}
-        {d.warnings.map(w => <p key={w} className="text-xs text-amber-800 flex items-center gap-1"><AlertCircle size={13} /> {w}</p>)}
+        {d.warnings.map(w => (
+          <div key={w} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-2.5 bg-amber-50/80 rounded-xl border border-amber-200 my-1">
+            <p className="text-xs text-amber-800 flex items-center gap-1.5">
+              <AlertCircle size={14} className="shrink-0 text-amber-600" />
+              <span>{w}</span>
+            </p>
+            <div className="flex items-center gap-2 shrink-0 self-end sm:self-auto">
+              {onReprocess && (
+                <button
+                  type="button"
+                  onClick={onReprocess}
+                  disabled={d.loading}
+                  className="px-2.5 py-1 text-xs font-semibold bg-white text-indigo-700 border border-indigo-200 rounded-lg hover:bg-indigo-50 flex items-center gap-1 shadow-2xs transition disabled:opacity-50 cursor-pointer"
+                  title="Volver a analizar esta factura"
+                >
+                  <RotateCcw size={12} className={d.loading ? 'animate-spin' : ''} />
+                  Reintentar OCR
+                </button>
+              )}
+              {!geminiConfigured && onOpenGeminiModal && (
+                <button
+                  type="button"
+                  onClick={onOpenGeminiModal}
+                  className="px-2.5 py-1 text-xs font-semibold bg-purple-700 text-white rounded-lg hover:bg-purple-800 flex items-center gap-1 shadow-2xs transition cursor-pointer"
+                  title="Configurar IA Gemini para fotocopias y documentos difíciles"
+                >
+                  <Sparkles size={12} className="text-amber-300" />
+                  Activar IA para fotocopias
+                </button>
+              )}
+            </div>
+          </div>
+        ))}
         {d.existing.map(e => {
           const listUrl = tenantId
             ? `https://businesscentral.dynamics.com/${tenantId}/${environment || 'Production'}?company=${encodeURIComponent(selectedCompany)}&page=9307&filter=%27No.%27%20IS%20%27${e.no}%27`
