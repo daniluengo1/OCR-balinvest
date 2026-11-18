@@ -1023,13 +1023,30 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   );
   const taxLabel = isIgi ? 'IGI' : 'IVA';
 
+  const getTaxRate = (code: string): number => {
+    const tg = taxGroups.find(t => t.code === code);
+    if (tg && typeof tg.rate === 'number') return tg.rate;
+    const c = (code || '').toUpperCase().replace(/\s/g, '');
+    if (c.includes('21')) return 21;
+    if (c.includes('9.5') || c.includes('9,5')) return 9.5;
+    if (c.includes('10')) return 10;
+    if (c.includes('4.5') || c.includes('4,5')) return 4.5;
+    if (c.includes('2.5') || c.includes('2,5')) return 2.5;
+    if (c.includes('5')) return 5;
+    if (c.includes('4')) return 4;
+    if (c.includes('1')) return 1;
+    if (c.includes('7')) return 7;
+    if (c.includes('EXENTO') || c.includes('NO SUJETO') || c.includes('EXEMPT') || c.includes('0')) return 0;
+    if (c.includes('IGI')) return 4.5;
+    return isIgi ? 4.5 : 21;
+  };
+
   const updateVat = (i: number, qtyStr: string, costStr: string, taxCode: string) => {
     if (s?.isReverseCharge) {
       setLine(i, 'vatAmount', '0,00');
       return;
     }
-    const tg = taxGroups.find(t => t.code === taxCode);
-    const rate = tg ? tg.rate : (taxCode === 'IVA21' ? 21 : taxCode === 'IVA10' ? 10 : taxCode === 'IVA4' ? 4 : taxCode === 'IVA5' ? 5 : taxCode === 'IGI4.5' ? 4.5 : taxCode === 'IGI1' ? 1 : taxCode === 'IGI2.5' ? 2.5 : taxCode === 'IGI9.5' ? 9.5 : 0);
+    const rate = getTaxRate(taxCode);
     const net = toNum(qtyStr) * toNum(costStr);
     const computedVat = Math.round(net * (rate / 100) * 100) / 100;
     setLine(i, 'vatAmount', toText(computedVat));

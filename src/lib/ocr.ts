@@ -119,6 +119,25 @@ const q = (s: string) => s.replace(/'/g, "''");
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/ß/g, 'ss');
 const squash = (s: string) => s.replace(/[\s.\-/]/g, '').toUpperCase();
 
+export function rateForTaxCode(taxCode: string, isIgi?: boolean): number {
+  if (!taxCode) return isIgi ? 0.045 : 0.21;
+  const c = taxCode.toUpperCase().replace(/\s/g, '');
+  if (c.includes('21')) return 0.21;
+  if (c.includes('9.5') || c.includes('9,5')) return 0.095;
+  if (c.includes('10')) return 0.10;
+  if (c.includes('4.5') || c.includes('4,5')) return 0.045;
+  if (c.includes('2.5') || c.includes('2,5')) return 0.025;
+  if (c.includes('5')) return 0.05;
+  if (c.includes('4')) return 0.04;
+  if (c.includes('1')) return 0.01;
+  if (c.includes('7')) return 0.07;
+  if (c.includes('EXENTO') || c.includes('NO SUJETO') || c.includes('EXEMPT') || c.includes('0')) return 0;
+  if (c.includes('IGI')) return 0.045;
+  if (c.includes('IVA')) return 0.21;
+  return isIgi ? 0.045 : 0.21;
+}
+
+
 // Helper seguro para importar @napi-rs/canvas en runtime evitando que webpack falle en build time si falta el binario nativo
 export async function getCanvasModule() {
   try {
@@ -977,7 +996,7 @@ function parseBcLines(
       quantity: qty,
       unitCost: cost,
       taxCode,
-      vatAmount: Math.round(cost * (taxCode === 'IVA21' ? 0.21 : 0.10) * 100) / 100,
+      vatAmount: Math.round(qty * cost * rateForTaxCode(taxCode) * 100) / 100,
       shortcutDimension1Code,
       shortcutDimension2Code,
     };
@@ -1118,7 +1137,7 @@ export async function vendorHistory(ctx: BcContext, vendor: string) {
           if (expenseEntries.length > 0) {
             lines = expenseEntries.map((e: any) => {
               const cost = Math.round(e.debitAmount * 100) / 100;
-              const rate = vatGroup === 'IVA21' ? 0.21 : vatGroup === 'IVA10' ? 0.10 : vatGroup === 'IVA4' ? 0.04 : 0;
+              const rate = rateForTaxCode(vatGroup);
               const accName = accMap.get(e.accountNumber);
               return {
                 lineType: 'Account',
@@ -1625,6 +1644,20 @@ export function parseAmount(s: string): number | null {
 
 export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
   const breakdowns: TaxBreakdownItem[] = [];
+
+  // Patrón 1b: Formato horizontal Andorra / España: "IMPORT: 345,00 IGI 4,5% 15,53" o "BASE: 100,00 IVA 21%: 21,00"
+  const re1b = /(?:IMPORT|IMPORTE|BASE|SUBTOTAL)\s*[:.]?\s*([-–—]?\s*\d[\d.,']*)\s*(?:(?:CUOTA|QUOTA|IMPORTE|IMPORT)?\s*(?:IGI|IVA|I\.G\.I\.|VAT)?)\s*(\d+(?:[.,]\d+)?)\s*%\s*[:.]?\s*([-–—]?\s*\d[\d.,']*)/gi;
+  for (const m of t.matchAll(re1b)) {
+    const base = parseAmount(m[1]);
+    const rate = parseFloat(m[2].replace(',', '.'));
+    const vat = parseAmount(m[3]);
+    if (base != null && isFinite(rate) && rate > 0) {
+      const expectedVat = Math.round(base * (rate / 100) * 100) / 100;
+      if (vat == null || Math.abs(expectedVat - vat) <= 0.10) {
+        breakdowns.push({ rate, base, vat: vat ?? expectedVat });
+      }
+    }
+  }
   // Patrón 1: BASE [rate]% [:.] [base] (IVA/CUOTA [rate]% [:.] [vat])
   // Ejemplos: "BASE 10%: 793,410 IVA 10%: 79,340", "BASE 21%: 24,800 IVA 21%: 5,200"
   const re1 = /(?:BASE|BASE\s+IMPONIBLE|BASE\s+IMPOSABLE)\s*(\d+(?:[.,]\d+)?)\s*%\s*[:.]?\s*([-–—]?\s*\d[\d.,']*)\s*(?:(?:CUOTA|QUOTA|IMPORTE|IMPORT|IVA|IGI)?\s*(?:\d+(?:[.,]\d+)?\s*%)?\s*[:.]?\s*([-–—]?\s*\d[\d.,']*))?/gi;
@@ -1799,6 +1832,21 @@ export function totals(t: string) {
       const b = parseAmount(atSummary[1]);
       const v = parseAmount(atSummary[2]);
       const tot = parseAmount(atSummary[3]);
+      if (b != null && tot != null) {
+        net = b;
+        vat = v ?? Math.round((tot - b) * 100) / 100;
+        total = tot;
+      }
+    }
+  }
+
+  // 0a4. Formato Andorra estándar (Bricollar / comercios Andorra): "IMPORT: 345,00 IGI 4,5% 15,53 TOTAL 360,52"
+  if (net == null || total == null) {
+    const andorraInline = t.match(/(?:IMPORT|IMPORTE|BASE)\s*[:.]?\s*([\d.,']+)[^\S\r\n]+(?:(?:CUOTA\s+)?IGI|I\.G\.I\.|IVA)\s*(?:(\d+(?:[.,]\d+)?)\s*%)?\s*[:.]?\s*([\d.,']+)[^\S\r\n]+(?:TOTAL|TOTAL\s+FACTURA)\s*[:.]?\s*([\d.,']+)/i);
+    if (andorraInline) {
+      const b = parseAmount(andorraInline[1]);
+      const v = parseAmount(andorraInline[3]);
+      const tot = parseAmount(andorraInline[4]);
       if (b != null && tot != null) {
         net = b;
         vat = v ?? Math.round((tot - b) * 100) / 100;
@@ -2241,24 +2289,33 @@ export function propose(
       };
     });
   } else if (model && model.lines.length && !hasHistoricalReceiptLines && !isDifferentItemsDoc) {
-    lines = model.lines.map(l => ({
-      ...l,
-      taxCode: l.taxCode && !l.taxCode.startsWith('472') ? l.taxCode : defaultTaxCode,
-      vatAmount: reverseChargeEffective ? 0 : (l.vatAmount != null ? Math.abs(l.vatAmount) : 0),
-    }));
+    lines = model.lines.map(l => {
+      const code = l.taxCode && !l.taxCode.startsWith('472') ? l.taxCode : defaultTaxCode;
+      const rate = rateForTaxCode(code, isIgiDoc);
+      const qty = Math.abs(l.quantity) || 1;
+      const cost = Math.abs(l.unitCost) || 0;
+      const calculatedVat = r2(qty * cost * rate);
+      return {
+        ...l,
+        taxCode: code,
+        vatAmount: reverseChargeEffective ? 0 : (l.vatAmount != null && Math.abs(l.vatAmount - calculatedVat) <= 0.05 ? Math.abs(l.vatAmount) : calculatedVat),
+      };
+    });
     if (effectiveNet != null) {
       if (lines.length === 1) {
         lines[0].quantity = 1;
         lines[0].unitCost = effectiveNet;
-        lines[0].vatAmount = reverseChargeEffective ? 0 : (absVat != null ? absVat : r2(effectiveNet * defaultVatRate));
+        const lineRate = rateForTaxCode(lines[0].taxCode, isIgiDoc);
+        lines[0].vatAmount = reverseChargeEffective ? 0 : (absVat != null ? absVat : r2(effectiveNet * lineRate));
       } else {
         const sum = lines.reduce((a, l) => a + Math.abs(l.quantity) * Math.abs(l.unitCost), 0) || 1;
         lines.forEach(l => {
           const qty = Math.abs(l.quantity) || 1;
           const prevCost = Math.abs(l.unitCost);
+          const lineRate = rateForTaxCode(l.taxCode, isIgiDoc);
           l.quantity = qty;
           l.unitCost = r2((effectiveNet * (qty * prevCost)) / sum / qty);
-          l.vatAmount = reverseChargeEffective ? 0 : (absVat != null ? r2((absVat * (qty * l.unitCost)) / effectiveNet) : r2(l.unitCost * defaultVatRate));
+          l.vatAmount = reverseChargeEffective ? 0 : (absVat != null ? r2((absVat * (qty * l.unitCost)) / effectiveNet) : r2(qty * l.unitCost * lineRate));
         });
       }
     }

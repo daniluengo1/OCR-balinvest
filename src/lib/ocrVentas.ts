@@ -17,6 +17,7 @@ import {
   OcrLine,
   findDescriptionForRate,
   taxCodeForRate,
+  rateForTaxCode,
 } from '@/lib/ocr';
 
 export type CustomerRow = {
@@ -368,7 +369,7 @@ export async function customerHistory(ctx: BcContext, customerNo: string) {
               quantity: qty,
               unitCost: price,
               taxCode,
-              vatAmount: Math.abs(parseFloat(l.totalTaxAmount || '0')) || Math.round(price * (taxCode === 'IVA21' ? 0.21 : 0.10) * 100) / 100,
+              vatAmount: Math.abs(parseFloat(l.totalTaxAmount || '0')) || Math.round(qty * price * rateForTaxCode(taxCode) * 100) / 100,
             };
           }).filter((l: OcrLine) => l.number || l.description);
         }
@@ -568,25 +569,34 @@ export function proposeSales(
       };
     });
   } else if (model && model.lines.length) {
-    lines = model.lines.map(l => ({
-      ...l,
-      taxCode: isZeroVat ? 'EXENTO' : (l.taxCode && !l.taxCode.startsWith('477') ? l.taxCode : defaultTaxCode),
-      vatAmount: isZeroVat ? 0 : (l.vatAmount != null ? Math.abs(l.vatAmount) : 0),
-    }));
+    lines = model.lines.map(l => {
+      const code = isZeroVat ? 'EXENTO' : (l.taxCode && !l.taxCode.startsWith('477') ? l.taxCode : defaultTaxCode);
+      const rate = rateForTaxCode(code, isIgiDoc);
+      const qty = Math.abs(l.quantity) || 1;
+      const cost = Math.abs(l.unitCost) || 0;
+      const calculatedVat = r2(qty * cost * rate);
+      return {
+        ...l,
+        taxCode: code,
+        vatAmount: isZeroVat ? 0 : (l.vatAmount != null && Math.abs(l.vatAmount - calculatedVat) <= 0.05 ? Math.abs(l.vatAmount) : calculatedVat),
+      };
+    });
 
     if (effectiveNet != null) {
       if (lines.length === 1) {
         lines[0].quantity = 1;
         lines[0].unitCost = effectiveNet;
-        lines[0].vatAmount = isZeroVat ? 0 : (absVat != null ? absVat : r2(effectiveNet * defaultVatRate));
+        const lineRate = rateForTaxCode(lines[0].taxCode, isIgiDoc);
+        lines[0].vatAmount = isZeroVat ? 0 : (absVat != null ? absVat : r2(effectiveNet * lineRate));
       } else {
         const sum = lines.reduce((a, l) => a + Math.abs(l.quantity) * Math.abs(l.unitCost), 0) || 1;
         lines.forEach(l => {
           const qty = Math.abs(l.quantity) || 1;
           const prevPrice = Math.abs(l.unitCost);
+          const lineRate = rateForTaxCode(l.taxCode, isIgiDoc);
           l.quantity = qty;
           l.unitCost = r2((effectiveNet * (qty * prevPrice)) / sum / qty);
-          l.vatAmount = isZeroVat ? 0 : (absVat != null ? r2((absVat * (qty * l.unitCost)) / effectiveNet) : r2(l.unitCost * defaultVatRate));
+          l.vatAmount = isZeroVat ? 0 : (absVat != null ? r2((absVat * (qty * l.unitCost)) / effectiveNet) : r2(qty * l.unitCost * lineRate));
         });
       }
     }
