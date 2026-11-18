@@ -192,65 +192,93 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
   const base64Pdf = Buffer.from(pdfBytes).toString('base64');
   const cleanKey = apiKey.trim();
 
-  // Si ya tenemos el modelo en caché para esta instancia, probarlo primero
-  const modelsToTry: string[] = [];
-  if (cachedGeminiModel) {
-    modelsToTry.push(cachedGeminiModel);
-  }
+  // 1. Descubrir modelos activos directamente de Google para esta clave
+  let availableModels: string[] = [];
+  try {
+    const listController = new AbortController();
+    const listTimeout = setTimeout(() => listController.abort(), 2500);
+    const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`, {
+      headers: { 'x-goog-api-key': cleanKey },
+      signal: listController.signal,
+    });
+    clearTimeout(listTimeout);
 
-  // Descubrir qué modelos exactos están activos si no los conocemos aún
-  if (modelsToTry.length === 0) {
-    try {
-      const listController = new AbortController();
-      const listTimeout = setTimeout(() => listController.abort(), 2500);
-      const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`, {
-        signal: listController.signal,
-      });
-      clearTimeout(listTimeout);
-
-      if (listRes.ok) {
-        const data = await listRes.json();
-        if (Array.isArray(data.models)) {
-          const contentModels = data.models
-            .filter((m: any) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-            .map((m: any) => String(m.name || '').replace(/^models\//, ''))
-            .filter(Boolean);
-
-          const best =
-            contentModels.find((m: string) => /2\.0-flash/i.test(m)) ||
-            contentModels.find((m: string) => /2\.5-flash/i.test(m)) ||
-            contentModels.find((m: string) => /1\.5-flash-latest/i.test(m)) ||
-            contentModels.find((m: string) => /1\.5-flash-002/i.test(m)) ||
-            contentModels.find((m: string) => /1\.5-flash-001/i.test(m)) ||
-            contentModels.find((m: string) => /1\.5-flash/i.test(m)) ||
-            contentModels.find((m: string) => /flash/i.test(m)) ||
-            contentModels[0];
-
-          if (best) {
-            modelsToTry.push(best);
-            cachedGeminiModel = best;
-          }
-        }
+    if (listRes.ok) {
+      const data = await listRes.json();
+      if (Array.isArray(data.models)) {
+        availableModels = data.models
+          .filter((m: any) =>
+            Array.isArray(m.supportedGenerationMethods) &&
+            m.supportedGenerationMethods.includes('generateContent') &&
+            !/2\.5-flash|embedding|imagen|aqa|whisper/i.test(m.name || '')
+          )
+          .map((m: any) => String(m.name || '').replace(/^models\//, ''))
+          .filter(Boolean);
       }
-    } catch {}
+    }
+  } catch {}
+
+  // Priorizar modelos activos en orden de compatibilidad y velocidad
+  const priorityPatterns = [
+    /2\.0-flash$/i,
+    /2\.0-flash-001/i,
+    /2\.0-flash-exp/i,
+    /1\.5-flash-latest/i,
+    /1\.5-flash-002/i,
+    /1\.5-flash-001/i,
+    /1\.5-flash-8b/i,
+    /1\.5-flash/i,
+    /flash/i,
+    /1\.5-pro-latest/i,
+    /1\.5-pro-002/i,
+    /1\.5-pro/i,
+    /pro/i,
+  ];
+
+  const candidateModels: string[] = [];
+  // Si tenemos uno en caché que funcionó, ponerlo primero
+  if (cachedGeminiModel && !candidateModels.includes(cachedGeminiModel)) {
+    candidateModels.push(cachedGeminiModel);
   }
 
-  // Modelos de reserva estándar
-  if (modelsToTry.length === 0) {
-    modelsToTry.push('gemini-2.0-flash', 'gemini-1.5-flash-latest', 'gemini-2.5-flash');
+  for (const pat of priorityPatterns) {
+    for (const m of availableModels) {
+      if (pat.test(m) && !candidateModels.includes(m)) {
+        candidateModels.push(m);
+      }
+    }
+  }
+  for (const m of availableModels) {
+    if (!candidateModels.includes(m)) {
+      candidateModels.push(m);
+    }
   }
 
-  let lastErr = '';
-  // Intentar como máximo los 2 mejores modelos con timeout estricto de 7s para no agotar Vercel (15s)
-  for (const model of modelsToTry.slice(0, 2)) {
+  // Fallback seguro si la llamada de listado falló
+  if (candidateModels.length === 0) {
+    candidateModels.push(
+      'gemini-2.0-flash',
+      'gemini-1.5-flash-latest',
+      'gemini-1.5-flash-002',
+      'gemini-1.5-flash-8b',
+      'gemini-1.5-pro-latest'
+    );
+  }
+
+  const errors: string[] = [];
+  // Probar los candidatos (si devuelve 404 es instantáneo ~150ms, así que probamos hasta 4)
+  for (const model of candidateModels.slice(0, 4)) {
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${cleanKey}`;
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 7000);
+      const timeoutId = setTimeout(() => controller.abort(), 7500);
 
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cleanKey,
+        },
         signal: controller.signal,
         body: JSON.stringify({
           contents: [
@@ -274,8 +302,8 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
 
       if (!res.ok) {
         const errText = await res.text().catch(() => '');
-        lastErr = `${model} (${res.status}): ${errText.slice(0, 100)}`;
-        cachedGeminiModel = null;
+        errors.push(`${model} (${res.status}): ${errText.slice(0, 80)}`);
+        if (cachedGeminiModel === model) cachedGeminiModel = null;
         continue;
       }
 
@@ -286,11 +314,11 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
         return text;
       }
     } catch (e: any) {
-      lastErr = `${model}: ${e.message}`;
+      errors.push(`${model}: ${e.message}`);
     }
   }
 
-  throw new Error(`Google API: ${lastErr || 'Sin respuesta'}`);
+  throw new Error(`Google API: No se pudo obtener respuesta válida. [${errors.join(' | ')}]`);
 }
 
 // OCR de alto rendimiento para PDFs escaneados o fotocopias
