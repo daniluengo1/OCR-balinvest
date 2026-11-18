@@ -288,7 +288,17 @@ export default function OcrPage() {
         body: form,
         headers: selectedCompany ? { 'x-bc-company': selectedCompany } : {},
       });
-      const json = await res.json();
+      let json: any;
+      const rawText = await res.text();
+      try {
+        json = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          res.status === 504
+            ? 'El servidor tardó más de 15 segundos en procesar el documento. Intenta subir menos páginas a la vez.'
+            : `El servidor devolvió un error inesperado (${res.status}).`
+        );
+      }
       if (!res.ok) throw new Error(json.error || 'Error al leer el PDF');
 
       // Si el PDF contiene más de una factura o abono unificado:

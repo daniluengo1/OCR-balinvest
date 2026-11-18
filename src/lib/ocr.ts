@@ -123,7 +123,15 @@ const squash = (s: string) => s.replace(/[\s.\-/]/g, '').toUpperCase();
 export async function getCanvasModule() {
   try {
     const importFn = new Function('specifier', 'return import(specifier)');
-    return await importFn('@napi-rs/canvas');
+    const mod = await importFn('@napi-rs/canvas');
+    if (mod) {
+      const g = globalThis as any;
+      if (!g.Path2D && mod.Path2D) g.Path2D = mod.Path2D;
+      if (!g.DOMMatrix && mod.DOMMatrix) g.DOMMatrix = mod.DOMMatrix;
+      if (!g.Image && mod.Image) g.Image = mod.Image;
+      if (!g.ImageData && mod.ImageData) g.ImageData = mod.ImageData;
+    }
+    return mod;
   } catch (e: any) {
     console.warn('Canvas no disponible para renderizar imágenes de páginas PDF:', e?.message);
     return null;
@@ -136,11 +144,27 @@ export async function getTesseractWorker() {
   if (!tesseractWorkerPromise) {
     tesseractWorkerPromise = (async () => {
       const { createWorker } = await import('tesseract.js');
+      const os = await import('os');
+      const path = await import('path');
+      const fs = await import('fs');
+      const tmpDir = os.tmpdir();
+      try {
+        const localTrainedData = path.resolve(process.cwd(), 'spa.traineddata');
+        const destTrainedData = path.join(tmpDir, 'spa.traineddata');
+        if (fs.existsSync(localTrainedData) && !fs.existsSync(destTrainedData)) {
+          fs.copyFileSync(localTrainedData, destTrainedData);
+        }
+      } catch (err: any) {
+        console.warn('Aviso copiando spa.traineddata a tmpdir:', err?.message);
+      }
       return await createWorker('spa', 1, {
-        cachePath: '.',
+        cachePath: tmpDir,
         gzip: false,
       });
-    })();
+    })().catch((err) => {
+      tesseractWorkerPromise = null;
+      throw err;
+    });
   }
   return await tesseractWorkerPromise;
 }
@@ -180,7 +204,7 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
 }
 
 // OCR de alto rendimiento para PDFs escaneados o fotocopias
-export async function ocrPdfBuffer(data: Uint8Array, maxPages = 4): Promise<string> {
+export async function ocrPdfBuffer(data: Uint8Array, maxPages = 2): Promise<string> {
   // 1. Probar Gemini Vision API si existe API key configurada (en process.env o en BD ApiConfig)
   try {
     const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (await readSetting<string>('ocr:gemini_api_key', ''));
@@ -191,11 +215,11 @@ export async function ocrPdfBuffer(data: Uint8Array, maxPages = 4): Promise<stri
       }
     }
   } catch (err: any) {
-    console.warn('Aviso intentando OCR con Gemini API:', err.message);
+    console.warn('Aviso intentando OCR con Gemini API:', err?.message);
   }
 
-  // 2. OCR local con Tesseract.js y renderizado de páginas de @napi-rs/canvas
-  try {
+  // 2. OCR local con Tesseract.js y renderizado de páginas de @napi-rs/canvas con guardia de timeout de 8.5s
+  const ocrWork = async () => {
     const { renderPageAsImage, getDocumentProxy } = await import('unpdf');
     const proxy = await getDocumentProxy(data.slice());
     const numPages = Math.min(proxy.numPages, maxPages);
@@ -213,12 +237,20 @@ export async function ocrPdfBuffer(data: Uint8Array, maxPages = 4): Promise<stri
           pageTexts.push(res.data.text);
         }
       } catch (pageErr: any) {
-        console.warn(`Aviso renderizando página ${p} para OCR local:`, pageErr.message);
+        console.warn(`Aviso renderizando página ${p} para OCR local:`, pageErr?.message);
       }
     }
     return pageTexts.join('\n\n');
+  };
+
+  const timeoutPromise = new Promise<string>((_, reject) =>
+    setTimeout(() => reject(new Error('OCR execution timeout')), 8500)
+  );
+
+  try {
+    return await Promise.race([ocrWork(), timeoutPromise]);
   } catch (err: any) {
-    console.error('Error en OCR local Tesseract:', err.message);
+    console.warn('OCR local cancelado o falló:', err?.message);
     return '';
   }
 }
@@ -243,6 +275,8 @@ export async function pdfText(data: Uint8Array): Promise<string> {
   // Separar números decimales pegados sin espacio por maquetación de columnas PDF
   t = t.replace(/(\d+,\d{2})(?=\d{1,3},\d{2})/g, '$1 ');
   t = t.replace(/(\d+\.\d{2})(?=\d{1,3}\.\d{2})/g, '$1 ');
+  // Separar fechas pegadas a códigos o números previos (ej. 630226/06/2026 -> 6302 26/06/2026)
+  t = t.replace(/(\d{2,6})((?:0[1-9]|[12]\d|3[01])\/(?:0[1-9]|1[0-2])\/(?:202\d))\b/g, '$1 $2');
   return t;
 }
 
@@ -1152,11 +1186,12 @@ const STOP_WORDS = new Set([
 
 function cleanInvoiceCandidate(raw: string): string {
   if (!raw) return '';
-  const s = raw.trim().replace(/^[#:\s]+/, '').replace(/[.,;:]+$/, '');
+  const s = raw.trim().replace(/^[#:\s]+/, '').replace(/[.,;:]+$/, '').replace(/[-_]?(?:andorra|espana|españa)$/i, '');
   if (!/\d/.test(s)) return ''; // ¡Una factura real siempre contiene al menos un dígito!
   if (STOP_WORDS.has(s.toLowerCase())) return '';
   if (s.length < 3 || s.length > 35) return '';
   if (/^0+$/.test(s)) return '';
+  if (/^AD\d{3}$/i.test(s)) return ''; // Códigos postales de Andorra (AD500, AD600, AD700...)
   return s;
 }
 
@@ -1292,6 +1327,29 @@ export function guessHeader(t: string, filename?: string) {
     }
   }
 
+  // 4b. Patrones en catalán / Andorra (Albarán n* AF / 452, Factura: 250538, Factura de venda AVF 20261532, Albarà 1155)
+  if (!invoiceNo) {
+    const albMatch = t.match(/(?:albar[áa]n|albar[àa]|factura|rebut|fra\.?)\s*(?:n[º*°o]|núm\.?|num\.?)?\s*[:.]?\s*([A-Z]{0,4}\s*[\/-]?\s*\d{2,8})/iu);
+    if (albMatch) {
+      const c = cleanInvoiceCandidate(albMatch[1].replace(/\s*[\/-]\s*/g, '-'));
+      if (c) invoiceNo = c;
+    }
+  }
+  if (!invoiceNo) {
+    const serieNumMatch = t.match(/S[eè]rie\s+N[uú]mero[^\n\d]*?([A-Z0-9]+)\s+(\d+)/i)
+      || t.match(/S[eè]rie\s*[:|]?\s*([A-Z0-9]+)[^\n\d]*?N[uú]mero\s*[:|]?\s*(\d+)/i)
+      || t.match(/FACTURA DE VENDA[\s\S]*?(\d{4,8})\s+NÚMERO\s+([A-Z0-9]+)/i);
+    if (serieNumMatch) {
+      invoiceNo = serieNumMatch[2] ? (serieNumMatch[2] + '-' + serieNumMatch[1]) : serieNumMatch[1];
+    }
+  }
+  if (!invoiceNo) {
+    const albNumOnly = t.match(/(?:Albar[àa]|Albar[áa]n)\s+(?:N[úu]mero|N[ºo°]\.?|Núm\.?)?\s*(\d{3,8})\b/i);
+    if (albNumOnly) {
+      invoiceNo = albNumOnly[1];
+    }
+  }
+
   // 5. Fallback al nombre del archivo
   if (!invoiceNo && filename) {
     const fnClean = filename.replace(/\.pdf$/i, '').trim();
@@ -1337,7 +1395,10 @@ export function guessHeader(t: string, filename?: string) {
     for (const m of t.matchAll(new RegExp(re, 'giu'))) {
       const slice = t.slice(m.index! + m[0].length, m.index! + m[0].length + 60);
       const dm = dates(slice);
-      const valid = dm.find(d => parseInt(d.iso.slice(0, 4), 10) >= 2020);
+      const valid = dm.find(d => {
+        const y = parseInt(d.iso.slice(0, 4), 10);
+        return y >= 2020 && y <= 2030;
+      });
       if (valid) {
         invoiceDate = valid.iso;
         break;
@@ -1349,7 +1410,10 @@ export function guessHeader(t: string, filename?: string) {
     invoiceDate = tableInvDate;
   }
   if (!invoiceDate) {
-    invoiceDate = dates(t.slice(0, 1500)).find(d => parseInt(d.iso.slice(0, 4), 10) >= 2020)?.iso || '';
+    invoiceDate = dates(t.slice(0, 1500)).find(d => {
+      const y = parseInt(d.iso.slice(0, 4), 10);
+      return y >= 2020 && y <= 2030;
+    })?.iso || '';
   }
 
   let dueDate = tableDueDate || '';
@@ -2171,6 +2235,13 @@ function isLikelyPersonOrCompanyName(str: string): boolean {
 }
 
 export function extractInvoiceParties(rawText: string, activeCompanyName: string, activeCompanyVat?: string) {
+  // Autodetectar VAT de empresas andorranas conocidas si activeCompanyVat viene vacío
+  let effectiveActiveVat = activeCompanyVat || '';
+  if (!effectiveActiveVat && activeCompanyName) {
+    if (/fox\s*spirit/i.test(activeCompanyName)) effectiveActiveVat = 'L717932F';
+    else if (/meva/i.test(activeCompanyName)) effectiveActiveVat = 'L715609F';
+  }
+
   let vendorName = '';
   let vendorVat = '';
   let vendorAddress = '';
@@ -2661,7 +2732,7 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     },
     andorgest: {
       name: 'ANDORGEST',
-      vat: 'L745609F',
+      vat: 'L703366Y',
       address: 'C/ Francesc Cairat, 25 Local 2',
       postalCode: 'AD600',
       city: 'Sant Julià de Lòria',
@@ -2671,7 +2742,7 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     },
     honogest: {
       name: 'ANDORGEST',
-      vat: 'L745609F',
+      vat: 'L703366Y',
       address: 'C/ Francesc Cairat, 25 Local 2',
       postalCode: 'AD600',
       city: 'Sant Julià de Lòria',
@@ -2710,12 +2781,63 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     },
     'cristalleries valira': {
       name: 'CRISTALLERIES VALIRA SL',
+      vat: 'L703664Y',
       address: 'Avda. Salou, s/n - Magatzems Cervós, núm. 21',
       postalCode: 'AD500',
       city: 'Andorra la Vella',
       country: 'AD',
       phone: '724 978',
       email: 'crisvalira@andorra.ad',
+    },
+    cervos: {
+      name: 'CRISTALLERIES VALIRA SL',
+      vat: 'L703664Y',
+      address: 'Avda. Salou, s/n - Magatzems Cervós, núm. 21',
+      postalCode: 'AD500',
+      city: 'Andorra la Vella',
+      country: 'AD',
+      phone: '724 978',
+      email: 'crisvalira@andorra.ad',
+    },
+    '724 978': {
+      name: 'CRISTALLERIES VALIRA SL',
+      vat: 'L703664Y',
+      address: 'Avda. Salou, s/n - Magatzems Cervós, núm. 21',
+      postalCode: 'AD500',
+      city: 'Andorra la Vella',
+      country: 'AD',
+      phone: '724 978',
+      email: 'crisvalira@andorra.ad',
+    },
+    'net 100': {
+      name: 'NET 100 X 100, S.L.U.',
+      vat: 'L707778Y',
+      address: 'Crta. de Nagol, Edifici Casa Santiago, Núm. 8, Local 1',
+      postalCode: 'AD600',
+      city: 'Sant Julià de Lòria',
+      country: 'AD',
+      phone: '841866',
+      iban: 'AD18 0003 1101 1270 1551 0100',
+    },
+    'net 100 x 100': {
+      name: 'NET 100 X 100, S.L.U.',
+      vat: 'L707778Y',
+      address: 'Crta. de Nagol, Edifici Casa Santiago, Núm. 8, Local 1',
+      postalCode: 'AD600',
+      city: 'Sant Julià de Lòria',
+      country: 'AD',
+      phone: '841866',
+      iban: 'AD18 0003 1101 1270 1551 0100',
+    },
+    net100: {
+      name: 'NET 100 X 100, S.L.U.',
+      vat: 'L707778Y',
+      address: 'Crta. de Nagol, Edifici Casa Santiago, Núm. 8, Local 1',
+      postalCode: 'AD600',
+      city: 'Sant Julià de Lòria',
+      country: 'AD',
+      phone: '841866',
+      iban: 'AD18 0003 1101 1270 1551 0100',
     },
   };
 
@@ -2730,14 +2852,26 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
     /andorgest/i.test(vendorName) ||
     /honogest/i.test(vendorName) ||
     /costa/i.test(vendorName) ||
-    /pintura/i.test(vendorName) ||
+    /net\s*100/i.test(vendorName) ||
+    /cervos/i.test(rawText) ||
+    /724\s*978/i.test(rawText) ||
+    /l-?707778/i.test(rawText) ||
+    /l-?703366/i.test(rawText) ||
+    /f-?082694/i.test(rawText) ||
     /administraci[óo]\s+de\s+finques/i.test(vendorName) ||
     /^(?:canillo|encamp|ordino|la\s+massana|massana|andorra\s+la\s+vella|sant\s+juli[aà]|escaldes|engordany)$/i.test(vendorName);
 
   if (shouldApplyBrand) {
+    const cleanRaw = rawText.replace(/[-\s]/g, '').toUpperCase();
     for (const [brandKey, profile] of Object.entries(BRAND_PROFILES)) {
       const pat = brandKey.replace(/\s+/g, '\\s*');
-      if (new RegExp(pat, 'i').test(rawText) || (vendorEmail && vendorEmail.toLowerCase().includes(brandKey.replace(/\s+/g, ''))) || (vendorName && new RegExp(pat, 'i').test(vendorName))) {
+      const matchesRaw = new RegExp(pat, 'i').test(rawText);
+      const matchesEmail = Boolean(vendorEmail && vendorEmail.toLowerCase().includes(brandKey.replace(/\s+/g, '')));
+      const matchesName = Boolean(vendorName && new RegExp(pat, 'i').test(vendorName));
+      const matchesVat = Boolean(profile.vat && cleanRaw.includes(profile.vat.replace(/[-\s]/g, '').toUpperCase()));
+      const matchesPhone = Boolean(profile.phone && profile.phone.length >= 6 && rawText.replace(/\D/g, '').includes(profile.phone.replace(/\D/g, '')));
+
+      if (matchesRaw || matchesEmail || matchesName || matchesVat || matchesPhone) {
         vendorName = profile.name;
         if (profile.vat) {
           if (vendorVat && vendorVat !== profile.vat && !recipientVat) {
@@ -2769,13 +2903,18 @@ export function extractInvoiceParties(rawText: string, activeCompanyName: string
   }
 
   // 5. PREVENCIÓN DE INVERSIÓN: En compras, el proveedor NUNCA puede ser la empresa activa
-  if (isSameCompany(vendorName, activeCompanyName) || (activeCompanyVat && isSameVat(vendorVat, activeCompanyVat))) {
+  if (isSameCompany(vendorName, activeCompanyName) || (effectiveActiveVat && isSameVat(vendorVat, effectiveActiveVat))) {
     const realVendorName = recipientName && !isSameCompany(recipientName, activeCompanyName) ? recipientName : '';
-    const realVendorVat = recipientVat && (!activeCompanyVat || !isSameVat(recipientVat, activeCompanyVat)) ? recipientVat : '';
+    const realVendorVat = recipientVat && (!effectiveActiveVat || !isSameVat(recipientVat, effectiveActiveVat)) ? recipientVat : '';
     recipientName = vendorName || activeCompanyName;
-    recipientVat = vendorVat || activeCompanyVat || recipientVat;
+    recipientVat = vendorVat || effectiveActiveVat || recipientVat;
     vendorName = realVendorName;
     vendorVat = realVendorVat;
+  }
+
+  // Evitar que el CIF del receptor coincida erróneamente con el del proveedor
+  if (recipientVat && vendorVat && recipientVat === vendorVat) {
+    recipientVat = effectiveActiveVat && effectiveActiveVat !== vendorVat ? effectiveActiveVat : '';
   }
 
   // 6. Comprobación estricta de Mismatch con la empresa activa
@@ -3224,7 +3363,7 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
     const h = guessHeader(flatText);
     const ind = parsePageIndicator(rawText);
     const isCreditNote = /\b(nota\s+de\s+cr[eé]dito|abono|factura\s+rectificativa|credit\s+note|credit\s+memo|gutschrift|avoir)\b/i.test(flatText.slice(0, 1000));
-    const cifs = [...rawText.matchAll(/\b([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|[0-9]{8}[A-Z]|ES[0-9A-Z]{8,9})\b/g)].map(m => m[1].toUpperCase());
+    const cifs = [...rawText.matchAll(/\b([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|[0-9]{8}[A-Z]|ES[0-9A-Z]{8,9}|[A-Z]\d{6}[A-Z]|AD[A-Z0-9]{8})\b/gi)].map(m => m[1].toUpperCase());
     return {
       pageIndex: idx,
       text: flatText,
@@ -3324,27 +3463,39 @@ export async function splitMultiDocumentPdf(originalName: string, data: Uint8Arr
       return [];
     }
 
-    // Si las páginas están escaneadas y no tienen texto, extraer el texto con OCR por página
+    // Si las páginas están escaneadas y no tienen texto, extraer el texto con OCR por página con límite y timeout
     if (text.join('').replace(/\s/g, '').length < 40) {
       try {
-        const { renderPageAsImage } = await import('unpdf');
-        const worker = await getTesseractWorker();
-        const ocrPages: string[] = [];
-        for (let p = 1; p <= totalPages; p++) {
-          try {
-            const img = await renderPageAsImage(data.slice(), p, {
-              canvasImport: () => getCanvasModule(),
-              scale: 1.5,
-            });
-            const res = await worker.recognize(Buffer.from(img));
-            ocrPages.push(res?.data?.text || '');
-          } catch {
+        const splitOcrWork = async () => {
+          const { renderPageAsImage } = await import('unpdf');
+          const worker = await getTesseractWorker();
+          const ocrPages: string[] = [];
+          const maxP = Math.min(totalPages, 4);
+          for (let p = 1; p <= maxP; p++) {
+            try {
+              const img = await renderPageAsImage(data.slice(), p, {
+                canvasImport: () => getCanvasModule(),
+                scale: 1.5,
+              });
+              const res = await worker.recognize(Buffer.from(img));
+              ocrPages.push(res?.data?.text || '');
+            } catch {
+              ocrPages.push('');
+            }
+          }
+          for (let p = maxP + 1; p <= totalPages; p++) {
             ocrPages.push('');
           }
-        }
-        text = ocrPages;
+          return ocrPages;
+        };
+
+        const timeoutPromise = new Promise<string[]>((_, reject) =>
+          setTimeout(() => reject(new Error('Split OCR timeout')), 8500)
+        );
+
+        text = await Promise.race([splitOcrWork(), timeoutPromise]);
       } catch (err: any) {
-        console.warn('Aviso ejecutando OCR en páginas para división de PDF:', err.message);
+        console.warn('Aviso ejecutando OCR en páginas para división de PDF:', err?.message);
       }
     }
 
