@@ -203,7 +203,7 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
               },
             },
             {
-              text: 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed.',
+              text: 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed. If the document has multiple pages, clearly prefix each page with [PAGE 1], [PAGE 2], [PAGE 3], etc.',
             },
           ],
         },
@@ -3541,11 +3541,28 @@ export async function splitMultiDocumentPdf(originalName: string, data: Uint8Arr
     }
 
     // Si las páginas están escaneadas y no tienen texto nativo:
-    // Para 4 páginas o menos es casi con seguridad una factura única multipágina.
-    // Retornamos [] para evitar duplicar el tiempo de OCR y evitar agotar el timeout de Vercel (15s).
     if (text.join('').replace(/\s/g, '').length < 40) {
-      if (totalPages <= 4) {
-        return [];
+      // 1. Probar Gemini si hay clave configurada (procesa todas las páginas en 1,5s)
+      try {
+        const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (await readSetting<string>('ocr:gemini_api_key', ''));
+        if (geminiKey) {
+          const gText = await callGeminiVisionOcr(data, geminiKey);
+          if (gText && /\[PAGE\s*2\]/i.test(gText)) {
+            const pageChunks = gText.split(/\[PAGE\s*\d+\]/i).map(s => s.trim()).filter(Boolean);
+            if (pageChunks.length >= 2) {
+              text = pageChunks;
+            }
+          }
+        }
+      } catch (gemErr: any) {
+        console.warn('Aviso en split con Gemini:', gemErr?.message);
+      }
+
+      // Si no hay texto tras Gemini y son 4 páginas o menos sin OCR local previo, no duplicar OCR
+      if (text.join('').replace(/\s/g, '').length < 40) {
+        if (totalPages <= 4) {
+          return [];
+        }
       }
       try {
         const splitOcrWork = async () => {
