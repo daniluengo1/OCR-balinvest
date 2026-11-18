@@ -185,55 +185,116 @@ export async function getTesseractWorker() {
   return await tesseractWorkerPromise;
 }
 
-// Llamada opcional a Gemini Vision API si el usuario ha configurado una API key
+// Llamada a Gemini Vision API con descubrimiento automático de modelos disponibles
 export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string): Promise<string> {
   const base64Pdf = Buffer.from(pdfBytes).toString('base64');
   const cleanKey = apiKey.trim();
-  const models = ['gemini-2.0-flash', 'gemini-1.5-flash'];
-  let lastError: Error | null = null;
 
-  for (const model of models) {
-    try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${cleanKey}`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [
-            {
-              parts: [
-                {
-                  inlineData: {
-                    mimeType: 'application/pdf',
-                    data: base64Pdf,
+  // 1. Descubrir dinámicamente qué modelos exactos tiene habilitados esta clave en Google
+  let availableModels: string[] = [];
+  try {
+    const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`);
+    if (listRes.ok) {
+      const data = await listRes.json();
+      if (Array.isArray(data.models)) {
+        availableModels = data.models
+          .filter((m: any) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map((m: any) => String(m.name || '').replace(/^models\//, ''))
+          .filter(Boolean);
+      }
+    } else if (listRes.status === 400 || listRes.status === 403) {
+      const errJson = await listRes.json().catch(() => ({}));
+      const msg = errJson?.error?.message || `Error HTTP ${listRes.status}`;
+      throw new Error(`Google API Key no válida (${listRes.status}): ${msg}`);
+    }
+  } catch (err: any) {
+    if (err?.message?.includes('Google API Key')) throw err;
+  }
+
+  // Ordenar priorizando modelos flash rápidos y visión
+  const prioritizedModels: string[] = [];
+  const modelPatterns = [
+    /2\.5-flash/i,
+    /2\.0-flash/i,
+    /1\.5-flash-latest/i,
+    /1\.5-flash-002/i,
+    /1\.5-flash-001/i,
+    /1\.5-flash/i,
+    /flash/i,
+    /1\.5-pro/i,
+    /pro/i,
+  ];
+
+  for (const pat of modelPatterns) {
+    for (const m of availableModels) {
+      if (pat.test(m) && !prioritizedModels.includes(m)) {
+        prioritizedModels.push(m);
+      }
+    }
+  }
+  for (const m of availableModels) {
+    if (!prioritizedModels.includes(m)) prioritizedModels.push(m);
+  }
+
+  // Si no se pudo listar por red, usar lista de reserva con nombres exactos de API v1beta y v1
+  if (prioritizedModels.length === 0) {
+    prioritizedModels.push(
+      'gemini-2.0-flash',
+      'gemini-2.5-flash',
+      'gemini-1.5-flash-latest',
+      'gemini-1.5-flash-002',
+      'gemini-1.5-flash-001',
+      'gemini-1.5-pro-latest'
+    );
+  }
+
+  const errors: string[] = [];
+  const apiVersions = ['v1beta', 'v1'];
+
+  for (const model of prioritizedModels) {
+    for (const apiVer of apiVersions) {
+      try {
+        const endpoint = `https://generativelanguage.googleapis.com/${apiVer}/models/${model}:generateContent?key=${cleanKey}`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [
+              {
+                parts: [
+                  {
+                    text: 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed. If the document has multiple pages or distinct invoices, separate each page clearly with [PAGE 1], [PAGE 2], [PAGE 3], etc.',
                   },
-                },
-                {
-                  text: 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed. If the document has multiple pages or distinct invoices, separate each page clearly with [PAGE 1], [PAGE 2], [PAGE 3], etc.',
-                },
-              ],
-            },
-          ],
-        }),
-      });
+                  {
+                    inlineData: {
+                      mimeType: 'application/pdf',
+                      data: base64Pdf,
+                    },
+                  },
+                ],
+              },
+            ],
+          }),
+        });
 
-      if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`Google API (${model}) error ${res.status}: ${errText.slice(0, 250)}`);
-      }
+        if (!res.ok) {
+          const errText = await res.text().catch(() => '');
+          errors.push(`${apiVer}/${model} (${res.status}): ${errText.slice(0, 120)}`);
+          continue;
+        }
 
-      const json = await res.json();
-      const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (text && text.trim().length > 20) {
-        return text;
+        const json = await res.json();
+        const text = json.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text && text.trim().length > 20) {
+          return text;
+        }
+      } catch (e: any) {
+        errors.push(`${apiVer}/${model}: ${e.message}`);
       }
-    } catch (e: any) {
-      lastError = e;
-      console.warn(`Aviso Gemini con modelo ${model}:`, e?.message);
     }
   }
 
-  throw lastError || new Error('No se pudo obtener respuesta de la API de Google Gemini');
+  throw new Error(`Google API: No se pudo obtener respuesta válida. (${errors.slice(0, 2).join(' | ')})`);
 }
 
 // OCR de alto rendimiento para PDFs escaneados o fotocopias

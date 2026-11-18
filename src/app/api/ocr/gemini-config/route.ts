@@ -28,19 +28,22 @@ export async function POST(req: Request) {
     const cleanKey = String(apiKey || '').trim();
 
     if (test && cleanKey) {
-      // Probar la clave realizando una consulta mínima
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${cleanKey}`;
-      const testRes = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: 'ping' }] }],
-        }),
-      });
+      // Probar la clave consultando los modelos disponibles en Google AI Studio
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models?key=${cleanKey}`;
+      const testRes = await fetch(endpoint);
       if (!testRes.ok) {
-        const errText = await testRes.text().catch(() => '');
+        const errJson = await testRes.json().catch(() => ({}));
+        const errMsg = errJson?.error?.message || `Error HTTP ${testRes.status}`;
         return NextResponse.json(
-          { error: `Clave API de Gemini rechazada por Google (${testRes.status}): ${errText.slice(0, 150)}` },
+          { error: `Clave API de Gemini rechazada por Google (${testRes.status}): ${errMsg}` },
+          { status: 400 }
+        );
+      }
+      const data = await testRes.json();
+      const hasContentModels = Array.isArray(data.models) && data.models.some((m: any) => m.supportedGenerationMethods?.includes('generateContent'));
+      if (!hasContentModels) {
+        return NextResponse.json(
+          { error: 'La clave es válida, pero no tiene permisos para generar contenido en Google AI Studio.' },
           { status: 400 }
         );
       }
