@@ -1395,7 +1395,8 @@ export function guessHeader(t: string, filename?: string) {
   }
 
   // 0a2. Tabla de cabecera N. Factura Fecha (ej. CompsaOnline / ERPs con cabecera tabular)
-  const nFacturaTable = t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s+(?:Fecha|Data)[^\n\r]*[\r\n]+\s*([A-Z0-9][A-Z0-9\-_\/. ]{1,20})\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i)
+  const nFacturaTable = t.match(/([A-Z0-9][A-Z0-9\-_\/. ]{1,20})\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})[^\n\r]*[\r\n]+\s*(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s+(?:Fecha|Data)/i)
+    || t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s+(?:Fecha|Data)[^\n\r]*[\r\n]+\s*([A-Z0-9][A-Z0-9\-_\/. ]{1,20})\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i)
     || t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/. ]{1,20})[^\n\r\d]+(?:Fecha|Data)\s*[:.]?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i);
   if (nFacturaTable) {
     const c = cleanInvoiceCandidate(nFacturaTable[1].trim());
