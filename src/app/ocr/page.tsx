@@ -1727,10 +1727,16 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
             </div>
             {s?.total != null && (
               <div className="flex items-center gap-2">
-                {Math.abs(diffTotal ?? 0) < 0.02 ? (
-                  <span className="inline-flex items-center gap-1 text-emerald-700 font-medium bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
-                    <CheckCircle2 size={13} /> Coincide con total PDF ({fmt(s.total)} {s.currency || d.currency || 'EUR'})
-                  </span>
+                {Math.abs(diffTotal ?? 0) <= 0.05 ? (
+                  s?.vat != null && Math.abs(sumVat - s.vat) > 0.10 ? (
+                    <span className="inline-flex items-center gap-1 text-amber-800 font-medium bg-amber-50 px-2 py-1 rounded border border-amber-200" title={`Total coincide (${fmt(s.total)} €), pero difiere ${taxLabel}: Líneas ${fmt(sumVat)} €, PDF ${fmt(s.vat)} €`}>
+                      <AlertCircle size={13} /> Total coincide ({fmt(s.total)} {s.currency || d.currency || 'EUR'}), pero difiere {taxLabel} (Líneas: {fmt(sumVat)} €, PDF: {fmt(s.vat)} €)
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-emerald-700 font-medium bg-emerald-50 px-2 py-1 rounded border border-emerald-200">
+                      <CheckCircle2 size={13} /> Coincide con total PDF ({fmt(s.total)} {s.currency || d.currency || 'EUR'})
+                    </span>
+                  )
                 ) : (
                   <span className="inline-flex items-center gap-1 text-amber-800 font-medium bg-amber-50 px-2 py-1 rounded border border-amber-200" title={`Líneas: ${fmt(sumTotal)}, PDF: ${fmt(s.total)}`}>
                     <AlertCircle size={13} /> Diferencia con total PDF ({fmt(s.total)} {s.currency || d.currency || 'EUR'}): {diffTotal! > 0 ? `+${fmt(diffTotal)}` : fmt(diffTotal)}

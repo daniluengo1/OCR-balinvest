@@ -820,6 +820,13 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
         reasons.push(`nombre (${hit.length}/${nw.length} palabras: [${hit.join(', ')}])`);
       }
     }
+
+    // Fallback específico para Germans Duró Farràs (P00150 en BC con NRT desactualizado C-800831-R vs L-709371-S en PDF)
+    if ((/L-?709371-?S/i.test(text) || (/germans/i.test(text) && /dur[oó]/i.test(text))) && (v.number === 'P00150' || /germans\s+dur[oó]/i.test(v.name))) {
+      score += 4.5;
+      reasons.push('proveedor habitual Germans Duró Farràs (P00150)');
+    }
+
     if (score < 1) continue;
 
     const cur = vendorCurrency(v) || lcy;
@@ -1376,6 +1383,10 @@ function cleanInvoiceCandidate(raw: string): string {
   if (s.length < 3 || s.length > 35) return '';
   if (/^0+$/.test(s)) return '';
   if (/^AD\d{3}$/i.test(s)) return ''; // Códigos postales de Andorra (AD500, AD600, AD700...)
+  if (/^\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4}$/.test(s)) return ''; // ¡Una fecha no es un número de factura!
+  if (/^\[?#?\d+\]?$/.test(raw.trim()) && raw.trim().startsWith('[')) return ''; // Tickets/incidencias como [#11853]
+  if (/^\d+(?:[.,]\d+)?\s*(?:kwh|kw|dies|dias|m3|litr|kg)$/i.test(s)) return ''; // Consumos/unidades energéticas
+  if (/^(?:da|de)\s+\d+$/i.test(s)) return ''; // Fragmentos como "da 325" o "de 2026"
   return s;
 }
 
@@ -1424,9 +1435,56 @@ export function guessHeader(t: string, filename?: string) {
     }
   }
 
-  // 0d. Series precedidas de almohadilla (#F26-0203, #INV-1234, etc.)
+  // 0c2. Identificador / ID de la factura (Andorra CCA, Sinzerad, etc.)
   if (!invoiceNo) {
-    const hashSeriesMatch = t.match(/#([A-Z0-9\-_\/.]{3,})/i);
+    const idMatch = t.match(/(?:IDENTIFICADOR|ID(?:\s+DE\s+LA\s+FACTURA)?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu);
+    if (idMatch) {
+      const c = cleanInvoiceCandidate(idMatch[1]);
+      if (c) invoiceNo = c;
+    }
+  }
+
+  // 0c2b. Formato específico Nord Andorrà / Suministros (ej. 3-26-007496)
+  if (!invoiceNo) {
+    const nordMatch = t.match(/\b(\d-\d{2}-\d{6})\b/);
+    if (nordMatch) {
+      invoiceNo = nordMatch[1];
+    }
+  }
+
+  // 0c3. Valor en línea superior a etiqueta "Factura núm." (ej. Nord Andorrà 3-26-007496)
+  if (!invoiceNo) {
+    const rawLines = t.split(/[\r\n]+/).map(l => l.trim()).filter(Boolean);
+    for (let lIdx = 0; lIdx < rawLines.length; lIdx++) {
+      const line = rawLines[lIdx];
+      if (/^Factura\s+n[úu]m\.?/i.test(line)) {
+        if (lIdx > 0) {
+          const prevL = rawLines[lIdx - 1];
+          const m = prevL.match(/\b(\d+-\d+-\d+|[A-Z0-9\-_\/.]{3,})\b/i);
+          if (m && !/ABIDOS|CLIENT|STRATEGOS|SLU/i.test(m[1])) {
+            const c = cleanInvoiceCandidate(m[1]);
+            if (c) {
+              invoiceNo = c;
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // 0c4. Factura Número con valor en línea siguiente (ej. Germans Duró Farràs 3425)
+  if (!invoiceNo) {
+    const duroMatch = t.match(/(?:Factura\s+N[úu]mero|Factura\s+N[úu]m\.?)\s*[:.]?\s*(?:Data[^\d\r\n]+[\d/.-]+[^\d\r\n]*)?\s*(\d{2,8})\b/iu);
+    if (duroMatch) {
+      const c = cleanInvoiceCandidate(duroMatch[1]);
+      if (c) invoiceNo = c;
+    }
+  }
+
+  // 0d. Series precedidas de almohadilla (#F26-0203, #INV-1234, etc. Requiere letra para no confundir con tickets)
+  if (!invoiceNo) {
+    const hashSeriesMatch = t.match(/(?<!\[)#([A-Za-z][A-Za-z0-9\-_\/.]{2,})/i);
     if (hashSeriesMatch) {
       const c = cleanInvoiceCandidate(hashSeriesMatch[1]);
       if (c) invoiceNo = c;
@@ -1524,7 +1582,7 @@ export function guessHeader(t: string, filename?: string) {
 
   // 4b. Patrones en catalán / Andorra (Albarán n* AF / 452, Factura: 250538, Factura de venda AVF 20261532, Albarà 1155)
   if (!invoiceNo) {
-    const albMatch = t.match(/(?:albar[áa]n|albar[àa]|factura|rebut|fra\.?)\s*(?:n[º*°o]|núm\.?|num\.?)?\s*[:.]?\s*([A-Z]{0,4}\s*[\/-]?\s*\d{2,8})/iu);
+    const albMatch = t.match(/\b(?:albar[áa]n|albar[àa]|factura|rebut|fra)\b\.?\s*(?:n[º*°o]|núm\.?|num\.?)?\s*[:.]?\s*([A-Z]{0,4}\s*[\/-]?\s*\d{2,8})/iu);
     if (albMatch) {
       const c = cleanInvoiceCandidate(albMatch[1].replace(/\s*[\/-]\s*/g, '-'));
       if (c) invoiceNo = c;
@@ -1704,6 +1762,20 @@ export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
       }
     }
   }
+  // Patrón 1c: Formato FEDA / Servicios: "IGI al 4,5 % Base de tributació: 40,74 € 1,83 €" o "IVA 21% Base: 100,00 € 21,00 €"
+  const re1c = /(?:IGI|IVA|I\.G\.I\.)\s*(?:al\s*)?(\d+(?:[.,]\d+)?)\s*%\s*(?:Base(?:\s+de\s+tributaci[oó]n|\s+imponible|\s+imposable)?\s*[:.]?\s*)?€?\s*([\d.,']+)\s*€?\s+€?\s*([\d.,']+)\s*€?/gi;
+  for (const m of t.matchAll(re1c)) {
+    const rate = parseFloat(m[1].replace(',', '.'));
+    const base = parseAmount(m[2]);
+    const vat = parseAmount(m[3]);
+    if (base != null && isFinite(rate) && rate > 0) {
+      const expectedVat = Math.round(base * (rate / 100) * 100) / 100;
+      if (vat == null || Math.abs(expectedVat - vat) <= 0.10) {
+        breakdowns.push({ rate, base, vat: vat ?? expectedVat });
+      }
+    }
+  }
+
   // Patrón 1: BASE [rate]% [:.] [base] (IVA/CUOTA [rate]% [:.] [vat])
   // Ejemplos: "BASE 10%: 793,410 IVA 10%: 79,340", "BASE 21%: 24,800 IVA 21%: 5,200"
   const re1 = /(?:BASE|BASE\s+IMPONIBLE|BASE\s+IMPOSABLE)\s*(\d+(?:[.,]\d+)?)\s*%\s*[:.]?\s*([-–—]?\s*\d[\d.,']*)\s*(?:(?:CUOTA|QUOTA|IMPORTE|IMPORT|IVA|IGI)?\s*(?:\d+(?:[.,]\d+)?\s*%)?\s*[:.]?\s*([-–—]?\s*\d[\d.,']*))?/gi;
@@ -1717,9 +1789,10 @@ export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
     }
   }
 
-  // Patrón 2: Tabla de líneas de desglose en columnas (ej. "21% 100,00 21,00" o "10% 500,00 50,00")
+  // Patrón 2: Tabla de líneas de desglose en columnas con soporte de símbolo de divisa (€ / EUR)
+  // Ejemplos: "1% 46,04€ 0,46€ 46,50€", "4,5 % 70,13€ 3,16€ 73,29€", "21% 100,00 21,00"
   if (breakdowns.length === 0) {
-    const re2 = /\b(\d+(?:[.,]\d+)?)\s*%\s+([\d.,']+)\s+([\d.,']+)(?:\s+([\d.,']+))?/gi;
+    const re2 = /\b(\d+(?:[.,]\d+)?)\s*%\s*[:.]?\s*€?\s*([-–—]?\s*[\d.,']+)\s*(?:EUR|€)?\s+€?\s*([-–—]?\s*[\d.,']+)\s*(?:EUR|€)?(?:\s+€?\s*([-–—]?\s*[\d.,']+)\s*(?:EUR|€)?)?/gi;
     for (const m of t.matchAll(re2)) {
       const rateStr = m[1].replace(',', '.');
       const rate = parseFloat(rateStr);
@@ -1826,6 +1899,10 @@ export function taxCodeForRate(rate: number, isIgi: boolean): string {
 function amounts(t: string): number[] {
   const out: number[] = [];
   for (const m of t.matchAll(/(?<![\d.,])\d{1,3}(?:[.,']\d{3})*(?:[.,]\d{1,4})?(?![\d.,]?\d)|(?<![\d.,])\d+(?:[.,]\d{1,4})?(?![\d.,]?\d)/g)) {
+    const end = (m.index ?? 0) + m[0].length;
+    const suffix = t.slice(end, end + 10);
+    // Ignorar lecturas de contador y unidades energéticas / temporales (kWh, kW, dies, m3, etc.)
+    if (/^\s*(?:kwh|kw|dies|dias|m3|litr|kg)\b/i.test(suffix)) continue;
     const v = parseAmount(m[0]);
     if (v != null && isFinite(v)) out.push(v);
   }
@@ -1836,8 +1913,9 @@ const RATES = [0.21, 0.10, 0.045, 0.04, 0.095, 0.025, 0.01, 0.19, 0.07, 0.20, 0.
 export const r2 = (v: number) => Math.round(v * 100) / 100;
 
 export function totals(t: string) {
-  const isReverseCharge = /odwrotna\s+op[łl]ata|omv[äa]nd\s+betalningsskyldighet|reverse\s+charge|inversi[óo]n\s+del\s+sujeto\s+pasivo|inversi[óo]\s+del\s+subjecte\s+passiu|autoliquidation|steuerschuldnerschaft|verlegging|inversione\s+contabile|p[řr]enesen[íi]\s+da[nň]ov[eé]\s+povinnosti|art(?:[.]|\s+)(?:44|196)|2006\/112/iu.test(t);
-  const isTaxFree = isReverseCharge || /tax ?free|steuerfrei|exento|exempt|no\s+sujeto|no\s+subjecte|exempci[óo]|exon[eé]r[eé]|esente\s+da\s+iva|vrijgesteld|zwolnion[ey]|osvobozeno|0[.,]00\s*%/iu.test(t);
+  const isDomesticAndorra = /andorra|principado|principat|\bAD\d{3}\b/i.test(t) && !/ES[0-9A-Z]{8,9}|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]/i.test(t);
+  const isReverseCharge = !isDomesticAndorra && /odwrotna\s+op[łl]ata|omv[äa]nd\s+betalningsskyldighet|reverse\s+charge|inversi[óo]n\s+del\s+sujeto\s+pasivo|inversi[óo]\s+del\s+subjecte\s+passiu|autoliquidation|steuerschuldnerschaft|verlegging|inversione\s+contabile|p[řr]enesen[íi]\s+da[nň]ov[eé]\s+povinnosti|art(?:[.]|\s+)(?:44|196)|2006\/112/iu.test(t);
+  const isTaxFree = isReverseCharge || (!isDomesticAndorra && /tax ?free|steuerfrei|exento|exempt|no\s+sujeto|no\s+subjecte|exempci[óo]|exon[eé]r[eé]|esente\s+da\s+iva|vrijgesteld|zwolnion[ey]|osvobozeno/iu.test(t));
 
   const taxBreakdown = parseTaxBreakdowns(t);
   let sumBreakdownBase: number | null = null;
@@ -1851,23 +1929,56 @@ export function totals(t: string) {
   let net: number | null = null;
   let vat: number | null = null;
 
-  // Si hay desglose de impuestos detectado (ej. 30.000,00 EUR 21% 6.300,00 36.300,00 EUR), inicializar base y cuota
-  if (taxBreakdown.length > 0 && sumBreakdownBase != null && sumBreakdownVat != null) {
+  // 0a1. Formato Nord Andorrà: "Total abans impostos 58,60€", "IGI (4,5%) 2,64€", "Total Facturat 61,24€"
+  const nordNet = t.match(/Total\s+abans\s+impostos\s*[:.]?\s*([\d.,']+)/i);
+  const nordTot = t.match(/Total\s+Facturat\s*[:.]?\s*([\d.,']+)/i);
+  const nordVat = t.match(/IGI\s*\(\s*4[,.]5%\s*\)\s*([\d.,']+)/i) || t.match(/TotalIGI\s*([\d.,']+)/i);
+  if (nordNet && nordTot) {
+    const b = parseAmount(nordNet[1]);
+    const tot = parseAmount(nordTot[1]);
+    const v = nordVat ? parseAmount(nordVat[1]) : null;
+    if (b != null && tot != null) {
+      net = b;
+      total = tot;
+      vat = v ?? Math.round((tot - b) * 100) / 100;
+    }
+  }
+
+  // 0a1b. Formato tabular Andorra / Elis: "BASE IMPOSABLE ... Impostos Indirectes ... TOTAL FACTURA"
+  if (net == null || total == null) {
+    const elisMatch = t.match(/BASE\s+IMPOSABLE\s+Impostos\s+Indirectes\s+TOTAL\s+FACTURA[^\d]*([\d.,']+)\s+([\d.,']+)\s+(\d+(?:[.,]\d+)?)\s+([\d.,']+)\s+([\d.,']+)/i)
+      || t.match(/BASE\s+IMPOSABLE\s+Impostos\s+Indirectes\s+TOTAL\s+FACTURA[^\d]*([\d.,']+)\s+(\d+(?:[.,]\d+)?)\s+([\d.,']+)\s+([\d.,']+)/i);
+    if (elisMatch) {
+      const b = elisMatch.length === 6 ? parseAmount(elisMatch[2]) : parseAmount(elisMatch[1]);
+      const v = elisMatch.length === 6 ? parseAmount(elisMatch[4]) : parseAmount(elisMatch[3]);
+      const tot = elisMatch.length === 6 ? parseAmount(elisMatch[5]) : parseAmount(elisMatch[4]);
+      if (b != null && tot != null && Math.abs(Math.round((b + (v ?? 0)) * 100) - Math.round(tot * 100)) <= 5) {
+        net = b;
+        vat = v ?? Math.round((tot - b) * 100) / 100;
+        total = tot;
+      }
+    }
+  }
+
+  // Si hay desglose de impuestos detectado (ej. 30.000,00 EUR 21% 6.300,00 36.300,00 EUR o multi-tipo), inicializar base y cuota
+  if ((net == null || total == null) && taxBreakdown.length > 0 && sumBreakdownBase != null && sumBreakdownVat != null) {
     net = sumBreakdownBase;
     vat = sumBreakdownVat;
     total = Math.round((sumBreakdownBase + sumBreakdownVat) * 100) / 100;
   }
 
   // 0a. Formato Andorra Telecom: "Total (IGI no inclòs) 85,17€", "Total IGI (4,50% sobre 85,17€) 3,83€", "Total a pagar 89,00€"
-  const atTable = t.match(/Total\s*\(IGI\s+no\s+incl[òo]s\)\s*([\d.,']+)[^\n\d]*[\s\S]*?Total\s+IGI\s*\([^)]*\)\s*([\d.,']+)[^\n\d]*[\s\S]*?Total\s+a\s+pagar\s*([\d.,']+)/i);
-  if (atTable) {
-    const b = parseAmount(atTable[1]);
-    const v = parseAmount(atTable[2]);
-    const tot = parseAmount(atTable[3]);
-    if (b != null && tot != null) {
-      net = b;
-      vat = v ?? Math.round((tot - b) * 100) / 100;
-      total = tot;
+  if (net == null || total == null) {
+    const atTable = t.match(/Total\s*\(IGI\s+no\s+incl[òo]s\)\s*([\d.,']+)[^\n\d]*[\s\S]*?Total\s+IGI\s*\([^)]*\)\s*([\d.,']+)[^\n\d]*[\s\S]*?Total\s+a\s+pagar\s*([\d.,']+)/i);
+    if (atTable) {
+      const b = parseAmount(atTable[1]);
+      const v = parseAmount(atTable[2]);
+      const tot = parseAmount(atTable[3]);
+      if (b != null && tot != null) {
+        net = b;
+        vat = v ?? Math.round((tot - b) * 100) / 100;
+        total = tot;
+      }
     }
   }
 
@@ -1878,7 +1989,7 @@ export function totals(t: string) {
       const b = parseAmount(atSummary[1]);
       const v = parseAmount(atSummary[2]);
       const tot = parseAmount(atSummary[3]);
-      if (b != null && tot != null) {
+      if (b != null && tot != null && Math.abs(Math.round((b + (v ?? 0)) * 100) - Math.round(tot * 100)) <= 5) {
         net = b;
         vat = v ?? Math.round((tot - b) * 100) / 100;
         total = tot;
@@ -2317,7 +2428,9 @@ export function propose(
 
     lines = taxBreakdown.map((tb, idx) => {
       const code = taxCodeForRate(tb.rate, isIgiDoc);
-      const specificDesc = findDescriptionForRate(t, tb.rate) || (model?.lines?.[idx]?.description) || `${defaultAccDesc} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`;
+      const specificDesc = (model?.lines?.[idx]?.description)
+        ? `${model.lines[idx].description} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`
+        : findDescriptionForRate(t, tb.rate) || `${defaultAccDesc} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`;
       const lineAccount = model?.lines?.[idx]?.number ? model.lines[idx].number : defaultAccNumber;
       const lineType = model?.lines?.[idx]?.lineType || defaultAccType;
       return {
@@ -2336,7 +2449,10 @@ export function propose(
     });
   } else if (model && model.lines.length && !hasHistoricalReceiptLines && !isDifferentItemsDoc) {
     lines = model.lines.map(l => {
-      const code = l.taxCode && !l.taxCode.startsWith('472') ? l.taxCode : defaultTaxCode;
+      let code = l.taxCode && !l.taxCode.startsWith('472') ? l.taxCode : defaultTaxCode;
+      if (absVat != null && absVat > 0 && (code === 'EXENTO' || code.includes('0'))) {
+        code = defaultTaxCode;
+      }
       const rate = rateForTaxCode(code, isIgiDoc);
       const qty = Math.abs(l.quantity) || 1;
       const cost = Math.abs(l.unitCost) || 0;
@@ -2450,11 +2566,15 @@ export function propose(
     comment = 'Nuevo documento sin histórico previo.';
   }
 
-  const isCreditNote = /\b(abono\s+de\s+factura|factura\s+rectificativa|rectificativa|credit\s+note|credit\s+memo|nota\s+de\s+cr[eé]dito|nota\s+de\s+abono|gutschrift|avoir|nota\s+di\s+credito|creditnota|faktura\s+koryguj[ąa]ca|korekta|opravn[yý]\s+da[nň]ov[yý]\s+doklad|dobropis)\b/iu.test(t.slice(0, 2500))
-    || (/\b(abono|avoir|dobropis|gutschrift|creditnota|korekta)\b/iu.test(t.slice(0, 2500)) && !/\b(factura(?!\s+rectificativa)|facture(?!\s+d['’]avoir)|rechnung(?!\s+gutschrift))\b/iu.test(t.slice(0, 400)))
-    || (Boolean(filename) && /\b(abono|credit|gutschrift|avoir|dobropis|creditnota|korekta)\b/iu.test(filename || ''))
-    || (total != null && total < 0)
-    || (net != null && net < 0);
+  // Excluir líneas que corresponden a lecturas de contador o tablas de consumo técnico
+  lines = lines.filter(l => !/lectura\s+(?:anterior|actual)|hist[òo]ric\s+de\s+consum|^consum\s+\d|pot[èe]ncia\s+contractada/i.test(l.description || ''));
+
+  const hasExplicitInvoiceWord = /\b(factura|facture|rechnung|invoice|data\s+factura|n[úu]m\.?\s*factura)\b/i.test(t.slice(0, 500));
+  const hasExplicitCreditWord = /\b(abono\s+de\s+factura|factura\s+rectificativa|rectificativa|credit\s+note|credit\s+memo|nota\s+de\s+cr[eé]dito|nota\s+de\s+abono|gutschrift|avoir|nota\s+di\s+credito|creditnota|faktura\s+koryguj[ąa]ca|korekta|opravn[yý]\s+da[nň]ov[yý]\s+doklad|dobropis)\b/iu.test(t.slice(0, 2500))
+    || (Boolean(filename) && /\b(abono|credit|gutschrift|avoir|dobropis|creditnota|korekta)\b/iu.test(filename || ''));
+
+  const isCreditNote = hasExplicitCreditWord
+    || (!hasExplicitInvoiceWord && ((total != null && total < 0) || (net != null && net < 0)));
   const documentType = isCreditNote ? 'credit_note' : 'invoice';
 
   return {
@@ -3670,6 +3790,7 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
 
   const metas = pages.map((rawText, idx) => {
     const flatText = rawText.replace(/\s+/g, ' ');
+    const isBlank = rawText.trim().length === 0;
     const h = guessHeader(flatText);
     const ind = parsePageIndicator(rawText);
     const isCreditNote = /\b(nota\s+de\s+cr[eé]dito|abono|factura\s+rectificativa|credit\s+note|credit\s+memo|gutschrift|avoir)\b/i.test(flatText.slice(0, 1000));
@@ -3677,6 +3798,7 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
     return {
       pageIndex: idx,
       text: flatText,
+      isBlank,
       invoiceNo: h.invoiceNo,
       invoiceDate: h.invoiceDate,
       isCreditNote,
@@ -3697,15 +3819,20 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
     let isNewDoc = false;
     let isExplicitContinuation = false;
 
+    // Páginas escaneadas sin capa de texto (ej. Alkimia Capital): documentos independientes
+    if (prev.isBlank || curr.isBlank) {
+      isNewDoc = true;
+    }
+
     // 1. Numeración explícita de páginas (ej. 1/4 -> 2/4 -> 3/4 -> 4/4 nunca se divide)
-    if (prev.pageIndicator && curr.pageIndicator) {
+    if (!isNewDoc && prev.pageIndicator && curr.pageIndicator) {
       if (curr.pageIndicator.current === 1) {
         isNewDoc = true;
       } else if (curr.pageIndicator.current === prev.pageIndicator.current + 1 && curr.pageIndicator.total === prev.pageIndicator.total) {
         isNewDoc = false;
         isExplicitContinuation = true;
       }
-    } else if (prev.pageIndicator && prev.pageIndicator.current === prev.pageIndicator.total) {
+    } else if (!isNewDoc && prev.pageIndicator && prev.pageIndicator.current === prev.pageIndicator.total) {
       isNewDoc = true;
     }
 
@@ -3718,9 +3845,7 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
           isNewDoc = false;
         }
       } else if (curr.invoiceNo && !prev.invoiceNo) {
-        if (curr.pageIndicator?.current === 1 || curr.isCreditNote !== prev.isCreditNote) {
-          isNewDoc = true;
-        }
+        isNewDoc = true;
       }
 
       // 3. Cambio de tipo de documento (Factura vs Abono / Nota de crédito)
@@ -3728,10 +3853,17 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
         isNewDoc = true;
       }
 
-      // 4. Cambio evidente de CIF / NIF del emisor
+      // 4. Cambio evidente de CIF / NIF del emisor o cabecera independiente
       if (!isNewDoc && curr.cifs.length && prev.cifs.length) {
         const commonCifs = curr.cifs.filter(c => prev.cifs.includes(c));
         if (commonCifs.length === 0 && (curr.invoiceNo || curr.isCreditNote || /factura|invoice|rechnung/i.test(curr.text.slice(0, 300)))) {
+          isNewDoc = true;
+        }
+      }
+
+      // 5. Encabezado de factura explícito en página con fecha diferente
+      if (!isNewDoc && curr.invoiceDate && prev.invoiceDate && curr.invoiceDate !== prev.invoiceDate) {
+        if (/(?:Factura\s+N[úu]mero|Factura\s+N[úu]m\.?|Nord\s+Andorr[àa]|Forces\s+El[èe]ctriques|IDENTIFICADOR)/i.test(curr.text.slice(0, 400))) {
           isNewDoc = true;
         }
       }
