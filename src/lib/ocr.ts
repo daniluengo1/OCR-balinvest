@@ -119,6 +119,16 @@ const q = (s: string) => s.replace(/'/g, "''");
 const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/ß/g, 'ss');
 const squash = (s: string) => s.replace(/[\s.\-/]/g, '').toUpperCase();
 
+export function isValidIsoDate(d: string | null | undefined): boolean {
+  if (!d || typeof d !== 'string') return false;
+  const m = d.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  const day = parseInt(m[3], 10);
+  return y >= 1990 && y <= 2099 && mo >= 1 && mo <= 12 && day >= 1 && day <= 31;
+}
+
 export function rateForTaxCode(taxCode: string, isIgi?: boolean): number {
   if (!taxCode) return isIgi ? 0.045 : 0.21;
   const c = taxCode.toUpperCase().replace(/\s/g, '');
@@ -1287,16 +1297,25 @@ const MONTHS: Record<string, string> = {
   dec: '12', dez: '12', dic: '12', déc: '12', gru: '12', pro: '12',
 };
 
-const DATE_RE = /\d{4}[-./]\d{2}[-./]\d{2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{1,2}\.?[ -]+(?:de[ -]+)?[A-Za-zÀ-ž]{3,9}\.?[ -]+(?:de[ -]+)?\d{2,4}|[A-Za-zÀ-ž]{3,9}\.? \d{1,2},? \d{4}/gu;
+const DATE_RE = /(?<![\d])(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{1,2}\.?[ -]+(?:de[ -]+)?[A-Za-zÀ-ž]{3,9}\.?[ -]+(?:de[ -]+)?\d{2,4}|[A-Za-zÀ-ž]{3,9}\.? \d{1,2},? \d{4})(?![\d])/gu;
 
-function parseDate(s: string) {
+export function parseDate(s: string): string {
   let m = s.match(/^(\d{4})[-./](\d{2})[-./](\d{2})$/);
-  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  if (m) {
+    const y = parseInt(m[1], 10);
+    const mo = parseInt(m[2], 10);
+    const d = parseInt(m[3], 10);
+    if (y >= 1990 && y <= 2099 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+      return `${m[1]}-${m[2]}-${m[3]}`;
+    }
+    return '';
+  }
   m = s.match(/^(\d{1,2})[-./](\d{1,2})[-./](\d{2,4})$/);
   if (m) {
     const p1 = parseInt(m[1], 10);
     const p2 = parseInt(m[2], 10);
     const year = m[3].length === 2 ? '20' + m[3] : m[3];
+    const y = parseInt(year, 10);
     let day = p1;
     let month = p2;
     if (p1 > 12 && p2 <= 12) {
@@ -1306,14 +1325,30 @@ function parseDate(s: string) {
       day = p2;
       month = p1;
     }
-    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+    if (y >= 1990 && y <= 2099 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
       return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     }
+    return '';
   }
   m = s.match(/^(\d{1,2})\.?[ -]+(?:de[ -]+)?([A-Za-zÀ-ž]{3})[A-Za-zÀ-ž]*\.?[ -]+(?:de[ -]+)?(\d{2,4})$/u);
-  if (m && MONTHS[m[2].toLowerCase()]) return `${m[3].length === 2 ? '20' + m[3] : m[3]}-${MONTHS[m[2].toLowerCase()]}-${m[1].padStart(2, '0')}`;
+  if (m && MONTHS[m[2].toLowerCase()]) {
+    const year = m[3].length === 2 ? '20' + m[3] : m[3];
+    const y = parseInt(year, 10);
+    const day = parseInt(m[1], 10);
+    const month = parseInt(MONTHS[m[2].toLowerCase()], 10);
+    if (y >= 1990 && y <= 2099 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${year}-${MONTHS[m[2].toLowerCase()]}-${m[1].padStart(2, '0')}`;
+    }
+  }
   m = s.match(/^([A-Za-zÀ-ž]{3})[A-Za-zÀ-ž]*\.? (\d{1,2}),? (\d{4})$/u);
-  if (m && MONTHS[m[1].toLowerCase()]) return `${m[3]}-${MONTHS[m[1].toLowerCase()]}-${m[2].padStart(2, '0')}`;
+  if (m && MONTHS[m[1].toLowerCase()]) {
+    const y = parseInt(m[3], 10);
+    const day = parseInt(m[2], 10);
+    const month = parseInt(MONTHS[m[1].toLowerCase()], 10);
+    if (y >= 1990 && y <= 2099 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return `${m[3]}-${MONTHS[m[1].toLowerCase()]}-${m[2].padStart(2, '0')}`;
+    }
+  }
   return '';
 }
 
@@ -1359,7 +1394,17 @@ export function guessHeader(t: string, filename?: string) {
     tableDueDate = parseDate(headerTableMatch[3]);
   }
 
-  // 0b. Documento Factura (Doc.Fact. común en ERPs como Ametller, SAP, etc.)
+  // 0a2. Tabla de cabecera N. Factura Fecha (ej. CompsaOnline / ERPs con cabecera tabular)
+  const nFacturaTable = t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s+(?:Fecha|Data)[^\n\r]*[\r\n]+\s*([A-Z0-9][A-Z0-9\-_\/. ]{1,20})\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i)
+    || t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/. ]{1,20})[^\n\r\d]+(?:Fecha|Data)\s*[:.]?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i);
+  if (nFacturaTable) {
+    const c = cleanInvoiceCandidate(nFacturaTable[1].trim());
+    if (c) invoiceNo = c;
+    const d = parseDate(nFacturaTable[2].trim());
+    if (d) tableInvDate = d;
+  }
+
+    // 0b. Documento Factura (Doc.Fact. común en ERPs como Ametller, SAP, etc.)
   if (!invoiceNo) {
     const docFactMatch = t.match(/(?:doc\.?\s*fact\.?|documento\s+factura|dcmt\.?\s*fact\.?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu);
     if (docFactMatch) {
@@ -3392,7 +3437,13 @@ export async function createOcrInvoice(ctx: BcContext, input: OcrCreateInput, pd
   const headUrl = `${ctx.apiBase}/purchaseInvoices(${id})`;
 
   try {
-    if (input.dueDate) await bcRequest('PATCH', headUrl, ctx.token, { dueDate: input.dueDate });
+    if (isValidIsoDate(input.dueDate)) {
+      try {
+        await bcRequest('PATCH', headUrl, ctx.token, { dueDate: input.dueDate });
+      } catch (dueErr: any) {
+        console.warn('Aviso al fijar dueDate en BC:', dueErr.message);
+      }
+    }
 
     // Eliminar líneas predeterminadas que añade BC al fijar el proveedor
     const auto = await bcRequest('GET', `${headUrl}/purchaseInvoiceLines?$select=id`, ctx.token);
@@ -3511,7 +3562,7 @@ export async function createOcrCreditMemo(ctx: BcContext, input: OcrCreateInput,
     ...(input.currency && input.currency !== 'EUR' && input.currency !== 'EU' ? { currencyCode: input.currency } : {}),
     ...(input.invoiceDate ? { orderDate: input.invoiceDate, documentDate: input.invoiceDate } : {}),
     ...(input.postingDate ? { postingDate: input.postingDate } : {}),
-    ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+    ...(isValidIsoDate(input.dueDate) ? { dueDate: input.dueDate } : {}),
     ...(input.postingDescription?.trim() ? { postingDescription: input.postingDescription.trim().substring(0, 100) } : {}),
   };
 

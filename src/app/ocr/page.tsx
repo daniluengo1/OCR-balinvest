@@ -81,9 +81,17 @@ type Attachment = { file: File; target: string; done?: string; error?: string };
 type Row = { id: number; invoice: File | null; attachments: File[] };
 const emptyRow = (): Row => ({ id: Date.now() + Math.random(), invoice: null, attachments: [] });
 
+const isValidIsoDate = (d: string | null | undefined): boolean => {
+  if (!d || typeof d !== 'string') return false;
+  const m = d.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return false;
+  const y = parseInt(m[1], 10), mo = parseInt(m[2], 10), day = parseInt(m[3], 10);
+  return y >= 1990 && y <= 2099 && mo >= 1 && mo <= 12 && day >= 1 && day <= 31;
+};
+
 const toForm = (s: Suggestion | null, accountsMap?: Map<string, string>, itemsMap?: Map<string, string>): Form => ({
   documentType: (s?.documentType as 'invoice' | 'credit_note') || 'invoice',
-  invoiceNo: s?.invoiceNo || '', invoiceDate: s?.invoiceDate || '', postingDate: s?.postingDate || '', dueDate: s?.dueDate || '',
+  invoiceNo: s?.invoiceNo || '', invoiceDate: s?.invoiceDate || '', postingDate: s?.postingDate || '', dueDate: isValidIsoDate(s?.dueDate) ? s!.dueDate : '',
   postingDescription: s?.postingDescription || '',
   lines: (s?.lines || []).map(l => {
     let desc = l.description || '';
@@ -552,7 +560,7 @@ export default function OcrPage() {
       form.append('data', JSON.stringify({
         company: selectedCompany,
         documentType: f.documentType,
-        vendor: d.vendor.number, invoiceNo: f.invoiceNo.trim(), invoiceDate: f.invoiceDate, postingDate: f.postingDate, dueDate: f.dueDate,
+        vendor: d.vendor.number, invoiceNo: f.invoiceNo.trim(), invoiceDate: f.invoiceDate, postingDate: f.postingDate, dueDate: isValidIsoDate(f.dueDate) ? f.dueDate : '',
         currency: d.suggestion?.currency || d.currency || d.vendor?.currency || 'EUR',
         postingDescription: f.postingDescription, ids: d.ids, force,
         lines: f.lines.map(l => ({ ...l, quantity: toNum(l.quantity), unitCost: toNum(l.unitCost), vatAmount: toNum(l.vatAmount) })),

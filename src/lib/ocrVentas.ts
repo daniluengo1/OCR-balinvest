@@ -18,6 +18,7 @@ import {
   findDescriptionForRate,
   taxCodeForRate,
   rateForTaxCode,
+  isValidIsoDate,
 } from '@/lib/ocr';
 
 export type CustomerRow = {
@@ -722,7 +723,13 @@ export async function createOcrSalesInvoice(ctx: BcContext, input: OcrCreateSale
   const headUrl = `${ctx.apiBase}/salesInvoices(${id})`;
 
   try {
-    if (input.dueDate) await bcRequest('PATCH', headUrl, ctx.token, { dueDate: input.dueDate });
+    if (isValidIsoDate(input.dueDate)) {
+      try {
+        await bcRequest('PATCH', headUrl, ctx.token, { dueDate: input.dueDate });
+      } catch (dueErr: any) {
+        console.warn('Aviso al fijar dueDate en BC ventas:', dueErr.message);
+      }
+    }
 
     // Eliminar líneas predeterminadas que añade BC al fijar el cliente
     const auto = await bcRequest('GET', `${headUrl}/salesInvoiceLines?$select=id`, ctx.token);
@@ -796,7 +803,13 @@ export async function createOcrSalesCreditMemo(ctx: BcContext, input: OcrCreateS
   const headUrl = `${ctx.apiBase}/salesCreditMemos(${id})`;
 
   try {
-    if (input.dueDate) await bcRequest('PATCH', headUrl, ctx.token, { dueDate: input.dueDate });
+    if (isValidIsoDate(input.dueDate)) {
+      try {
+        await bcRequest('PATCH', headUrl, ctx.token, { dueDate: input.dueDate });
+      } catch (dueErr: any) {
+        console.warn('Aviso al fijar dueDate en BC ventas:', dueErr.message);
+      }
+    }
 
     // Eliminar líneas predeterminadas que añade BC
     const auto = await bcRequest('GET', `${headUrl}/salesCreditMemoLines?$select=id`, ctx.token);
