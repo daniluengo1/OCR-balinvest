@@ -1482,6 +1482,15 @@ export function guessHeader(t: string, filename?: string) {
     }
   }
 
+  // 0c5. Formato "Data emissió Factura 31 de desembre 2024 780-2024" (ej. Alkimia Capital)
+  if (!invoiceNo) {
+    const alkMatch = t.match(/Data\s+emissi[oó]\s+Factura\s+\d{1,2}\s+(?:de\s+|d['’])?[a-zç]+\s+(?:de\s+)?\d{4}\s+([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu);
+    if (alkMatch) {
+      const c = cleanInvoiceCandidate(alkMatch[1]);
+      if (c) invoiceNo = c;
+    }
+  }
+
   // 0d. Series precedidas de almohadilla (#F26-0203, #INV-1234, etc. Requiere letra para no confundir con tickets)
   if (!invoiceNo) {
     const hashSeriesMatch = t.match(/(?<!\[)#([A-Za-z][A-Za-z0-9\-_\/.]{2,})/i);
@@ -2088,7 +2097,7 @@ export function totals(t: string) {
     }
   }
 
-  const numRe = String.raw`[-–—]?(?:[A-Z]{3}|[$€£])?[^\S\r\n]*[-–—]?[^\S\r\n]*(?:\d{1,3}(?:[.,' ][^\S\r\n]*\d{3})+(?:[.,]\d{1,4})?|\d+(?:[.,]\d{1,4})?)`;
+  const numRe = String.raw`[-–—]?(?:[A-Z]{3}|[$€£])?[^\S\r\n]*[-–—]?[^\S\r\n]*(?:\d{1,3}(?:[.,' ][^\S\r\n]*\d{3})+(?:[.,]\d{1,4})?|\d+(?:[.,]\d{1,4})?)(?!\s*(?:[kK][wW][hH]?|dies\b|dias\b|m3\b|litr|kg\b))`;
   const wbStart = String.raw`(?<![\p{L}\p{N}])`;
   const wbEnd = String.raw`(?![ \t]*%)`;
 
@@ -3838,13 +3847,14 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
 
     // 2. Si no es continuación explícita de página anterior, evaluar número de factura y tipo
     if (!isNewDoc && !isExplicitContinuation) {
-      if (curr.invoiceNo && prev.invoiceNo) {
-        if (curr.invoiceNo !== prev.invoiceNo) {
+      const refInvNo = prev.invoiceNo || currentInvNo;
+      if (curr.invoiceNo && refInvNo) {
+        if (curr.invoiceNo !== refInvNo) {
           isNewDoc = true;
         } else {
           isNewDoc = false;
         }
-      } else if (curr.invoiceNo && !prev.invoiceNo) {
+      } else if (curr.invoiceNo && !refInvNo) {
         isNewDoc = true;
       }
 
@@ -3861,9 +3871,9 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
         }
       }
 
-      // 5. Encabezado de factura explícito en página con fecha diferente
-      if (!isNewDoc && curr.invoiceDate && prev.invoiceDate && curr.invoiceDate !== prev.invoiceDate) {
-        if (/(?:Factura\s+N[úu]mero|Factura\s+N[úu]m\.?|Nord\s+Andorr[àa]|Forces\s+El[èe]ctriques|IDENTIFICADOR)/i.test(curr.text.slice(0, 400))) {
+      // 5. Encabezado de factura explícito en página con fecha diferente (solo si el documento actual no tiene ya nº de factura al que pertenezca esta página de desglose)
+      if (!isNewDoc && !refInvNo && curr.invoiceDate && prev.invoiceDate && curr.invoiceDate !== prev.invoiceDate) {
+        if (/(?:Factura\s+N[úu]mero|Factura\s+N[úu]m\.?|IDENTIFICADOR|Data\s+emissi[oó]\s+Factura)/i.test(curr.text.slice(0, 400))) {
           isNewDoc = true;
         }
       }
