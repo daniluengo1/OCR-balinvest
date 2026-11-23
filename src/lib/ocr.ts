@@ -385,7 +385,7 @@ export async function ocrPdfBuffer(
       try {
         const img = await renderPageAsImage(data.slice(), p, {
           canvasImport: () => getCanvasModule(),
-          scale: 1.4,
+          scale: 2.0,
         });
         const res = await worker.recognize(Buffer.from(img));
         if (res?.data?.text) {
@@ -1275,7 +1275,12 @@ export async function existingFor(ctx: BcContext, vendor: string, invoiceNo: str
 
 // ---------- Propuesta de líneas y totales ----------
 export type Example = { number: string; text: string };
-const flat = (t: string) => t.replace(/\s+/g, ' ');
+const flat = (t: string) =>
+  t
+    .replace(/\[PAGE\s*\d+\]/gi, ' ')
+    .replace(/(?:^|\s)[|:\s]*-{2,}[|:\s-]*(?=\s|$)/gm, ' ')
+    .replace(/[*|]+/g, ' ')
+    .replace(/\s+/g, ' ');
 
 const MONTHS: Record<string, string> = {
   // Enero / January / Janvier / Januar / Gennaio / Styczeń / Leden
@@ -1482,9 +1487,9 @@ export function guessHeader(t: string, filename?: string) {
     }
   }
 
-  // 0c5. Formato "Data emissió Factura 31 de desembre 2024 780-2024" (ej. Alkimia Capital)
+  // 0c5. Formato "Data emissió Factura 30 juny de 2026 0310-2026" o línea fecha catalana/española seguida de nº factura (ej. Alkimia Capital)
   if (!invoiceNo) {
-    const alkMatch = t.match(/Data\s+emissi[oó]\s+Factura\s+\d{1,2}\s+(?:de\s+|d['’])?[a-zç]+\s+(?:de\s+)?\d{4}\s+([A-Z0-9][A-Z0-9\-_\/.]{2,})/iu);
+    const alkMatch = t.match(/(?:Data\s+emissi[oó][\s|*:\-—]+Factura[\s|*:\-—]+)?\b\d{1,2}\s+(?:de\s+|d['’])?(?:gener|febrer|mar[çc]|abril|maig|juny|juliol|agost|setembre|octubre|novembre|desembre|enero|febrero|marzo|mayo|junio|julio|agosto|septiembre|noviembre|diciembre)\s+(?:de\s+)?\d{4}[\s|*:\-—]+([A-Z0-9]{2,6}-\d{4}|[A-Z0-9][A-Z0-9\-_\/.]{2,})/iu);
     if (alkMatch) {
       const c = cleanInvoiceCandidate(alkMatch[1]);
       if (c) invoiceNo = c;
@@ -1759,7 +1764,7 @@ export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
   const breakdowns: TaxBreakdownItem[] = [];
 
   // Patrón 1b: Formato horizontal Andorra / España: "IMPORT: 345,00 IGI 4,5% 15,53" o "BASE: 100,00 IVA 21%: 21,00"
-  const re1b = /(?:IMPORT|IMPORTE|BASE|SUBTOTAL)\s*[:.]?\s*([-–—]?\s*\d[\d.,']*)\s*(?:(?:CUOTA|QUOTA|IMPORTE|IMPORT)?\s*(?:IGI|IVA|I\.G\.I\.|VAT)?)\s*(\d+(?:[.,]\d+)?)\s*%\s*[:.]?\s*([-–—]?\s*\d[\d.,']*)/gi;
+  const re1b = /(?:IMPORT|IMPORTE|BASE|SUBTOTAL|Total)[\s|*:\-]*([-–—]?\s*\d[\d.,']*)[\s€|*]*(?:(?:CUOTA|QUOTA|IMPORTE|IMPORT)?\s*(?:IGI|IVA|I\.G\.I\.|VAT|161|1G1))[\s*:|]*(\d+(?:[.,]\d+)?)\s*%[\s|*:\-]*([-–—]?\s*\d[\d.,']*)/gi;
   for (const m of t.matchAll(re1b)) {
     const base = parseAmount(m[1]);
     const rate = parseFloat(m[2].replace(',', '.'));
@@ -1838,12 +1843,12 @@ export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
   // Patrón 3: 3 importes consecutivos en una línea donde uno es cuota/base de un tipo de IVA estándar (ej. "36,96 21,00 176,00")
   if (breakdowns.length === 0) {
     const lines = t.split('\n').map(l => l.trim()).filter(Boolean);
-    for (const l of lines) {
-      const nums = l.match(/\b\d{1,7}(?:[.,]\d{2,4})?\b/g);
+    for (const l of (lines.length > 1 ? lines : [])) {
+      const nums = l.match(/\b\d{1,7}[.,]\d{2,4}\b/g);
       if (nums && nums.length >= 3) {
         for (let i = 0; i <= nums.length - 3; i++) {
           const vals = [parseAmount(nums[i]), parseAmount(nums[i + 1]), parseAmount(nums[i + 2])];
-          if (vals[0] != null && vals[1] != null && vals[2] != null) {
+          if (vals[0] != null && vals[1] != null && vals[2] != null && vals[0] > 0 && vals[2] > 0) {
             // Caso A: [cuota] [rate] [base] ej. 36.96 21.00 176.00
             const rateA = vals[1];
             if ([1, 2.5, 4, 4.5, 5, 7, 8, 9.5, 10, 16, 19, 20, 21, 22].includes(rateA)) {
@@ -2006,14 +2011,21 @@ export function totals(t: string) {
     }
   }
 
-  // 0a4. Formato Andorra estándar (Bricollar / comercios Andorra): "IMPORT: 345,00 IGI 4,5% 15,53 TOTAL 360,52"
+  // 0a4. Formato Andorra estándar (Bricollar / Alkimia / comercios Andorra): "IMPORT: 345,00 IGI 4,5% 15,53 TOTAL 360,52" o "Total 6.296,56 € IGI 9.50% 598,17 € TOTAL 6.894,73 €"
   if (net == null || total == null) {
-    const andorraInline = t.match(/(?:IMPORT|IMPORTE|BASE)\s*[:.]?\s*([\d.,']+)[^\S\r\n]+(?:(?:CUOTA\s+)?IGI|I\.G\.I\.|IVA)\s*(?:(\d+(?:[.,]\d+)?)\s*%)?\s*[:.]?\s*([\d.,']+)[^\S\r\n]+(?:TOTAL|TOTAL\s+FACTURA)\s*[:.]?\s*([\d.,']+)/i);
+    const andorraInline = t.match(/(?:IMPORT|IMPORTE|BASE|SUBTOTAL|Total)\s*[:.]?\s*([\d.,']+)\s*(?:EUR|€)?\s+(?:(?:CUOTA\s+|QUOTA\s+)?(?:IGI|I\.G\.I\.|IVA|161|1G1))\s*(?:(\d+(?:[.,]\d+)?)\s*%)?\s*[:.]?\s*([\d.,']+)\s*(?:EUR|€)?\s+(?:TOTAL|TOTAL\s+FACTURA)\s*[:.]?\s*([\d.,']+)/i);
     if (andorraInline) {
-      const b = parseAmount(andorraInline[1]);
+      let b = parseAmount(andorraInline[1]);
+      const rate = andorraInline[2] ? parseFloat(andorraInline[2].replace(',', '.')) : null;
       const v = parseAmount(andorraInline[3]);
       const tot = parseAmount(andorraInline[4]);
       if (b != null && tot != null) {
+        if (v != null && Math.abs((b + v) - tot) > 0.05 && rate != null && rate > 0) {
+          const calcBase = Math.round((tot - v) * 100) / 100;
+          if (Math.abs(Math.round(calcBase * (rate / 100) * 100) / 100 - v) <= 0.10) {
+            b = calcBase;
+          }
+        }
         net = b;
         vat = v ?? Math.round((tot - b) * 100) / 100;
         total = tot;
@@ -2223,7 +2235,7 @@ export function totals(t: string) {
       total: finalTotal,
       taxable: 0,
       free: finalNet,
-      isReverseCharge: true,
+      isReverseCharge: Boolean(isReverseCharge),
     };
   }
 
@@ -2459,7 +2471,10 @@ export function propose(
   } else if (model && model.lines.length && !hasHistoricalReceiptLines && !isDifferentItemsDoc) {
     lines = model.lines.map(l => {
       let code = l.taxCode && !l.taxCode.startsWith('472') ? l.taxCode : defaultTaxCode;
-      if (absVat != null && absVat > 0 && (code === 'EXENTO' || code.includes('0'))) {
+      const histRate = rateForTaxCode(code, isIgiDoc);
+      const defaultRate = rateForTaxCode(defaultTaxCode, isIgiDoc);
+      const isWrongRegime = (isIgiDoc && /^IVA/i.test(code)) || (!isIgiDoc && /^IGI/i.test(code));
+      if (absVat != null && absVat > 0 && (histRate === 0 || isWrongRegime || Math.abs(histRate - defaultRate) > 0.005)) {
         code = defaultTaxCode;
       }
       const rate = rateForTaxCode(code, isIgiDoc);
@@ -3487,13 +3502,25 @@ export async function processPdf(
   const existing = vendor && suggestion?.invoiceNo ? await existingFor(ctx, vendor.number, suggestion.invoiceNo, suggestion.documentType) : [];
   if (existing.length) warnings.push(`¡Aviso! Ya existe un documento en BC con este número: ${existing.map(e => e.no).join(', ')}`);
 
-  // Si la factura ya existe en BC (ej. FC26/3316), cargar directamente las líneas reales registradas en BC
+  // Si la factura ya existe en BC (ej. FC26/3316), usar sus líneas completas solo si sus importes e impuestos cuadran con el PDF
   if (suggestion && existing.length > 0) {
     try {
       const existingDocNo = existing[0].no;
       const existingLines = await fetchBcDocumentLines(ctx, existingDocNo);
       if (existingLines.length > 0) {
-        suggestion.lines = existingLines;
+        const exNet = Math.round(existingLines.reduce((s, l) => s + (Math.abs(l.quantity) || 1) * Math.abs(l.unitCost || 0), 0) * 100) / 100;
+        const exVat = Math.round(existingLines.reduce((s, l) => s + Math.abs(l.vatAmount || 0), 0) * 100) / 100;
+        const netMatches = suggestion.net == null || Math.abs(exNet - suggestion.net) <= 0.05;
+        const vatMatches = suggestion.vat == null || Math.abs(exVat - suggestion.vat) <= 0.05;
+        if (netMatches && vatMatches) {
+          suggestion.lines = existingLines;
+        } else if (suggestion.lines.length > 0 && existingLines[0]?.number) {
+          suggestion.lines[0].lineType = existingLines[0].lineType || suggestion.lines[0].lineType;
+          suggestion.lines[0].number = existingLines[0].number;
+          if (existingLines[0].description) suggestion.lines[0].description = existingLines[0].description;
+          if (existingLines[0].shortcutDimension1Code) suggestion.lines[0].shortcutDimension1Code = existingLines[0].shortcutDimension1Code;
+          if (existingLines[0].shortcutDimension2Code) suggestion.lines[0].shortcutDimension2Code = existingLines[0].shortcutDimension2Code;
+        }
       }
     } catch (e: any) {
       console.warn('Aviso cargando líneas de factura existente en BC:', e.message);
