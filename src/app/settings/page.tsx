@@ -44,6 +44,7 @@ export default function SettingsPage() {
   const [postingPolicy, setPostingPolicy] = useState<'auto' | 'today' | 'document'>('auto');
   const [customPostingFrom, setCustomPostingFrom] = useState<string>('');
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
+  const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
 
   useEffect(() => {
     // 1. Carga inmediata de localStorage y cookies para evitar reseteos tras actualizar la página
@@ -55,6 +56,16 @@ export default function SettingsPage() {
         const match = document.cookie.match(/(?:^|;\s*)enable_ordenes_pago=([^;]*)/);
         if (match) {
           setEnableOrdenesPago(match[1] === 'true');
+        }
+      }
+
+      const storedComptes = localStorage.getItem('enable_comptes_anuals');
+      if (storedComptes !== null) {
+        setEnableComptesAnuals(storedComptes === 'true');
+      } else {
+        const matchComptes = document.cookie.match(/(?:^|;\s*)enable_comptes_anuals=([^;]*)/);
+        if (matchComptes) {
+          setEnableComptesAnuals(matchComptes[1] === 'true');
         }
       }
     } catch {}
@@ -69,6 +80,15 @@ export default function SettingsPage() {
             setEnableOrdenesPago(data.enableOrdenesPago);
             try {
               localStorage.setItem('enable_ordenes_pago', String(data.enableOrdenesPago));
+            } catch {}
+          }
+        }
+        if (data.ok && typeof data.enableComptesAnuals === 'boolean') {
+          const localStoredComptes = localStorage.getItem('enable_comptes_anuals');
+          if (data.enableComptesAnuals || localStoredComptes === null) {
+            setEnableComptesAnuals(data.enableComptesAnuals);
+            try {
+              localStorage.setItem('enable_comptes_anuals', String(data.enableComptesAnuals));
             } catch {}
           }
         }
@@ -91,6 +111,28 @@ export default function SettingsPage() {
       const data = await res.json();
       if (data.ok) {
         setSavedNotice(checked ? 'Módulo de Órdenes de Pago activado' : 'Módulo de Órdenes de Pago ocultado');
+        setTimeout(() => setSavedNotice(null), 3000);
+      }
+    } catch (err: any) {
+      console.error('Error guardando configuración de módulos:', err);
+    }
+  };
+
+  const handleToggleComptesAnuals = async (checked: boolean) => {
+    setEnableComptesAnuals(checked);
+    try {
+      localStorage.setItem('enable_comptes_anuals', String(checked));
+      document.cookie = `enable_comptes_anuals=${checked}; path=/; max-age=${365 * 24 * 60 * 60}; SameSite=Lax`;
+      window.dispatchEvent(new CustomEvent('settings:modules_updated', { detail: { enableComptesAnuals: checked } }));
+
+      const res = await fetch('/api/settings/modules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enableComptesAnuals: checked }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setSavedNotice(checked ? 'Módulo de Comptes Anuals (Andorra) activado' : 'Módulo de Comptes Anuals (Andorra) ocultado');
         setTimeout(() => setSavedNotice(null), 3000);
       }
     } catch (err: any) {
@@ -979,6 +1021,33 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={enableOrdenesPago}
                 onChange={(e) => handleToggleOrdenesPago(e.target.checked)}
+                className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-start justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl">
+            <div className="pr-4">
+              <label htmlFor="toggle-comptes-anuals" className="text-sm font-bold text-gray-900 flex items-center gap-2 cursor-pointer">
+                <span>Comptes Anuals Abreujats d&apos;Andorra (805-B1 / 805-B2 / 805-B3)</span>
+                <span className="text-[10px] bg-amber-50 text-amber-800 font-semibold px-2 py-0.5 rounded border border-amber-200">
+                  Andorra · e-tràmits XML &amp; PDF
+                </span>
+              </label>
+              <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+                Genera el Compte de Pèrdues i Guanys (805-B1), el Balanç de Situació (805-B2) y la Memòria abreujada (805-B3) a partir de los asientos contables de Business Central, con exportación directa a PDF y a XML oficial de e-tràmits.
+              </p>
+              <p className="text-[11px] text-gray-400 mt-1">
+                Si está desactivado, esta opción se oculta automáticamente del menú lateral para que no la vean los clientes que no la utilicen.
+              </p>
+            </div>
+
+            <div className="flex items-center pt-1">
+              <input
+                id="toggle-comptes-anuals"
+                type="checkbox"
+                checked={enableComptesAnuals}
+                onChange={(e) => handleToggleComptesAnuals(e.target.checked)}
                 className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
               />
             </div>

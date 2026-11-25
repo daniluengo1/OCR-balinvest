@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText, Landmark } from 'lucide-react';
+import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText, Landmark, BookOpen } from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
 import { CompanyCombobox } from '@/components/CompanyCombobox';
 
@@ -12,6 +12,7 @@ export default function Sidebar() {
   const pathname = usePathname();
   const { companies, selectedCompany, setSelectedCompany, isLoading } = useCompany();
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
+  const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -22,6 +23,16 @@ export default function Sidebar() {
         const match = document.cookie.match(/(?:^|;\s*)enable_ordenes_pago=([^;]*)/);
         if (match) {
           setEnableOrdenesPago(match[1] === 'true');
+        }
+      }
+
+      const storedComptes = localStorage.getItem('enable_comptes_anuals');
+      if (storedComptes !== null) {
+        setEnableComptesAnuals(storedComptes === 'true');
+      } else {
+        const matchComptes = document.cookie.match(/(?:^|;\s*)enable_comptes_anuals=([^;]*)/);
+        if (matchComptes) {
+          setEnableComptesAnuals(matchComptes[1] === 'true');
         }
       }
     } catch {}
@@ -38,6 +49,15 @@ export default function Sidebar() {
             } catch {}
           }
         }
+        if (data.ok && typeof data.enableComptesAnuals === 'boolean') {
+          const localStoredComptes = localStorage.getItem('enable_comptes_anuals');
+          if (data.enableComptesAnuals || localStoredComptes === null) {
+            setEnableComptesAnuals(data.enableComptesAnuals);
+            try {
+              localStorage.setItem('enable_comptes_anuals', String(data.enableComptesAnuals));
+            } catch {}
+          }
+        }
       })
       .catch(() => {});
 
@@ -47,6 +67,12 @@ export default function Sidebar() {
       } else {
         const stored = localStorage.getItem('enable_ordenes_pago');
         if (stored !== null) setEnableOrdenesPago(stored === 'true');
+      }
+      if (typeof e.detail?.enableComptesAnuals === 'boolean') {
+        setEnableComptesAnuals(e.detail.enableComptesAnuals);
+      } else {
+        const storedComptes = localStorage.getItem('enable_comptes_anuals');
+        if (storedComptes !== null) setEnableComptesAnuals(storedComptes === 'true');
       }
     };
 
@@ -59,6 +85,7 @@ export default function Sidebar() {
     { href: '/ocr', label: 'OCR Facturas Compra', icon: FileScan },
     { href: '/ocr-ventas', label: 'OCR Facturas Venta', icon: ReceiptText },
     ...(enableOrdenesPago ? [{ href: '/ordenes-pago', label: 'Órdenes de Pago (Confirming)', icon: Landmark }] : []),
+    ...(enableComptesAnuals ? [{ href: '/pig', label: 'Comptes Anuals (Andorra)', icon: BookOpen }] : []),
     { href: '/audit', label: 'Registro de Actividad', icon: History },
     { href: '/settings', label: 'Conexión Business Central', icon: Settings },
   ];
@@ -109,7 +136,15 @@ export default function Sidebar() {
       <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
         {menuItems.map((item) => {
           const Icon = item.icon;
-          const isActive = pathname === item.href || (item.href !== '/' && pathname.startsWith(item.href));
+          const isComptesRoute =
+            item.href === '/pig' &&
+            (pathname.startsWith('/pig') ||
+              pathname.startsWith('/balanc') ||
+              pathname.startsWith('/memoria'));
+          const isActive =
+            isComptesRoute ||
+            pathname === item.href ||
+            (item.href !== '/' && pathname.startsWith(item.href));
           return (
             <Link
               key={item.href}

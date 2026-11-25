@@ -4,14 +4,17 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
-    "build": "prisma generate && (prisma db push --accept-data-loss || true) && next build",
+    "build": "prisma generate && (prisma db push --accept-data-loss || true) && next build --webpack",
     "start": "next start",
+    "golden": "tsx scripts/golden/golden.mts",
+    "compare-xml": "tsx scripts/compare-xml.mts",
     "deploy": "git add -A && git commit -m \"Actualización automática\" && git push"
   },
   "dependencies": {
     "@kenjiuno/msgreader": "1.28.0",
     "@napi-rs/canvas": "^1.1.1",
     "@prisma/client": "^5.20.0",
+    "@react-pdf/renderer": "^4.9.1",
     "lucide-react": "^1.27.0",
     "next": "16.2.12",
     "pdf-lib": "^1.17.1",
@@ -29,7 +32,7 @@
     "@types/react-dom": "^19",
     "prisma": "^5.20.0",
     "tailwindcss": "^4",
-    "tsx": "^4.23.1",
+    "tsx": "^4.23.15",
     "typescript": "^5"
   }
 }

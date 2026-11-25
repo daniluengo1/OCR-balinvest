@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { useRouter } from 'next/navigation';
 
 export type CompanyItem = {
   id: string;
@@ -19,6 +20,7 @@ type CompanyContextType = {
 const CompanyContext = createContext<CompanyContextType | undefined>(undefined);
 
 export function CompanyProvider({ children }: { children: React.ReactNode }) {
+  const router = useRouter();
   const [companies, setCompanies] = useState<CompanyItem[]>([]);
   const [selectedCompany, setSelectedCompanyState] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -142,7 +144,11 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ company }),
-    }).catch(console.error);
+    })
+      .then(() => {
+        router.refresh();
+      })
+      .catch(console.error);
   };
 
   if (!isMounted) {
