@@ -1236,6 +1236,28 @@ export default function SettingsPage() {
           </div>
         </div>
 
+        {/* Interruptor rápido de Comptes Anuals d'Andorra dentro de la sección de empresas */}
+        <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 flex items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <label htmlFor="toggle-comptes-anuals-empresa" className="text-sm font-bold text-indigo-950 flex items-center gap-2 cursor-pointer">
+              <span>📊 Activar Comptes Anuals Abreujats d&apos;Andorra (805-B1 PiG · 805-B2 Balanç · 805-B3 Memòria)</span>
+              <span className="text-[10px] bg-indigo-100 text-indigo-800 font-semibold px-2 py-0.5 rounded border border-indigo-300">
+                e-tràmits XML &amp; PDF
+              </span>
+            </label>
+            <p className="text-xs text-indigo-800">
+              Marca esta casilla para mostrar <strong>«Comptes Anuals (Andorra)»</strong> en el menú lateral izquierdo para la empresa activa.
+            </p>
+          </div>
+          <input
+            id="toggle-comptes-anuals-empresa"
+            type="checkbox"
+            checked={enableComptesAnuals}
+            onChange={(e) => handleToggleComptesAnuals(e.target.checked)}
+            className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer shrink-0"
+          />
+        </div>
+
         {companies.length === 0 ? (
           <div className="py-6 text-center text-xs text-gray-500 bg-gray-50 rounded-xl border border-dashed border-gray-200">
             Conecta primero con Business Central arriba para cargar las empresas del tenant.
@@ -1319,6 +1341,28 @@ export default function SettingsPage() {
             })}
           </div>
         )}
+
+        {/* Interruptor también al final del listado de empresas */}
+        <div className="bg-indigo-50/70 border border-indigo-200 rounded-xl p-4 flex items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <label htmlFor="toggle-comptes-anuals-bottom" className="text-sm font-bold text-indigo-950 flex items-center gap-2 cursor-pointer">
+              <span>📊 Activar Comptes Anuals Abreujats d&apos;Andorra (805-B1 PiG · 805-B2 Balanç · 805-B3 Memòria)</span>
+              <span className="text-[10px] bg-indigo-100 text-indigo-800 font-semibold px-2 py-0.5 rounded border border-indigo-300">
+                e-tràmits XML &amp; PDF
+              </span>
+            </label>
+            <p className="text-xs text-indigo-800">
+              Marca esta casilla para mostrar <strong>«Comptes Anuals (Andorra)»</strong> en el menú lateral izquierdo para la empresa activa.
+            </p>
+          </div>
+          <input
+            id="toggle-comptes-anuals-bottom"
+            type="checkbox"
+            checked={enableComptesAnuals}
+            onChange={(e) => handleToggleComptesAnuals(e.target.checked)}
+            className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer shrink-0"
+          />
+        </div>
       </div>
 
       {/* Guía Paso a Paso para obtener las credenciales */}
