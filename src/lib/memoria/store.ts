@@ -1,7 +1,7 @@
 import prisma from "@/lib/prisma";
 import type { SavedValues } from "./types";
 
-/* Valores introducidos a mano en la memoria (tabla memoria_values, ver scripts/db-setup.mjs). */
+/* Valores introducidos a mano en la memoria (tabla memoria_values). */
 
 export const companyKey = (conn: {
   tenantId: string;
@@ -16,15 +16,24 @@ async function ensureTable() {
   if (tableEnsured) return;
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS memoria_values (
-      company_key text NOT NULL,
-      fiscal_year integer NOT NULL,
-      field_key   text NOT NULL,
-      value       jsonb NOT NULL,
-      updated_at  timestamptz NOT NULL DEFAULT now(),
+      company_key TEXT NOT NULL,
+      fiscal_year INTEGER NOT NULL,
+      field_key   TEXT NOT NULL,
+      value       TEXT NOT NULL,
+      updated_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (company_key, fiscal_year, field_key)
     )
   `);
   tableEnsured = true;
+}
+
+function parseStoredValue(raw: unknown): unknown {
+  if (typeof raw !== "string") return raw;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
 }
 
 export async function loadValues(key: string, year: number): Promise<SavedValues> {
@@ -40,7 +49,7 @@ export async function loadValues(key: string, year: number): Promise<SavedValues
       select: { fieldKey: true, value: true },
     });
     for (const r of rows) {
-      out[r.fieldKey] = r.value;
+      out[r.fieldKey] = parseStoredValue(r.value);
     }
   } catch (err) {
     console.warn("[memoria/store] loadValues fallback:", (err as Error).message);
@@ -68,6 +77,7 @@ export async function saveValue(
     return;
   }
   memFallback.set(mKey, value);
+  const serialized = JSON.stringify(value);
   try {
     await ensureTable();
     await prisma.memoriaValue.upsert({
@@ -82,10 +92,10 @@ export async function saveValue(
         companyKey: key,
         fiscalYear: year,
         fieldKey: field,
-        value: value as any,
+        value: serialized,
       },
       update: {
-        value: value as any,
+        value: serialized,
         updatedAt: new Date(),
       },
     });

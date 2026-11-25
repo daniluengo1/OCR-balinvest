@@ -76,7 +76,7 @@ model MemoriaValue {
   companyKey String   @map("company_key")
   fiscalYear Int      @map("fiscal_year")
   fieldKey   String   @map("field_key")
-  value      Json?
+  value      String
   updatedAt  DateTime @default(now()) @updatedAt @map("updated_at")
 
   @@id([companyKey, fiscalYear, fieldKey])

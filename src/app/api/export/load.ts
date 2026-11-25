@@ -1,4 +1,3 @@
-import { getCurrentUser } from "@/lib/auth";
 import { getActiveBcConnection, getLedger } from "@/lib/bc/ledger-fetch";
 import type { Lang } from "@/lib/i18n";
 import { buildMemoria } from "@/lib/memoria/definition";
@@ -7,8 +6,6 @@ import { companyKey, loadValues } from "@/lib/memoria/store";
 
 /** Carga la memoria calculada (desde la caché de BC) y los valores manuales guardados. */
 export async function loadReport(year: number, lang: Lang) {
-  const user = await getCurrentUser();
-  if (!user) throw new Error("Sessió no autenticada");
   const conn = await getActiveBcConnection();
   if (!conn?.companyId) throw new Error("No hi ha cap empresa seleccionada");
   if (!Number.isInteger(year) || year < 2000 || year > 2100)

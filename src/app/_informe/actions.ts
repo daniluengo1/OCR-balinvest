@@ -2,7 +2,6 @@
 
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/lib/auth";
 import { getActiveBcConnection, getLedger } from "@/lib/bc/ledger-fetch";
 import { isLang } from "@/lib/i18n";
 import { companyKey, saveValue } from "@/lib/memoria/store";
@@ -15,8 +14,6 @@ export async function saveFieldAction(
   field: string,
   value: unknown,
 ): Promise<{ ok: boolean; error?: string }> {
-  const user = await getCurrentUser();
-  if (!user) return { ok: false, error: "Sessió no autenticada" };
   const conn = await getActiveBcConnection();
   if (!conn?.companyId) return { ok: false, error: "No hi ha empresa seleccionada" };
   if (!validYear(year)) return { ok: false, error: "Exercici no vàlid" };
@@ -39,8 +36,6 @@ export async function saveFieldAction(
 export async function refreshLedgerAction(
   year: number,
 ): Promise<{ ok: boolean; error?: string }> {
-  const user = await getCurrentUser();
-  if (!user) return { ok: false, error: "Sessió no autenticada" };
   const conn = await getActiveBcConnection();
   if (!conn?.companyId) return { ok: false, error: "No hi ha empresa seleccionada" };
   if (!validYear(year)) return { ok: false, error: "Exercici no vàlid" };

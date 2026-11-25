@@ -155,11 +155,11 @@ async function ensureCacheTable() {
   if (cacheTableEnsured) return;
   await prisma.$executeRawUnsafe(`
     CREATE TABLE IF NOT EXISTS ledger_cache (
-      company_key text NOT NULL,
-      fiscal_year integer NOT NULL,
-      data        text NOT NULL,
-      entries     integer NOT NULL,
-      fetched_at  timestamptz NOT NULL DEFAULT now(),
+      company_key TEXT NOT NULL,
+      fiscal_year INTEGER NOT NULL,
+      data        TEXT NOT NULL,
+      entries     INTEGER NOT NULL,
+      fetched_at  TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
       PRIMARY KEY (company_key, fiscal_year)
     )
   `);
