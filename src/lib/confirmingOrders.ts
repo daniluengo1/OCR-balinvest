@@ -95,6 +95,10 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
   const { text } = await extractText(await getDocumentProxy(data.slice()), { mergePages: true });
   const raw = String(text);
 
+  // Detectar si es formato Banco Santander (Santander Factoring y Confirming)
+  const isSantander = /SANTANDER|Factoring\s+y\s+Confirming|gruposantander|bancosantander|\bSFC\b/i.test(raw);
+  const defaultBank = isSantander ? 'SANTANDER' : 'CAIXABANK';
+
   let customerName = 'Bon Preu, S.A.';
   let customerCode = '1478';
   let customerVat = 'A-08665838';
@@ -103,28 +107,40 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
     customerName = 'Bon Preu, S.A.';
     customerCode = '1478';
     customerVat = 'A-08665838';
+  } else {
+    // Formato Santander: "Cliente:\nCEPL BARCELONA S.L.U.."
+    const clienteMatch = raw.match(/Cliente\s*:\s*([^\r\n]+?)(?=\s*Proveedor\s*:|\r|\n|$)/i);
+    if (clienteMatch) {
+      customerName = clienteMatch[1]
+        .trim()
+        .replace(/\.{2,}$/, '.')
+        .replace(/[\s,]+$/, '');
+      customerCode = '';
+      customerVat = '';
+    }
   }
 
   // Cuenta bancaria de abono / confirming (ej. ES4121000872530200502694)
   const ibanMatch = raw.match(/\b(ES\d{22})\b/i);
   const bankAccount = ibanMatch ? ibanMatch[1] : undefined;
 
-  // Referencia del documento
-  const refMatch = raw.match(/Ref:\s*([^\r\n\/]+(?:\/[^\r\n]+)?)/i);
+  // Referencia del documento o Código Proveedor (Santander)
+  const refMatch =
+    raw.match(/Ref:\s*([^\r\n\/]+(?:\/[^\r\n]+)?)/i) ||
+    raw.match(/C[óo]d(?:igo)?[\s\-]*Proveedor\s*:\s*([^\r\n]+)/i);
   const reference = refMatch ? refMatch[1].trim() : undefined;
 
-  // Extracción de líneas de factura:
-  // Formato: Document | Data factura | Venciment | Import local | Moneda
-  // Ejemplo: F26-102553B 01-07-2026 19-11-2026 46.27 EUR
   const lines: Omit<ConfirmingLine, 'found' | 'amountMatches' | 'amountDiff'>[] = [];
   const today = getTodayIsoDate();
-
-  const rowPattern = /([A-Za-z0-9\-_]+)\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+([\d.,']+)\s*([A-Za-z]{3})?/g;
   let idx = 0;
+
+  // 1. Formato CaixaBank / Bon Preu:
+  // Document | Data factura | Venciment | Import local | Moneda
+  // Ejemplo: F26-102553B 01-07-2026 19-11-2026 46.27 EUR
+  const rowPattern = /([A-Za-z0-9\-_]+)\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+([\d.,']+)\s*([A-Za-z]{3})?/g;
   for (const m of raw.matchAll(rowPattern)) {
     idx++;
     const fullDocNo = m[1].trim();
-    // Limpiar sufijo de versión de albarán/documento (ej. F26-102553B -> F26-102553)
     const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
     const invoiceDate = toIsoDate(m[2]);
     const dueDate = toIsoDate(m[3]);
@@ -143,13 +159,48 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
       currency,
       proposedReceiptDate: today,
       proposedDueDate: dueDate,
-      proposedBank: 'CAIXABANK',
+      proposedBank: defaultBank,
     });
+  }
+
+  // 2. Formato Santander Factoring y Confirming:
+  // Nº Factura | (Ref opcional) | Importe | Moneda | Fecha emisión | Fecha vencimiento
+  // Ejemplo: F26-103662 (2026001404) 9.607,52 EUR 25/11/2026 15/12/2026
+  if (lines.length === 0) {
+    const santanderPattern = /([A-Za-z0-9\-_/]+)(?:\s+\(([A-Za-z0-9\-_/]+)\))?\s+([\d.,']+)\s+([A-Za-z]{3})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})/g;
+    for (const m of raw.matchAll(santanderPattern)) {
+      const fullDocNo = m[1].trim();
+      if (/^(total|importe|moneda|factura)$/i.test(fullDocNo)) continue;
+      idx++;
+      const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
+      const amount = parseAmount(m[3]) || 0;
+      const currency = (m[4] || 'EUR').trim();
+      const invoiceDate = toIsoDate(m[5]);
+      const dueDate = toIsoDate(m[6]);
+
+      lines.push({
+        id: `line-${idx}-${cleanDocNo}`,
+        fullDocNo,
+        cleanDocNo,
+        invoiceDate,
+        dueDate,
+        invoiceDateFormatted: toDisplayDate(invoiceDate),
+        dueDateFormatted: toDisplayDate(dueDate),
+        amount,
+        currency,
+        proposedReceiptDate: today,
+        proposedDueDate: dueDate,
+        proposedBank: defaultBank,
+      });
+    }
   }
 
   // Buscar total explícito en el documento
   let documentTotal = 0;
-  const totalMatch = raw.match(/(?:TOTAL|Total|Import\s+total)?\s*([\d.,']+)(?:\s*EUR)?\s*(?:Registre|Inscrit|P[àa]gina|$)/i);
+  const santanderTotalMatch = raw.match(/\bTotal\s+([\d.,']+)\s*EUR\b/i);
+  const totalMatch =
+    santanderTotalMatch ||
+    raw.match(/(?:TOTAL|Total|Import\s+total)?\s*([\d.,']+)(?:\s*EUR)?\s*(?:Registre|Inscrit|P[àa]gina|$)/i);
   if (totalMatch) {
     documentTotal = parseAmount(totalMatch[1]) || 0;
   }
@@ -178,6 +229,47 @@ export async function matchWithBcCustomerLedgerEntries(
   const warnings: string[] = [];
   const lines: ConfirmingLine[] = [];
 
+  let resolvedCustomerCode = parsed.customerCode;
+  let resolvedCustomerName = parsed.customerName;
+  let resolvedCustomerVat = parsed.customerVat;
+
+  const normName = (s: string) =>
+    (s || '')
+      .toUpperCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/\b(S\.?L\.?U\.?|S\.?L\.?|S\.?A\.?U\.?|S\.?A\.?)\b/g, '')
+      .replace(/[^A-Z0-9]/g, '');
+
+  // Si el PDF solo trae el nombre del cliente (ej. formato Santander: "CEPL BARCELONA S.L.U."), resolver cliente en BC
+  if (!resolvedCustomerCode && resolvedCustomerName) {
+    try {
+      const custs = await bcFetchAll(
+        odataUrl(`${ctx.apiBase}/customers`, {
+          $select: 'number,displayName,taxRegistrationNumber',
+          $top: '1000',
+        }),
+        ctx.token,
+        10000,
+      ).catch(() => []);
+      const targetNorm = normName(resolvedCustomerName);
+      if (targetNorm) {
+        const foundCust =
+          custs.find((c: any) => normName(c.displayName) === targetNorm) ||
+          custs.find(
+            (c: any) =>
+              normName(c.displayName).includes(targetNorm) ||
+              targetNorm.includes(normName(c.displayName)),
+          );
+        if (foundCust) {
+          resolvedCustomerCode = foundCust.number || resolvedCustomerCode;
+          resolvedCustomerName = foundCust.displayName || resolvedCustomerName;
+          resolvedCustomerVat = foundCust.taxRegistrationNumber || resolvedCustomerVat;
+        }
+      }
+    } catch {}
+  }
+
   // Buscar los movimientos abiertos de cliente en BC
   // Intentamos primero con servicios de Page (Customer_Ledger_Entries) o con Query (Cust_LedgerEntries)
   let bcEntries: any[] = [];
@@ -198,21 +290,30 @@ export async function matchWithBcCustomerLedgerEntries(
     return `Document_No eq '${l.cleanDocNo}' or contains(Document_No, '${numOnly || l.cleanDocNo}')`;
   }).join(' or ');
 
+  const qDocCamel = parsed.lines.map(l => {
+    const numOnly = l.cleanDocNo.replace(/^[^\d]+/, '');
+    return `documentNo eq '${l.cleanDocNo}' or contains(documentNo, '${numOnly || l.cleanDocNo}')`;
+  }).join(' or ');
+
   const filterWithDoc = `Open eq true${qDoc ? ` and (${qDoc})` : ''}`;
-  const filterByCustomer = parsed.customerCode ? `Customer_No eq '${parsed.customerCode}' and Open eq true` : '';
+  const filterWithDocCamel = `open eq true${qDocCamel ? ` and (${qDocCamel})` : ''}`;
+  const filterByCustomer = resolvedCustomerCode ? `Customer_No eq '${resolvedCustomerCode}' and Open eq true` : '';
 
   for (const s of candidateLookupServices) {
-    try {
-      const url = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
-        $filter: filterWithDoc,
-        $top: '500',
-      });
-      const entries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
-      if (entries.length > 0) {
-        bcEntries = entries;
-        break;
-      }
-    } catch {}
+    for (const flt of [filterWithDoc, filterWithDocCamel]) {
+      try {
+        const url = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
+          $filter: flt,
+          $top: '500',
+        });
+        const entries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
+        if (entries.length > 0) {
+          bcEntries = entries;
+          break;
+        }
+      } catch {}
+    }
+    if (bcEntries.length > 0) break;
   }
 
   // Si no se encontró por filtro de documento, consultar por cliente en los servicios
@@ -239,24 +340,37 @@ export async function matchWithBcCustomerLedgerEntries(
     // Buscar coincidencia exacta o por número de factura sin prefijo
     const numOnly = line.cleanDocNo.replace(/^[^\d]+/, '');
     const matched = bcEntries.find((e: any) => {
-      const doc = String(e.Document_No || '').trim();
+      const doc = String(e.Document_No || e.documentNo || '').trim();
       return doc === line.cleanDocNo || doc === line.fullDocNo || (numOnly && doc.includes(numOnly));
     });
 
     if (matched) {
-      const bcRemainingAmount = Math.abs(parseFloat(matched.Remaining_Amount || matched.Amount || '0'));
+      const rawRem = matched.Remaining_Amount ?? matched.remainingAmount ?? matched.Amount ?? matched.amount ?? '0';
+      const bcRemainingAmount = Math.abs(parseFloat(String(rawRem)));
       const diff = Math.round(Math.abs(line.amount - bcRemainingAmount) * 100) / 100;
       const amountMatches = diff <= 0.05;
 
       matchedTotal += bcRemainingAmount;
 
+      const bcEntryNo = matched.Entry_No ?? matched.entryNo ?? matched.entryNumber;
+      const bcDocumentNo = matched.Document_No || matched.documentNo;
+      const bcCustomerNo = matched.Customer_No || matched.customerNo || matched.customerNumber;
+      const bcCustomerName = matched.Customer_Name || matched.customerName;
+
+      if (!resolvedCustomerCode && bcCustomerNo) {
+        resolvedCustomerCode = bcCustomerNo;
+      }
+      if (bcCustomerName && (!resolvedCustomerName || resolvedCustomerName === 'Bon Preu, S.A.')) {
+        resolvedCustomerName = bcCustomerName;
+      }
+
       lines.push({
         ...line,
         found: true,
-        bcEntryNo: matched.Entry_No,
-        bcDocumentNo: matched.Document_No,
-        bcCustomerNo: matched.Customer_No,
-        bcCustomerName: matched.Customer_Name,
+        bcEntryNo,
+        bcDocumentNo,
+        bcCustomerNo,
+        bcCustomerName,
         bcRemainingAmount,
         amountMatches,
         amountDiff: diff,
@@ -270,6 +384,25 @@ export async function matchWithBcCustomerLedgerEntries(
       });
       warnings.push(`Documento ${line.fullDocNo} (${line.cleanDocNo}) no encontrado en los movimientos abiertos de Business Central.`);
     }
+  }
+
+  // Si obtuvimos el código de cliente desde el movimiento y aún falta su CIF, consultarlo en customers
+  if (resolvedCustomerCode && !resolvedCustomerVat) {
+    try {
+      const custRows = await bcFetchAll(
+        odataUrl(`${ctx.apiBase}/customers`, {
+          $filter: `number eq '${resolvedCustomerCode}'`,
+          $select: 'number,displayName,taxRegistrationNumber',
+          $top: '1',
+        }),
+        ctx.token,
+        5000,
+      ).catch(() => []);
+      if (custRows[0]) {
+        resolvedCustomerVat = custRows[0].taxRegistrationNumber || resolvedCustomerVat;
+        resolvedCustomerName = custRows[0].displayName || resolvedCustomerName;
+      }
+    } catch {}
   }
 
   matchedTotal = Math.round(matchedTotal * 100) / 100;
@@ -287,9 +420,9 @@ export async function matchWithBcCustomerLedgerEntries(
   }
 
   return {
-    customerCode: parsed.customerCode,
-    customerName: parsed.customerName,
-    customerVat: parsed.customerVat,
+    customerCode: resolvedCustomerCode,
+    customerName: resolvedCustomerName,
+    customerVat: resolvedCustomerVat,
     bankAccount: parsed.bankAccount,
     reference: parsed.reference,
     lines,

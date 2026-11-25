@@ -656,7 +656,7 @@ export default function OrdenesPagoPage() {
                     <div className="bg-white rounded-xl border border-gray-200 p-4 shadow-sm">
                       <span className="text-[11px] font-semibold tracking-wider text-gray-400 uppercase">Cliente</span>
                       <p className="text-base font-bold text-gray-900 mt-1 truncate">
-                        {activeItem.data.customerCode} · {activeItem.data.customerName}
+                        {activeItem.data.customerCode ? `${activeItem.data.customerCode} · ` : ''}{activeItem.data.customerName}
                       </p>
                       <p className="text-xs text-gray-500 font-mono mt-0.5">CIF: {activeItem.data.customerVat || 'No detectado'}</p>
                     </div>
