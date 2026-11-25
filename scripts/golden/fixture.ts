@@ -6,7 +6,9 @@
 import type { CompanyInfoLite } from "../../src/lib/memoria/definition";
 import type { AccountInfo, GlEntry } from "../../src/lib/memoria/ledger";
 import { rowsOf } from "../../src/lib/memoria/resolve";
+import { expandSections } from "../../src/lib/memoria/sections";
 import type { MemoriaDoc, SavedValues } from "../../src/lib/memoria/types";
+import type { XRow, XSheets } from "../../src/lib/memoria/xlsx-read";
 
 export const YEAR = 2025;
 /** Fecha fija para los textos con «fecha de hoy» (firma de la memoria). */
@@ -141,7 +143,8 @@ export function fixtureSaved(doc: MemoriaDoc): SavedValues {
   for (const part of [...doc.forms, ...doc.notes])
     for (const b of part.blocks) {
       i++;
-      if (b.t === "fields") b.items.forEach((f, n) => n % 2 === 0 && (s[f.id] = `Valor ${f.id}`));
+      if (b.t === "sections") i += expandSections(b, {}).length - 1; // como si fueran los bloques sueltos de antes
+      else if (b.t === "fields") b.items.forEach((f, n) => n % 2 === 0 && (s[f.id] = `Valor ${f.id}`));
       else if (b.t === "textarea") i % 2 === 0 && (s[b.id] = `Text manual ${b.id}`);
       else if (b.t === "yesno") {
         s[b.id] = i % 3 !== 0;
@@ -164,5 +167,55 @@ export function fixtureSaved(doc: MemoriaDoc): SavedValues {
         }
       }
     }
+  // Nota 4: una sección omitida (las siguientes se renumeran), un título y un texto cambiados.
+  s["n4.s3.off"] = true;
+  s["n4.s5.title"] = "Actius financers (títol canviat)";
+  s["n4.s2.text"] = [
+    "Paràgraf editat a mà.",
+    "**Subtítol en negreta**",
+    "*Subtítol en cursiva*",
+    "- Primera vinyeta",
+    "- Segona vinyeta",
+    "1. Primer punt",
+    "2. Segon punt",
+    " | Anys vida útil estimada",
+    "Construccions | 33",
+    "Maquinària | 8",
+  ].join("\n");
   return s;
+}
+
+/**
+ * Excel de notas ficticio a partir de la propia memoria: una pestaña «Nota N» por nota, con el
+ * número de apartado en la cabecera y las filas por su texto. Cambia algunos importes, deja una
+ * columna entera a 0 y añade una fila que no existe en la app, para probar la importación.
+ */
+export function fixtureExcel(doc: MemoriaDoc, saved: SavedValues, num: (tid: string, rk: string, ck: string) => number): XSheets {
+  const sheets: XSheets = {};
+  let k = 0;
+  for (const n of doc.notes) {
+    const rows: XRow[] = [];
+    let r = 1;
+    rows.push({ r: r++, B: `Nota ${n.num}. ${n.title}` });
+    for (const b of n.blocks) {
+      if (b.t !== "table" || b.addRows || !b.title) continue;
+      const cols = b.cols;
+      rows.push({ r: r++, B: b.title.replace(/^(\d+(?:\.\d+)+)\./, "$1"), ...Object.fromEntries(cols.map((c, i) => [String.fromCharCode(67 + i), c.label])) });
+      for (const row of rowsOf(b, saved)) {
+        if (row.style === "header") continue;
+        const x: XRow = { r: r++, B: row.label };
+        cols.forEach((c, i) => {
+          if (c.kind === "text" || c.kind === "country") return;
+          k++;
+          const v = num(b.id, row.key, c.key);
+          // La 2a columna de las tablas de la nota 12 queda toda a 0 (como un Excel sin rellenar).
+          x[String.fromCharCode(67 + i)] = n.num === 12 && i === 1 ? 0 : k % 9 === 0 ? Math.round(v * 110) / 100 + 1 : c.kind === "pct" ? v / 100 : v;
+        });
+        rows.push(x);
+      }
+      rows.push({ r: r++, B: "Fila que no existeix a la app", C: 123.45 });
+    }
+    sheets[`Nota ${n.num}`] = rows;
+  }
+  return sheets;
 }

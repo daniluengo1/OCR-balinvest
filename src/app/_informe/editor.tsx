@@ -5,10 +5,13 @@ import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { countryCode, countryOptions } from "@/lib/countries";
 import { t as tr, type Lang, type TKey } from "@/lib/i18n";
+import { EXCEL_INFO, applyChanges, excelEntries, planExcelImport, removeChanges, type ExcelCell } from "@/lib/memoria/excel-import";
 import { cellKey, fillText, findDefault, isComputed, makeResolver, rowsOf } from "@/lib/memoria/resolve";
-import type { Block, Col, FieldItem, MemoriaDoc, Row, SavedValues, TableBlock } from "@/lib/memoria/types";
-import { refreshLedgerAction, saveFieldAction } from "./actions";
-import { IconBalance, IconChart, IconDoc, IconDownload, IconRefresh, PageHeader, btnPrimary, btnSecondary } from "../ui";
+import { parseBody, secKey, sectionStates, type SectionState } from "@/lib/memoria/sections";
+import type { Block, Col, FieldItem, MemoriaDoc, Row, SavedValues, SectionsBlock, TableBlock } from "@/lib/memoria/types";
+import { readXlsx, type XSheets } from "@/lib/memoria/xlsx-read";
+import { refreshLedgerAction, saveFieldAction, saveFieldsAction } from "./actions";
+import { IconBalance, IconChart, IconDoc, IconDownload, IconMail, IconRefresh, IconUpload, PageHeader, btnPrimary, btnSecondary } from "../ui";
 
 export type View = "b2" | "b1" | "b3";
 
@@ -21,7 +24,13 @@ type Ctx = {
   doc: MemoriaDoc;
   saved: SavedValues;
   set: (key: string, value: unknown, debounce?: boolean) => void;
+  /** Varios valores de golpe (importación de Excel). */
+  setMany: (entries: [string, unknown][]) => void;
   R: ReturnType<typeof makeResolver>;
+  /** Resolver sin los importes del Excel (para mostrar el valor de BC). */
+  Rbc: ReturnType<typeof makeResolver>;
+  /** Celdas importadas del Excel que aún tienen su importe: clave → importe. */
+  xl: Map<string, number>;
   field: (id: string, def?: string) => string;
   t: (k: TKey) => string;
   /** Modo «origen de les dades»: las celdas y campos llevan data-origin con su explicación. */
@@ -86,7 +95,39 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
     [persist],
   );
 
+  const setMany = useCallback(
+    (entries: [string, unknown][]) => {
+      if (!entries.length) return;
+      setSaved((s) => {
+        const next = { ...s };
+        for (const [k, v] of entries) {
+          if (v === null || v === undefined) delete next[k];
+          else next[k] = v;
+        }
+        return next;
+      });
+      (async () => {
+        pending.current++;
+        setStatus("saving");
+        const res = await saveFieldsAction(doc.year, entries);
+        pending.current--;
+        if (!res.ok) {
+          setStatus("error");
+          setError(res.error ?? "");
+        } else if (pending.current === 0) setStatus("saved");
+      })();
+    },
+    [doc.year],
+  );
+
   const R = useMemo(() => makeResolver(doc, saved), [doc, saved]);
+  const xl = useMemo(() => new Map(excelEntries(saved).filter(([k, v]) => saved[k] === v)), [saved]);
+  const Rbc = useMemo(() => {
+    if (!xl.size) return R;
+    const base = { ...saved };
+    for (const k of xl.keys()) delete base[k];
+    return makeResolver(doc, base);
+  }, [doc, saved, xl, R]);
   const field = useCallback(
     (id: string, def?: string) => {
       const s = saved[id];
@@ -131,7 +172,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
   const pendingYesNo = [...pendingByNote.values()].reduce((a, b) => a + b, 0);
 
   return (
-    <EditorCtx.Provider value={{ doc, saved, set, R, field, t, info }}>
+    <EditorCtx.Provider value={{ doc, saved, set, setMany, R, Rbc, xl, field, t, info }}>
       <div className="flex flex-col gap-5">
         <PageHeader
           icon={view === "b2" ? <IconBalance /> : view === "b1" ? <IconChart /> : <IconDoc />}
@@ -153,6 +194,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
                 <a href={`/api/export/xml?any=${doc.year}&part=${view}`} className={btnPrimary} title={t("exportTitle")}>
                   <IconDownload /> {t("exportXml")} ({form?.number.replace("-", "") ?? "805B3"})
                 </a>
+                <MailButton view={view} formNumber={form?.number ?? "805-B3"} />
               </div>
               <RefreshButton year={doc.year} fetchedAt={fetchedAt} />
               <SaveStatus status={status} error={error} />
@@ -192,7 +234,10 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
             </>
           )}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Legend />
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              <Legend />
+              {view === "b3" && <ExcelImport />}
+            </div>
             <button
               type="button"
               aria-pressed={info}
@@ -300,12 +345,13 @@ function SaveStatus({ status, error }: { status: Status; error: string | null })
 }
 
 function Legend() {
-  const { t } = useEd();
+  const { t, xl } = useEd();
   return (
     <p className="flex flex-wrap gap-x-4 gap-y-1 text-[11px] text-zinc-500">
       <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-indigo-50 align-middle ring-1 ring-indigo-300" />{t("legendBc")}</span>
       <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-amber-100 align-middle ring-1 ring-amber-300 dark:bg-amber-950 dark:ring-amber-800" />{t("legendAdjusted")}</span>
       <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-white align-middle ring-1 ring-zinc-300 dark:bg-zinc-900 dark:ring-zinc-700" />{t("legendManual")}</span>
+      {xl.size > 0 && <span><span className="mr-1 inline-block h-2.5 w-2.5 rounded-sm bg-emerald-50 align-middle ring-1 ring-emerald-400" />{t("legendExcel")}</span>}
     </p>
   );
 }
@@ -395,7 +441,10 @@ function cellOrigin(ed: Ctx, tb: TableBlock, row: Row, col: Col): string {
     lines.push(t("infoManual"));
     if (row.src) lines.push(`${t("accounts")}: ${row.src}`);
   }
-  if (overridden) {
+  const excel = ed.xl.get(cellKey(tb.id, row.key, col.key));
+  if (excel !== undefined) {
+    lines.push(`${t("infoExcel")}: ${fmt(excel, col.kind)} · BC: ${fmt(ed.Rbc.num(tb.id, row.key, col.key), col.kind)}`);
+  } else if (overridden) {
     const bc = typeof original === "number" ? original : tb.derive ? null : 0;
     lines.push(bc === null ? t("legendAdjusted") : `${t("infoAdjusted")}: ${fmt(bc, col.kind)}`);
   }
@@ -450,6 +499,8 @@ function BlockView({ block: b }: { block: Block }) {
       );
     case "table":
       return <TableView t={b} />;
+    case "sections":
+      return <SectionsView b={b} />;
   }
 }
 
@@ -670,7 +721,7 @@ function CountrySelect({ value, onChange }: { value: string; onChange: (code: st
 }
 
 function CellView({ tb, row, col }: { tb: TableBlock; row: Row; col: Col }) {
-  const { saved, set, R, t, info } = useEd();
+  const { saved, set, R, Rbc, xl, t, info } = useEd();
   const key = cellKey(tb.id, row.key, col.key);
   const [draft, setDraft] = useState<string | null>(null);
 
@@ -696,18 +747,25 @@ function CellView({ tb, row, col }: { tb: TableBlock; row: Row; col: Col }) {
   const overridden = typeof saved[key] === "number";
   const original = row.cells?.[col.key]?.v;
   const fromBc = !row.manual && (typeof original === "number" || Boolean(tb.derive));
-  const tone = overridden
+  const fromExcel = xl.has(key);
+  const bcValue = fromExcel ? Rbc.num(tb.id, row.key, col.key) : 0;
+  const tone = fromExcel
+    ? "bg-emerald-50 ring-emerald-400"
+    : overridden
     ? "bg-amber-50 ring-amber-300 dark:bg-amber-950 dark:ring-amber-800"
     : fromBc
       ? "bg-indigo-50/60 ring-indigo-200"
       : "bg-white ring-zinc-300 dark:bg-zinc-950 dark:ring-zinc-700";
   const src = row.cells?.[col.key]?.src ?? row.src;
-  const title = [src && `${t("origin")}: ${src}`, overridden && typeof original === "number" && `${t("computedValue")}: ${fmt(original, col.kind)}`].filter(Boolean).join("\n");
+  const title = fromExcel
+    ? `${t("infoExcel")}: ${fmt(value, col.kind)}\nBC: ${fmt(bcValue, col.kind)}`
+    : [src && `${t("origin")}: ${src}`, overridden && typeof original === "number" && `${t("computedValue")}: ${fmt(original, col.kind)}`].filter(Boolean).join("\n");
 
   return (
-    <span className="relative inline-flex w-full items-center justify-end">
+    <span className="flex w-full flex-col items-end">
+      <span className="relative flex w-full items-center">
       <input
-        className={`w-full rounded px-1.5 py-0.5 text-right tabular-nums ring-1 outline-none focus:ring-2 focus:ring-indigo-500 ${tone}`}
+        className={`w-full rounded py-0.5 pr-1.5 text-right tabular-nums ring-1 outline-none focus:ring-2 focus:ring-indigo-500 ${overridden ? "pl-5" : "pl-1.5"} ${tone}`}
         title={(!info && title) || undefined}
         value={draft ?? (value || overridden || fromBc ? fmt(value, col.kind) : "")}
         onFocus={(e) => {
@@ -736,11 +794,417 @@ function CellView({ tb, row, col }: { tb: TableBlock; row: Row; col: Col }) {
           }
         }}
       />
+      {/* Volver al valor de BC: dentro de la propia celda, a la izquierda, sin invadir la columna de al lado. */}
       {overridden && (
-        <button type="button" onClick={() => set(key, null)} className="absolute -right-4 text-xs text-amber-700 hover:text-amber-900 dark:text-amber-400" title={t("resetToBc")} aria-label={t("resetToBc")}>
+        <button type="button" onClick={() => set(key, null)} className={`absolute left-1.5 text-xs ${fromExcel ? "text-emerald-700 hover:text-emerald-900" : "text-amber-700 hover:text-amber-900 dark:text-amber-400"}`} title={t("resetToBc")} aria-label={t("resetToBc")}>
           ↺
         </button>
       )}
+      </span>
+      {/* Importe del Excel distinto del de BC: el de BC queda a la vista, solo como información. */}
+      {fromExcel && Math.abs(bcValue - value) >= 0.005 && <span className="mt-0.5 pr-1.5 text-[10px] leading-none whitespace-nowrap text-zinc-500 tabular-nums">BC {fmt(bcValue, col.kind)}</span>}
     </span>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Texto por secciones (nota 4): editar, omitir y volver a añadir      */
+/* ------------------------------------------------------------------ */
+
+function SectionsView({ b }: { b: SectionsBlock }) {
+  const { saved, set, t } = useEd();
+  const [editing, setEditing] = useState<string | null>(null);
+  const states = sectionStates(b, saved);
+  const omitted = states.filter((s) => s.off);
+  return (
+    <div className="flex flex-col gap-3">
+      {states
+        .filter((s) => !s.off)
+        .map((s) => (
+          <SectionItem key={s.key} b={b} s={s} editing={editing === s.key} onEdit={(on) => setEditing(on ? s.key : null)} />
+        ))}
+      {omitted.length > 0 && (
+        <aside className="mt-2 rounded-lg border border-dashed border-zinc-300 bg-zinc-50 px-4 py-3 font-sans text-sm">
+          <p className="font-semibold text-zinc-800">
+            {t("secOmitted")} ({omitted.length})
+          </p>
+          <p className="text-xs text-zinc-500">{t("secOmittedHint")}</p>
+          <ul className="mt-2 flex flex-col divide-y divide-zinc-200">
+            {omitted.map((s) => (
+              <li key={s.key} className="flex items-center justify-between gap-3 py-1.5">
+                <span className="text-zinc-600">{s.title}</span>
+                <button type="button" onClick={() => set(secKey(b, s.key, "off"), null)} className="shrink-0 text-xs font-semibold text-indigo-600 hover:text-indigo-800">
+                  {t("secReadd")}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </aside>
+      )}
+    </div>
+  );
+}
+
+function SectionItem({ b, s, editing, onEdit }: { b: SectionsBlock; s: SectionState; editing: boolean; onEdit: (on: boolean) => void }) {
+  const { set, t } = useEd();
+  const def = b.items.find((x) => x.key === s.key)!;
+  const linkBtn = "font-sans text-xs font-medium";
+  return (
+    <div className={`flex flex-col gap-2 ${editing ? "rounded-lg bg-indigo-50/50 p-3 ring-1 ring-indigo-200" : ""}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        {s.num ? (
+          <h3 className="mt-2 text-sm font-bold text-zinc-900">
+            {s.num}. {s.title}
+          </h3>
+        ) : (
+          <span className="font-sans text-[11px] font-semibold tracking-wide text-zinc-400 uppercase">{t("secIntro")}</span>
+        )}
+        <div className="flex items-center gap-3">
+          {s.edited && (
+            <>
+              <span className="rounded bg-amber-50 px-1.5 py-0.5 font-sans text-[11px] text-amber-800 ring-1 ring-amber-200">{t("secEdited")}</span>
+              <button
+                type="button"
+                className={`${linkBtn} text-zinc-500 hover:text-zinc-800`}
+                onClick={() => {
+                  set(secKey(b, s.key, "title"), null);
+                  set(secKey(b, s.key, "text"), null);
+                }}
+              >
+                {t("secRestore")}
+              </button>
+            </>
+          )}
+          <button type="button" className={`${linkBtn} text-indigo-600 hover:text-indigo-800`} onClick={() => onEdit(!editing)}>
+            {editing ? t("secDone") : t("secEdit")}
+          </button>
+          {s.num && (
+            <button
+              type="button"
+              className={`${linkBtn} text-zinc-500 hover:text-red-700`}
+              title={t("secOmitTitle")}
+              onClick={() => {
+                set(secKey(b, s.key, "off"), true);
+                onEdit(false);
+              }}
+            >
+              {t("secOmit")}
+            </button>
+          )}
+        </div>
+      </div>
+      {editing ? (
+        <div className="flex flex-col gap-2 font-sans text-sm">
+          {s.num && (
+            <label className="flex flex-col gap-1">
+              <span className="text-xs text-zinc-600">{t("secTitle")}</span>
+              <input
+                className="w-full rounded border border-zinc-300 bg-white px-2 py-1 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+                value={s.title}
+                onChange={(e) => set(secKey(b, s.key, "title"), e.target.value === def.title ? null : e.target.value, true)}
+              />
+            </label>
+          )}
+          <textarea
+            aria-label={s.title || t("secIntro")}
+            className="min-h-32 w-full rounded border border-zinc-300 bg-white px-2 py-1.5 leading-relaxed outline-none [field-sizing:content] focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+            value={s.body}
+            onChange={(e) => set(secKey(b, s.key, "text"), e.target.value === def.body ? null : e.target.value, true)}
+          />
+          <p className="text-[11px] text-zinc-500">{t("secHelp")}</p>
+        </div>
+      ) : (
+        parseBody(s.body).map((x, i) => <BlockView key={i} block={x} />)
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Importación de un Excel de notas                                    */
+/* ------------------------------------------------------------------ */
+
+function ExcelImport() {
+  const { doc, saved, setMany, t } = useEd();
+  const input = useRef<HTMLInputElement>(null);
+  const [file, setFile] = useState<{ name: string; sheets: XSheets } | null>(null);
+  const [zeros, setZeros] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const plan = useMemo(() => (file ? planExcelImport(doc, saved, file.sheets, { zeros }) : null), [file, zeros, doc, saved]);
+  const info = typeof saved[EXCEL_INFO] === "string" ? (saved[EXCEL_INFO] as string) : null;
+
+  async function onFile(f: File) {
+    setBusy(true);
+    setErr(null);
+    try {
+      const sheets = readXlsx(new Uint8Array(await f.arrayBuffer()), (n) => /^nota\s+\d+$/i.test(n.trim()));
+      if (!Object.keys(sheets).length) throw new Error(t("xlNothing"));
+      setZeros(false);
+      setFile({ name: f.name, sheets });
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+      if (input.current) input.current.value = "";
+    }
+  }
+
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <input ref={input} type="file" accept=".xlsx,.xlsm" className="hidden" onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} />
+      <button
+        type="button"
+        disabled={busy}
+        title={t("xlImportTitle")}
+        onClick={() => input.current?.click()}
+        className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-zinc-600 ring-1 ring-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+      >
+        <IconUpload width={13} height={13} />
+        {busy ? t("xlReading") : t("xlImport")}
+      </button>
+      {info && (
+        <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-800 ring-1 ring-emerald-300">
+          {info}
+          <button type="button" title={t("xlRemoveTitle")} className="font-semibold text-emerald-700 hover:text-red-700" onClick={() => confirm(t("xlRemoveConfirm")) && setMany(removeChanges(saved))}>
+            {t("xlRemove")}
+          </button>
+        </span>
+      )}
+      {err && <span className="text-[11px] text-red-700">{err}</span>}
+      {file && plan && (
+        <ExcelPreview
+          name={file.name}
+          plan={plan}
+          zeros={zeros}
+          setZeros={setZeros}
+          onCancel={() => setFile(null)}
+          onApply={() => {
+            const when = new Date().toLocaleDateString("es-ES");
+            setMany(applyChanges(saved, plan, `${file.name} · ${when} · ${plan.cells.length}`));
+            setFile(null);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Modal({ title, onClose, children, footer }: { title: string; onClose: () => void; children: React.ReactNode; footer: React.ReactNode }) {
+  const { t } = useEd();
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div role="dialog" aria-modal="true" aria-label={title} className="flex max-h-[min(90vh,52rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white font-sans shadow-2xl">
+        <div className="flex items-center justify-between gap-4 border-b border-zinc-200 px-5 py-3">
+          <h2 className="text-base font-semibold text-zinc-900">{title}</h2>
+          <button type="button" onClick={onClose} className="text-xl leading-none text-zinc-400 hover:text-zinc-700" aria-label={t("close")}>
+            ×
+          </button>
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 text-sm text-zinc-700">{children}</div>
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-200 bg-zinc-50 px-5 py-3">{footer}</div>
+      </div>
+    </div>
+  );
+}
+
+function ExcelPreview(p: { name: string; plan: ReturnType<typeof planExcelImport>; zeros: boolean; setZeros: (v: boolean) => void; onCancel: () => void; onApply: () => void }) {
+  const { t, doc } = useEd();
+  const lang = doc.lang as Lang;
+  const diffs = p.plan.cells.filter((c) => Math.abs(c.excel - c.bc) >= 0.005);
+  const zeroCount = p.zeros ? p.plan.cells.filter((c) => c.excel === 0 && Math.abs(c.bc) >= 0.005).length : p.plan.zeros.length;
+  const list = (cells: ExcelCell[], right: string) => (
+    <div className="max-h-72 overflow-auto rounded-lg border border-zinc-200">
+      <table className="w-full border-collapse text-[12px]">
+        <thead className="sticky top-0 bg-zinc-50 text-left text-[10.5px] tracking-wide text-zinc-500 uppercase">
+          <tr>
+            <th className="px-2 py-1.5 font-semibold">{t("xlCell")}</th>
+            <th className="w-28 px-2 py-1.5 text-right font-semibold">Excel</th>
+            <th className="w-28 px-2 py-1.5 text-right font-semibold">{right}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {cells.map((c) => (
+            <tr key={c.key} className="border-t border-zinc-100">
+              <td className="px-2 py-1">
+                <span className="text-zinc-500">{c.title} · </span>
+                {c.row} · <span className="text-zinc-500">{c.col}</span>
+              </td>
+              <td className="px-2 py-1 text-right font-medium text-emerald-800 tabular-nums">{fmt(c.excel)}</td>
+              <td className="px-2 py-1 text-right text-zinc-500 tabular-nums">{fmt(c.bc)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+  return (
+    <Modal
+      title={tr(lang, "xlPreview", { file: p.name })}
+      onClose={p.onCancel}
+      footer={
+        <>
+          <button type="button" className={btnSecondary} onClick={p.onCancel}>
+            {t("xlCancel")}
+          </button>
+          <button type="button" className={btnPrimary} disabled={!p.plan.cells.length} onClick={p.onApply}>
+            {t("xlApply")}
+          </button>
+        </>
+      }
+    >
+      <p className="font-medium text-zinc-900">{p.plan.cells.length ? tr(lang, "xlSummary", { n: p.plan.cells.length, d: diffs.length }) : t("xlNone")}</p>
+      {diffs.length > 0 && (
+        <section className="flex flex-col gap-1.5">
+          <h3 className="font-semibold text-zinc-900">{t("xlDiffs")}</h3>
+          {list(diffs, "BC")}
+        </section>
+      )}
+      {zeroCount > 0 && (
+        <section className="flex flex-col gap-1.5 rounded-lg bg-amber-50 px-3 py-2 ring-1 ring-amber-200">
+          <p className="text-amber-900">{tr(lang, "xlZeros", { n: zeroCount })}</p>
+          <label className="inline-flex items-center gap-2 text-amber-900">
+            <input type="checkbox" checked={p.zeros} onChange={(e) => p.setZeros(e.target.checked)} />
+            {t("xlZerosInclude")}
+          </label>
+        </section>
+      )}
+      {p.plan.totals.length > 0 && (
+        <details>
+          <summary className="cursor-pointer font-semibold text-zinc-900">{tr(lang, "xlTotals", { n: p.plan.totals.length })}</summary>
+          <p className="my-1.5 text-xs text-zinc-500">{t("xlTotalsHint")}</p>
+          {list(p.plan.totals, "App")}
+        </details>
+      )}
+      {p.plan.missingRows.length + p.plan.missingSections.length > 0 && (
+        <details>
+          <summary className="cursor-pointer font-semibold text-zinc-900">{tr(lang, "xlMissing", { n: p.plan.missingRows.length + p.plan.missingSections.length })}</summary>
+          <ul className="mt-1.5 list-disc pl-5 text-xs text-zinc-600">
+            {[...p.plan.missingSections, ...p.plan.missingRows].map((r, i) => (
+              <li key={i}>{r}</li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </Modal>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Envío por correo                                                    */
+/* ------------------------------------------------------------------ */
+
+function MailButton({ view, formNumber }: { view: View; formNumber: string }) {
+  const { t } = useEd();
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className={btnSecondary} onClick={() => setOpen(true)} title={t("mailTitle")}>
+        <IconMail /> {t("mailSend")}
+      </button>
+      {open && <MailDialog view={view} formNumber={formNumber} onClose={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function MailDialog({ view, formNumber, onClose }: { view: View; formNumber: string; onClose: () => void }) {
+  const { doc, t, field } = useEd();
+  const lang = doc.lang as Lang;
+  const company = field("n1.nom") || doc.company;
+  const [status, setStatus] = useState<{ configured: boolean; from: string } | null>(null);
+  const [to, setTo] = useState("");
+  const [cc, setCc] = useState("");
+  const [subject, setSubject] = useState(() => tr(lang, "mailSubjectDef", { any: doc.year, empresa: company }));
+  const [body, setBody] = useState(() => tr(lang, "mailBodyDef", { any: doc.year, empresa: company }));
+  const [attach, setAttach] = useState<"this" | "all" | "sep">(view === "b3" ? "all" : "this");
+  const [sending, setSending] = useState(false);
+  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/export/mail")
+      .then((r) => r.json())
+      .then(setStatus)
+      .catch(() => setStatus({ configured: false, from: "" }));
+  }, []);
+
+  async function send() {
+    setSending(true);
+    setResult(null);
+    try {
+      const r = await fetch("/api/export/mail", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ any: doc.year, view, attach, to, cc, subject, body }),
+      });
+      const j = (await r.json()) as { ok: boolean; error?: string; to?: string[] };
+      setResult(j.ok ? { ok: true, text: tr(lang, "mailSent", { to: (j.to ?? []).join(", ") }) } : { ok: false, text: j.error ?? "Error" });
+    } catch (e) {
+      setResult({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const inputCls = "w-full rounded border border-zinc-300 bg-white px-2 py-1.5 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500";
+  return (
+    <Modal
+      title={t("mailTitle")}
+      onClose={onClose}
+      footer={
+        <>
+          {result && <span className={`mr-auto text-xs ${result.ok ? "text-emerald-700" : "text-red-700"}`}>{result.text}</span>}
+          <button type="button" className={btnSecondary} onClick={onClose}>
+            {result?.ok ? t("close") : t("xlCancel")}
+          </button>
+          <button type="button" className={btnPrimary} disabled={!status?.configured || sending || !to.trim() || result?.ok} onClick={send}>
+            <IconMail /> {sending ? t("mailSending") : t("mailSendBtn")}
+          </button>
+        </>
+      }
+    >
+      {status && !status.configured && <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900 ring-1 ring-amber-200">{t("mailNotConfigured")}</p>}
+      {status?.from && (
+        <p className="text-xs text-zinc-500">
+          {t("mailFrom")}: <span className="font-medium text-zinc-700">{status.from}</span>
+        </p>
+      )}
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-zinc-600">{t("mailTo")}</span>
+        <input className={inputCls} type="text" inputMode="email" autoComplete="email" placeholder="nom@domini.ad" value={to} onChange={(e) => setTo(e.target.value)} />
+        <span className="text-[11px] text-zinc-400">{t("mailAddrHint")}</span>
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-zinc-600">{t("mailCc")}</span>
+        <input className={inputCls} type="text" inputMode="email" value={cc} onChange={(e) => setCc(e.target.value)} />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-zinc-600">{t("mailSubject")}</span>
+        <input className={inputCls} value={subject} onChange={(e) => setSubject(e.target.value)} maxLength={200} />
+      </label>
+      <label className="flex flex-col gap-1">
+        <span className="text-xs font-medium text-zinc-600">{t("mailBody")}</span>
+        <textarea className={`${inputCls} min-h-40 [field-sizing:content]`} value={body} onChange={(e) => setBody(e.target.value)} maxLength={10000} />
+      </label>
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1 text-xs font-medium text-zinc-600">{t("mailAttach")}</legend>
+        {(
+          [
+            ["this", tr(lang, "mailAttachThis", { form: formNumber })],
+            ["all", t("mailAttachAll")],
+            ["sep", t("mailAttachSep")],
+          ] as const
+        ).map(([v, label]) => (
+          <label key={v} className="inline-flex items-center gap-2">
+            <input type="radio" name="attach" checked={attach === v} onChange={() => setAttach(v)} />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+    </Modal>
   );
 }

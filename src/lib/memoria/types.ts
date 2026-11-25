@@ -81,7 +81,14 @@ export type Block =
   | { t: "fields"; num?: string; title?: string; items: FieldItem[] }
   | { t: "textarea"; id: string; num?: string; label?: string; def?: string }
   | { t: "static"; head: string[]; rows: string[][] }
+  | SectionsBlock
   | TableBlock;
+
+/**
+ * Texto por secciones que se puede editar y omitir sección a sección (nota 4).
+ * title vacío = texto introductorio sin número. Ver lib/memoria/sections.ts.
+ */
+export type SectionsBlock = { t: "sections"; id: string; note: number; items: { key: string; title: string; body: string }[] };
 
 export type Note = { num: number; title: string; blocks: Block[] };
 

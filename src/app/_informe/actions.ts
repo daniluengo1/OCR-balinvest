@@ -4,7 +4,7 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { getActiveBcConnection, getLedger } from "@/lib/bc/ledger-fetch";
 import { isLang } from "@/lib/i18n";
-import { companyKey, saveValue } from "@/lib/memoria/store";
+import { companyKey, saveValue, saveValues } from "@/lib/memoria/store";
 
 const validYear = (y: number) => Number.isInteger(y) && y >= 2000 && y <= 2100;
 
@@ -26,6 +26,34 @@ export async function saveFieldAction(
   if (!ok) return { ok: false, error: "Valor no vàlid" };
   try {
     await saveValue(companyKey(conn), year, field, value);
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Guarda varios campos de golpe (importación de Excel). Mismas reglas que saveFieldAction. */
+export async function saveFieldsAction(
+  year: number,
+  entries: [string, unknown][],
+): Promise<{ ok: boolean; error?: string }> {
+  const conn = await getActiveBcConnection();
+  if (!conn?.companyId) return { ok: false, error: "No hi ha empresa seleccionada" };
+  if (!validYear(year)) return { ok: false, error: "Exercici no vàlid" };
+  if (!Array.isArray(entries) || entries.length > 5000) return { ok: false, error: "Massa valors" };
+  for (const e of entries) {
+    if (!Array.isArray(e) || e.length !== 2) return { ok: false, error: "Valor no vàlid" };
+    const [field, value] = e;
+    if (typeof field !== "string" || !/^[a-z0-9_.]+$/i.test(field) || field.length > 200)
+      return { ok: false, error: "Camp no vàlid" };
+    const ok =
+      value === null ||
+      ["string", "number", "boolean"].includes(typeof value) ||
+      (Array.isArray(value) && value.length <= 5000 && value.every((v) => typeof v === "string"));
+    if (!ok) return { ok: false, error: "Valor no vàlid" };
+  }
+  try {
+    await saveValues(companyKey(conn), year, entries);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };

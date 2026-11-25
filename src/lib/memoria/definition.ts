@@ -8,7 +8,8 @@
 import type { Lang } from "@/lib/i18n";
 import { buildEstats } from "./estats";
 import type { Ledger } from "./ledger";
-import type { Block, Cell, Col, MemoriaDoc, Note, Row, TableBlock } from "./types";
+import { toBody } from "./sections";
+import type { Block, Cell, Col, MemoriaDoc, Note, Row, SectionsBlock, TableBlock } from "./types";
 
 export type CompanyInfoLite = { name: string; nrt: string; email: string; phone: string; address: string; address2: string; city: string; state?: string; registrationNo?: string; activity?: string };
 
@@ -438,7 +439,19 @@ function nota4(c: Ctx): Note {
     const text = c.t(ca, es);
     return s[0] === "h" ? { t: "h", text } : s[0] === "i" ? { t: "p", text, style: "italic" } : s[0] === "b" ? { t: "p", text, style: "bold" } : { t: "p", text };
   });
-  return { num: 4, title: c.t("Normes de registre i valoració", "Normas de registro y valoración"), blocks };
+  // Cada apartado (4.1, 4.2…) es una sección que se puede editar u omitir; los números se recalculan.
+  // La clave de la sección es su número original (s1, s2…), estable aunque se omitan otras.
+  const items: SectionsBlock["items"] = [{ key: "intro", title: "", body: "" }];
+  const parts: Parameters<typeof toBody>[0][] = [[]];
+  for (const b of blocks) {
+    if (b.t === "h") {
+      const m = b.text.match(/^4\.(\d+)\.\s*(.*)$/)!;
+      items.push({ key: `s${m[1]}`, title: m[2], body: "" });
+      parts.push([]);
+    } else parts[parts.length - 1].push(b as Parameters<typeof toBody>[0][number]);
+  }
+  items.forEach((it, i) => (it.body = toBody(parts[i])));
+  return { num: 4, title: c.t("Normes de registre i valoració", "Normas de registro y valoración"), blocks: [{ t: "sections", id: "n4", note: 4, items }] };
 }
 
 /** Subcuentas NAC (0xx) y EST (1xx) del plan de cuentas de 9 dígitos. */

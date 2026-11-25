@@ -7,6 +7,7 @@ import { Fragment, type ReactNode } from "react";
 import { countryCode, countryLabel } from "../countries";
 import { ESCUT_PNG } from "./escut";
 import { fieldText, fillText, isComputed, makeResolver, rowsOf } from "./resolve";
+import { expandBlocks } from "./sections";
 import type { Block, Col, MemoriaDoc, Row, SavedValues, TableBlock } from "./types";
 
 export type PdfPart = "b1" | "b2" | "b3";
@@ -257,7 +258,7 @@ export function MemoriaPdf({ doc, saved, parts, notes }: { doc: MemoriaDoc; save
                   <Text style={s.noteTitle} break={i > 0}>
                     {es ? "Nota" : "Nota"} {n.num}. {san(n.title)}
                   </Text>
-                  {n.blocks.map((b, i) => (
+                  {expandBlocks(n.blocks, saved).map((b, i) => (
                     <BlockPdf key={i} b={b} c={c} />
                   ))}
                 </Fragment>

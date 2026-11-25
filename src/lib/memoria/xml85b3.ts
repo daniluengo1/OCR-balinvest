@@ -10,6 +10,7 @@
 import { countryCode } from "../countries";
 import template from "./xml85b3-template.json";
 import { fieldText, makeResolver, rowsOf } from "./resolve";
+import { expandBlocks } from "./sections";
 import type { MemoriaDoc, SavedValues } from "./types";
 
 type Tag = [full: string, n: number, off: number, kind: "flag" | "num" | "text"];
@@ -131,7 +132,7 @@ function buildAssignments(): Map<number, Src> {
   byName("805B3_NOLIMDISDI", no("n3.limitacions"));
 
   // Nota 4 (texto completo)
-  byName("805B3_NOTA", ({ doc }) => nota4Text(doc));
+  byName("805B3_NOTA", ({ doc, saved }) => nota4Text(doc, saved));
 
   // Nota 5 — immobilitzat intangible
   // Posiciones comprobadas con los totales que recalcula e-tràmits al importar un XML de prueba.
@@ -347,11 +348,11 @@ const LISTS: ListDef[] = [
 
 /* --------------------------------- Nota 4 --------------------------------- */
 
-function nota4Text(doc: MemoriaDoc): string {
+function nota4Text(doc: MemoriaDoc, saved: SavedValues): string {
   const n4 = doc.notes.find((n) => n.num === 4);
   if (!n4) return "";
   const parts: string[] = [];
-  for (const b of n4.blocks) {
+  for (const b of expandBlocks(n4.blocks, saved)) {
     if (b.t === "h" || b.t === "p") parts.push(b.text);
     else if (b.t === "bullets") parts.push(b.items.map((x) => `- ${x}`).join("\n"));
     else if (b.t === "numbered") parts.push(b.items.map((x, i) => `${i + 1}. ${x}`).join("\n"));

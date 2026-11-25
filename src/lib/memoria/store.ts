@@ -103,3 +103,36 @@ export async function saveValue(
     console.warn("[memoria/store] saveValue fallback:", (err as Error).message);
   }
 }
+
+/** Guarda varios valores de golpe (p. ej. una importación de Excel). null = borrar. */
+export async function saveValues(
+  key: string,
+  year: number,
+  entries: [string, unknown][],
+): Promise<void> {
+  if (!entries.length) return;
+  for (const [field, value] of entries) {
+    const mKey = `${key}::${year}::${field}`;
+    if (value === null || value === undefined) memFallback.delete(mKey);
+    else memFallback.set(mKey, value);
+  }
+  const del = entries.filter(([, v]) => v === null || v === undefined).map(([k]) => k);
+  const put = entries.filter(([, v]) => v !== null && v !== undefined);
+  try {
+    await ensureTable();
+    await prisma.$transaction([
+      ...(del.length
+        ? [prisma.memoriaValue.deleteMany({ where: { companyKey: key, fiscalYear: year, fieldKey: { in: del } } })]
+        : []),
+      ...put.map(([field, value]) =>
+        prisma.memoriaValue.upsert({
+          where: { companyKey_fiscalYear_fieldKey: { companyKey: key, fiscalYear: year, fieldKey: field } },
+          create: { companyKey: key, fiscalYear: year, fieldKey: field, value: JSON.stringify(value) },
+          update: { value: JSON.stringify(value), updatedAt: new Date() },
+        }),
+      ),
+    ]);
+  } catch (err) {
+    console.warn("[memoria/store] saveValues fallback:", (err as Error).message);
+  }
+}

@@ -1810,19 +1810,25 @@
      "h": "4.2. Immobilitzat tangible"
     },
     {
-     "p": "L’immobilitzat tangible es valora inicialment pel seu preu d’adquisició o cost de producció, i posteriorment es minora per la corresponent amortització acumulada i les pèrdues per deteriorament."
+     "p": "Paràgraf editat a mà."
     },
     {
-     "p": "Les despeses de conservació i manteniment dels diferents elements que composen l’immobilitzat tangible s’imputen al compte de pèrdues i guanys de l’exercici en el qual s’incorren."
+     "p": "Subtítol en negreta"
     },
     {
-     "p": "Per altra banda els imports invertits en la millora que contribueixen a augmentar la capacitat o allargament de la vida útil dels béns es registren com a major cost dels mateixos."
+     "p": "Subtítol en cursiva"
     },
     {
-     "p": "La societat amortitza l’immobilitzat tangible seguint el mètode lineal, aplicant percentatges d’amortització anyal calculats en funció del anys de vida útil estimada pels respectius béns"
+     "bullets": [
+      "Primera vinyeta",
+      "Segona vinyeta"
+     ]
     },
     {
-     "p": "Els períodes de vida útil estimada són els següents:"
+     "numbered": [
+      "Primer punt",
+      "Segon punt"
+     ]
     },
     {
      "static": [
@@ -1832,50 +1838,16 @@
       ],
       [
        "Construccions",
-       "40"
+       "33"
       ],
       [
-       "Instal·lacions tècniques",
-       "10"
-      ],
-      [
-       "Màquinaria",
-       "7"
-      ],
-      [
-       "Utillatge",
-       "3"
-      ],
-      [
-       "Altres instal·lacionns",
-       "3"
-      ],
-      [
-       "Mobiliari",
-       "5"
-      ],
-      [
-       "Equips per a processos d’informació",
-       "3"
-      ],
-      [
-       "Elements de transports",
-       "5"
-      ],
-      [
-       "Altre immobilitzat",
-       "5"
+       "Maquinària",
+       "8"
       ]
      ]
     },
     {
-     "h": "4.3. Arrendament financer"
-    },
-    {
-     "p": "En el moment inicial es registren l'actiu d'acord amb la naturalesa i un passiu financer pel mateix import, que serà el menor entre el valor raonable i el valor actual a l'inici de l'arrendament dels pagaments mínims acordats. La càrrega financera es distribuirà al llarg del termini de l'arrendament i s'imputarà al compte de pèrdues i guanys de l'exercici en què es meriti. L'amortització dels elements esmentats es realitza sobre el cost d'adquisició i seguint un mètode lineal."
-    },
-    {
-     "h": "4.4. Inversions immobiliàries"
+     "h": "4.3. Inversions immobiliàries"
     },
     {
      "p": "Les inversions immobiliàries es valoren inicialment pel seu preu d’adquisició o cost de producció, i posteriorment es minoren per la corresponent amortització acumulada i les pèrdues per deteriorament."
@@ -1902,7 +1874,7 @@
      ]
     },
     {
-     "h": "4.5. Actius financers"
+     "h": "4.4. Actius financers (títol canviat)"
     },
     {
      "p": "Els actius financers que posseeix la societat i als efectes de la seva valoració es classifiquen en les categories següents:"
@@ -1962,7 +1934,7 @@
      "p": "Les correccions valoratives per deteriorament, i si escau, la seva reversió, s’han de registrar com una despesa o com un ingrés, respectivament, en el compte de pèrdues i guanys. El límit de la reversió és el valor en llibres de la inversió."
     },
     {
-     "h": "4.6. Interessos i dividends rebuts d'actius financers"
+     "h": "4.5. Interessos i dividends rebuts d'actius financers"
     },
     {
      "p": "Els interessos i dividends procedents d'actius financers es reconeixen com a ingressos en el compte de pèrdues i guanys de l'exercici en què es meriten, d'acord amb els criteris establerts pel Pla General de Comptabilitat."
@@ -1977,7 +1949,7 @@
      "p": "Els dividends es reconeixen quan neix el dret a percebre'ls."
     },
     {
-     "h": "4.7. Existències"
+     "h": "4.6. Existències"
     },
     {
      "p": "Les existències comprenen els actius mantinguts per a la seva venda en el curs ordinari del negoci, així com aquells que es troben en procés de producció, construcció o desenvolupament per a la seva posterior venda o consum en el procés productiu."
@@ -2007,7 +1979,7 @@
      "p": "Les pèrdues per deteriorament i les seves reversions es registren en el compte de pèrdues i guanys de l'exercici corresponent."
     },
     {
-     "h": "4.8. Instruments de patrimoni propi"
+     "h": "4.7. Instruments de patrimoni propi"
     },
     {
      "p": "Les transaccions realitzades per la societat amb els seus propis instruments de patrimoni es registren directament en el patrimoni net, sense que, amb caràcter general, es reconeguin ingressos ni despeses en el compte de pèrdues i guanys, sens perjudici dels casos particulars previstos en la normativa comptable."
@@ -2022,7 +1994,7 @@
      "p": "Aquest tractament no serà necessari quan la fiança sigui a curt termini i l'efecte de no actualitzar-ne el valor no sigui significatiu."
     },
     {
-     "h": "4.9. Provisions i contingències"
+     "h": "4.8. Provisions i contingències"
     },
     {
      "p": "La societat en la formulació dels comptes anuals diferencia entre:"
@@ -2040,7 +2012,7 @@
      "p": "Les provisions es valores pel seu valor actual de la millor estimació possible de l’ import necessari per cancel·lar o transferir l’ obligació, tenir en compte la informació disponible sobre el succés i les seves conseqüències, i els ajustos que sorgeixin per l’ actualització d’ aquestes provisions es registren com a despesa financera conforme es va meritant."
     },
     {
-     "h": "4.10. Passius financers"
+     "h": "4.9. Passius financers"
     },
     {
      "p": "Els passius financers de la societat als efectes de la seva valoració es classifiquen en les categories següents:"
@@ -2067,7 +2039,7 @@
      "p": "La societat dona de baixa els passius financers quan l’obligació s’hagi extingit, registrant en el compte de pèrdues i guanys de l’exercici quan tingui lloc qualsevol diferència entre el valor en llibres d’aquests passius o part d’aquests que s’hagi donat de baixa i la contraprestació pagada, inclosos els costos de transacció atribuïbles."
     },
     {
-     "h": "4.11. Tresoreria"
+     "h": "4.10. Tresoreria"
     },
     {
      "p": "La tresoreria està formada per l'efectiu en caixa, els saldos a favor de la societat en dipòsits bancaris a la vista i altres actius financers que siguin convertibles en efectiu i que tinguin un venciment en el moment de l'adquisició no superior a tres mesos."
@@ -2079,7 +2051,7 @@
      "p": "Els saldos de tresoreria es valoren pel seu valor nominal, sens perjudici dels criteris específics aplicables als saldos denominats en moneda estrangera."
     },
     {
-     "h": "4.12. Ajustaments per periodificació"
+     "h": "4.11. Ajustaments per periodificació"
     },
     {
      "p": "Els ajustaments per periodificació d'actiu inclouen les despeses pagades durant l'exercici que corresponen a exercicis futurs, així com els ingressos registrats durant l'exercici que corresponen a períodes posteriors."
@@ -2094,7 +2066,7 @@
      "p": "No es reconeixen com a actius per periodificació els desemborsaments que no compleixin els requisits de reconeixement d'un actiu, com ara les despeses de publicitat, promoció o formació, que es registren com a despesa quan s'incorren."
     },
     {
-     "h": "4.13. Despeses de personal"
+     "h": "4.12. Despeses de personal"
     },
     {
      "p": "Les despeses de personal es registren d'acord amb el principi de meritació i comprenen totes les remuneracions i contraprestacions meritades pels treballadors com a conseqüència dels serveis prestats durant l'exercici."
@@ -2106,7 +2078,7 @@
      "p": "La societat no té assumits compromisos per pensions ni altres obligacions de prestacions posteriors a l'ocupació més enllà de les cotitzacions legalment obligatòries a la Caixa Andorrana de Seguretat Social (CASS), llevat que existeixin compromisos addicionals que s'hagin de reconèixer d'acord amb la normativa aplicable."
     },
     {
-     "h": "4.14. Transaccions en moneda estrangera"
+     "h": "4.13. Transaccions en moneda estrangera"
     },
     {
      "p": "La moneda amb què actua l'empresa és l'euro, i la seva valoració inicial serà amb l'aplicació del tipus de canvi que es produeixi en la transacció perquè se'n reconegui el registre en comptabilitat."
@@ -2115,7 +2087,7 @@
      "p": "Les diferències de canvi produïdes a les diferents transaccions s'imputaran al compte de pèrdues i guanys o al patrimoni net, en funció de cada element patrimonial."
     },
     {
-     "h": "4.15. Classificació de saldos entre corrent i no corrent"
+     "h": "4.14. Classificació de saldos entre corrent i no corrent"
     },
     {
      "p": "En el balanç de situació, els actius i passius es classifiquen en corrents i no corrents d'acord amb els criteris establerts pel Pla General de Comptabilitat."
@@ -2130,7 +2102,7 @@
      "p": "La resta d'actius i passius es classifiquen com a no corrents."
     },
     {
-     "h": "4.16. Reconeixement d'ingressos i despeses"
+     "h": "4.15. Reconeixement d'ingressos i despeses"
     },
     {
      "p": "Els ingressos i les despeses s’ imputen en funció del criteri de meritació, és a dir, quan es produeix el corrent real de béns i serveis que aquests representa, amb independència del moment en què es produeixi el corrent monetari o financer que se’n deriva. Aquest ingressos es valoren pel valor raonable de la contraprestació rebuda, deduïts els descomptes i impostos."
@@ -2145,7 +2117,7 @@
      "p": "Els interessos rebuts d’ actius financers es reconeixen utilitzant el mètode de tipus d’ interès efectiu. En tot cas, els interessos meritats desprès de l’ adquisició es reconeixen com a ingressos en el compte de pèrdues i guanys."
     },
     {
-     "h": "4.17. Subvencions, donacions i llegats."
+     "h": "4.16. Subvencions, donacions i llegats."
     },
     {
      "p": "Les subvencions, donacions i llegats es registren pel seu valor raonable, d’acord amb els criteris següents:"
@@ -2165,7 +2137,7 @@
      ]
     },
     {
-     "h": "4.18. Actius no corrents mantinguts per a la venda"
+     "h": "4.17. Actius no corrents mantinguts per a la venda"
     },
     {
      "p": "La societat classifica un actiu no corrent com a mantingut per a la venda quan el seu valor comptable es preveu recuperar principalment mitjançant la seva venda, en lloc del seu ús continuat, sempre que es compleixin les condicions establertes pel Pla General de Comptabilitat."
@@ -2180,7 +2152,7 @@
      "p": "A la data de tancament de l'exercici, la societat revisa el valor d'aquests actius i registra les correccions valoratives que corresponguin."
     },
     {
-     "h": "4.19. Transaccions entre parts vinculades"
+     "h": "4.18. Transaccions entre parts vinculades"
     },
     {
      "p": "Les operacions realitzades entre la societat i les parts vinculades es comptabilitzen d'acord amb la seva naturalesa econòmica i amb els criteris establerts pel Pla General de Comptabilitat."
@@ -2198,7 +2170,7 @@
      "p": "La societat informa en la memòria sobre les operacions amb parts vinculades que siguin significatives, indicant-ne la naturalesa, els imports i els saldos pendents, així com qualsevol altra informació exigida per la normativa comptable."
     },
     {
-     "h": "4.20. Impost sobre societats"
+     "h": "4.19. Impost sobre societats"
     },
     {
      "p": "La Llei 5/2023, del 19 de gener, de mesures per a la reforma de la imposició directa i de modificació d’altres normes tributàries i duaneres, és la norma actualment vigent en matèria d’impost sobre societats al Principat d’Andorra. Aquesta llei introdueix modificacions en el règim fiscal aplicable a les societats, mantenint el tipus de gravamen general en el 10%, i substitueix la regulació prèvia establerta per la Llei 95/2010, del 29 de desembre, vigent des de l’1 de gener de 2012 i modificada l’1 de desembre de 2012."

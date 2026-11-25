@@ -1810,72 +1810,44 @@
      "h": "4.2. Inmovilizado material"
     },
     {
-     "p": "El inmovilizado material se valora inicialmente por su precio de adquisición o coste de producción, y posteriormente se minora por la correspondiente amortización acumulada y las pérdidas por deterioro."
+     "p": "Paràgraf editat a mà."
     },
     {
-     "p": "Los gastos de conservación y mantenimiento de los diferentes elementos que componen el inmovilizado material se imputan a la cuenta de pérdidas y ganancias del ejercicio en que se incurren."
+     "p": "Subtítol en negreta"
     },
     {
-     "p": "Por otra parte, los importes invertidos en mejoras que contribuyen a aumentar la capacidad o alargar la vida útil de los bienes se registran como mayor coste de los mismos."
+     "p": "Subtítol en cursiva"
     },
     {
-     "p": "La sociedad amortiza el inmovilizado material siguiendo el método lineal, aplicando porcentajes de amortización anual calculados en función de los años de vida útil estimada de los respectivos bienes."
+     "bullets": [
+      "Primera vinyeta",
+      "Segona vinyeta"
+     ]
     },
     {
-     "p": "Los periodos de vida útil estimada son los siguientes:"
+     "numbered": [
+      "Primer punt",
+      "Segon punt"
+     ]
     },
     {
      "static": [
       [
        "",
-       "Años de vida útil estimada"
+       "Anys vida útil estimada"
       ],
       [
-       "Construcciones",
-       "40"
+       "Construccions",
+       "33"
       ],
       [
-       "Instalaciones técnicas",
-       "10"
-      ],
-      [
-       "Maquinaria",
-       "7"
-      ],
-      [
-       "Utillaje",
-       "3"
-      ],
-      [
-       "Otras instalaciones",
-       "3"
-      ],
-      [
-       "Mobiliario",
-       "5"
-      ],
-      [
-       "Equipos para procesos de información",
-       "3"
-      ],
-      [
-       "Elementos de transporte",
-       "5"
-      ],
-      [
-       "Otro inmovilizado",
-       "5"
+       "Maquinària",
+       "8"
       ]
      ]
     },
     {
-     "h": "4.3. Arrendamiento financiero"
-    },
-    {
-     "p": "En el momento inicial se registra el activo de acuerdo con su naturaleza y un pasivo financiero por el mismo importe, que será el menor entre el valor razonable y el valor actual al inicio del arrendamiento de los pagos mínimos acordados. La carga financiera se distribuirá a lo largo del plazo del arrendamiento y se imputará a la cuenta de pérdidas y ganancias del ejercicio en que se devengue. La amortización de dichos elementos se realiza sobre el coste de adquisición y siguiendo un método lineal."
-    },
-    {
-     "h": "4.4. Inversiones inmobiliarias"
+     "h": "4.3. Inversiones inmobiliarias"
     },
     {
      "p": "Las inversiones inmobiliarias se valoran inicialmente por su precio de adquisición o coste de producción, y posteriormente se minoran por la correspondiente amortización acumulada y las pérdidas por deterioro."
@@ -1902,7 +1874,7 @@
      ]
     },
     {
-     "h": "4.5. Activos financieros"
+     "h": "4.4. Actius financers (títol canviat)"
     },
     {
      "p": "Los activos financieros que posee la sociedad, a efectos de su valoración, se clasifican en las categorías siguientes:"
@@ -1962,7 +1934,7 @@
      "p": "Las correcciones valorativas por deterioro y, en su caso, su reversión, se registran como un gasto o un ingreso, respectivamente, en la cuenta de pérdidas y ganancias. El límite de la reversión es el valor en libros de la inversión."
     },
     {
-     "h": "4.6. Intereses y dividendos recibidos de activos financieros"
+     "h": "4.5. Intereses y dividendos recibidos de activos financieros"
     },
     {
      "p": "Los intereses y dividendos procedentes de activos financieros se reconocen como ingresos en la cuenta de pérdidas y ganancias del ejercicio en que se devengan, de acuerdo con los criterios establecidos por el Plan General de Contabilidad."
@@ -1977,7 +1949,7 @@
      "p": "Los dividendos se reconocen cuando nace el derecho a percibirlos."
     },
     {
-     "h": "4.7. Existencias"
+     "h": "4.6. Existencias"
     },
     {
      "p": "Las existencias comprenden los activos mantenidos para su venta en el curso ordinario del negocio, así como aquellos que se encuentran en proceso de producción, construcción o desarrollo para su posterior venta o consumo en el proceso productivo."
@@ -2007,7 +1979,7 @@
      "p": "Las pérdidas por deterioro y sus reversiones se registran en la cuenta de pérdidas y ganancias del ejercicio correspondiente."
     },
     {
-     "h": "4.8. Instrumentos de patrimonio propio"
+     "h": "4.7. Instrumentos de patrimonio propio"
     },
     {
      "p": "Las transacciones realizadas por la sociedad con sus propios instrumentos de patrimonio se registran directamente en el patrimonio neto, sin que, con carácter general, se reconozcan ingresos ni gastos en la cuenta de pérdidas y ganancias, sin perjuicio de los casos particulares previstos en la normativa contable."
@@ -2022,7 +1994,7 @@
      "p": "Este tratamiento no será necesario cuando la fianza sea a corto plazo y el efecto de no actualizar su valor no sea significativo."
     },
     {
-     "h": "4.9. Provisiones y contingencias"
+     "h": "4.8. Provisiones y contingencias"
     },
     {
      "p": "La sociedad, en la formulación de las cuentas anuales, diferencia entre:"
@@ -2040,7 +2012,7 @@
      "p": "Las provisiones se valoran por el valor actual de la mejor estimación posible del importe necesario para cancelar o transferir la obligación, teniendo en cuenta la información disponible sobre el suceso y sus consecuencias, y los ajustes que surjan por la actualización de dichas provisiones se registran como gasto financiero conforme se van devengando."
     },
     {
-     "h": "4.10. Pasivos financieros"
+     "h": "4.9. Pasivos financieros"
     },
     {
      "p": "Los pasivos financieros de la sociedad, a efectos de su valoración, se clasifican en las categorías siguientes:"
@@ -2067,7 +2039,7 @@
      "p": "La sociedad da de baja los pasivos financieros cuando la obligación se ha extinguido, registrando en la cuenta de pérdidas y ganancias del ejercicio en que tenga lugar cualquier diferencia entre el valor en libros de dichos pasivos, o de la parte dada de baja, y la contraprestación pagada, incluidos los costes de transacción atribuibles."
     },
     {
-     "h": "4.11. Tesorería"
+     "h": "4.10. Tesorería"
     },
     {
      "p": "La tesorería está formada por el efectivo en caja, los saldos a favor de la sociedad en depósitos bancarios a la vista y otros activos financieros convertibles en efectivo con un vencimiento en el momento de la adquisición no superior a tres meses."
@@ -2079,7 +2051,7 @@
      "p": "Los saldos de tesorería se valoran por su valor nominal, sin perjuicio de los criterios específicos aplicables a los saldos denominados en moneda extranjera."
     },
     {
-     "h": "4.12. Ajustes por periodificación"
+     "h": "4.11. Ajustes por periodificación"
     },
     {
      "p": "Los ajustes por periodificación de activo incluyen los gastos pagados durante el ejercicio que corresponden a ejercicios futuros, así como los ingresos registrados durante el ejercicio que corresponden a periodos posteriores."
@@ -2094,7 +2066,7 @@
      "p": "No se reconocen como activos por periodificación los desembolsos que no cumplan los requisitos de reconocimiento de un activo, como los gastos de publicidad, promoción o formación, que se registran como gasto cuando se incurren."
     },
     {
-     "h": "4.13. Gastos de personal"
+     "h": "4.12. Gastos de personal"
     },
     {
      "p": "Los gastos de personal se registran de acuerdo con el principio de devengo y comprenden todas las remuneraciones y contraprestaciones devengadas por los trabajadores como consecuencia de los servicios prestados durante el ejercicio."
@@ -2106,7 +2078,7 @@
      "p": "La sociedad no tiene asumidos compromisos por pensiones ni otras obligaciones de prestaciones posteriores al empleo más allá de las cotizaciones legalmente obligatorias a la Caja Andorrana de Seguridad Social (CASS), salvo que existan compromisos adicionales que deban reconocerse de acuerdo con la normativa aplicable."
     },
     {
-     "h": "4.14. Transacciones en moneda extranjera"
+     "h": "4.13. Transacciones en moneda extranjera"
     },
     {
      "p": "La moneda con la que opera la empresa es el euro, y su valoración inicial se realiza aplicando el tipo de cambio vigente en la fecha de la transacción para su registro contable."
@@ -2115,7 +2087,7 @@
      "p": "Las diferencias de cambio producidas en las diferentes transacciones se imputan a la cuenta de pérdidas y ganancias o al patrimonio neto, en función de cada elemento patrimonial."
     },
     {
-     "h": "4.15. Clasificación de saldos entre corriente y no corriente"
+     "h": "4.14. Clasificación de saldos entre corriente y no corriente"
     },
     {
      "p": "En el balance de situación, los activos y pasivos se clasifican en corrientes y no corrientes de acuerdo con los criterios establecidos por el Plan General de Contabilidad."
@@ -2130,7 +2102,7 @@
      "p": "El resto de activos y pasivos se clasifican como no corrientes."
     },
     {
-     "h": "4.16. Reconocimiento de ingresos y gastos"
+     "h": "4.15. Reconocimiento de ingresos y gastos"
     },
     {
      "p": "Los ingresos y los gastos se imputan en función del criterio de devengo, es decir, cuando se produce la corriente real de bienes y servicios que representan, con independencia del momento en que se produzca la corriente monetaria o financiera derivada de ellos. Estos ingresos se valoran por el valor razonable de la contraprestación recibida, deducidos los descuentos e impuestos."
@@ -2145,7 +2117,7 @@
      "p": "Los intereses recibidos de activos financieros se reconocen utilizando el método del tipo de interés efectivo. En todo caso, los intereses devengados después de la adquisición se reconocen como ingresos en la cuenta de pérdidas y ganancias."
     },
     {
-     "h": "4.17. Subvenciones, donaciones y legados."
+     "h": "4.16. Subvenciones, donaciones y legados."
     },
     {
      "p": "Las subvenciones, donaciones y legados se registran por su valor razonable, de acuerdo con los criterios siguientes:"
@@ -2165,7 +2137,7 @@
      ]
     },
     {
-     "h": "4.18. Activos no corrientes mantenidos para la venta"
+     "h": "4.17. Activos no corrientes mantenidos para la venta"
     },
     {
      "p": "La sociedad clasifica un activo no corriente como mantenido para la venta cuando se prevé recuperar su valor contable principalmente a través de su venta, en lugar de por su uso continuado, siempre que se cumplan las condiciones establecidas por el Plan General de Contabilidad."
@@ -2180,7 +2152,7 @@
      "p": "A la fecha de cierre del ejercicio, la sociedad revisa el valor de estos activos y registra las correcciones valorativas que correspondan."
     },
     {
-     "h": "4.19. Transacciones entre partes vinculadas"
+     "h": "4.18. Transacciones entre partes vinculadas"
     },
     {
      "p": "Las operaciones realizadas entre la sociedad y las partes vinculadas se contabilizan de acuerdo con su naturaleza económica y con los criterios establecidos por el Plan General de Contabilidad."
@@ -2198,7 +2170,7 @@
      "p": "La sociedad informa en la memoria sobre las operaciones con partes vinculadas que sean significativas, indicando su naturaleza, los importes y los saldos pendientes, así como cualquier otra información exigida por la normativa contable."
     },
     {
-     "h": "4.20. Impuesto sobre sociedades"
+     "h": "4.19. Impuesto sobre sociedades"
     },
     {
      "p": "La Ley 5/2023, de 19 de enero, de medidas para la reforma de la imposición directa y de modificación de otras normas tributarias y aduaneras, es la norma actualmente vigente en materia de impuesto sobre sociedades en el Principado de Andorra. Esta ley introduce modificaciones en el régimen fiscal aplicable a las sociedades, manteniendo el tipo de gravamen general en el 10 %, y sustituye la regulación previa establecida por la Ley 95/2010, de 29 de diciembre, vigente desde el 1 de enero de 2012 y modificada el 1 de diciembre de 2012."

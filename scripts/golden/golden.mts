@@ -7,6 +7,7 @@
  *
  * Se comparan:
  *  - b1.xml, b2.xml, b3.xml: los XML de e-tràmits, byte a byte.
+ *  - excel-plan.json, b3-excel.xml: importación de un Excel de notas ficticio (qué se importa y el XML resultante).
  *  - informe-ca.json, informe-es.json: todo lo que se ve en pantalla y en el PDF (textos, filas,
  *    columnas y el valor efectivo de cada celda y de cada campo), en catalán y en castellano.
  */
@@ -30,12 +31,14 @@ globalThis.Date = class extends RealDate {
   }
 } as DateConstructor;
 
-const { YEAR, INFO, fixtureLedger, fixtureSaved } = await import("./fixture");
+const { YEAR, INFO, fixtureLedger, fixtureSaved, fixtureExcel } = await import("./fixture");
+const { planExcelImport, applyChanges } = await import("../../src/lib/memoria/excel-import");
 const { Ledger } = await import("../../src/lib/memoria/ledger");
 const { buildMemoria } = await import("../../src/lib/memoria/definition");
 const { makeResolver, rowsOf, fieldText, fillText } = await import("../../src/lib/memoria/resolve");
 const { buildXml85b3 } = await import("../../src/lib/memoria/xml85b3");
 const { buildXmlEstat } = await import("../../src/lib/memoria/xml-estats");
+const { expandBlocks } = await import("../../src/lib/memoria/sections");
 type Doc = import("../../src/lib/memoria/types").MemoriaDoc;
 type Saved = import("../../src/lib/memoria/types").SavedValues;
 type Block = import("../../src/lib/memoria/types").Block;
@@ -82,7 +85,7 @@ function snapshot(doc: Doc, saved: Saved) {
     year: doc.year,
     company: doc.company,
     forms: doc.forms.map((f) => ({ form: f.number, title: f.title, blocks: f.blocks.map(block) })),
-    notes: doc.notes.map((n) => ({ note: n.num, title: n.title, blocks: n.blocks.map(block) })),
+    notes: doc.notes.map((n) => ({ note: n.num, title: n.title, blocks: expandBlocks(n.blocks, saved).map(block) })),
   };
 }
 
@@ -92,12 +95,30 @@ const docCa = buildMemoria(L, YEAR, INFO, "ca");
 const saved = fixtureSaved(docCa);
 const docEs = buildMemoria(L, YEAR, INFO, "es");
 
+// Importación de un Excel de notas ficticio: plan (qué se importa y qué no) y memoria resultante.
+const R0 = makeResolver(docCa, saved);
+const plan = planExcelImport(docCa, saved, fixtureExcel(docCa, saved, R0.num));
+const withExcel: Saved = { ...saved };
+for (const [k, v] of applyChanges(saved, plan, "fixture.xlsx")) {
+  if (v === null) delete withExcel[k];
+  else withExcel[k] = v;
+}
+const planSummary = {
+  cells: plan.cells.map((c) => `${c.key} excel=${c.excel} bc=${c.bc}`),
+  zeros: plan.zeros.map((c) => `${c.key} bc=${c.bc}`),
+  totals: plan.totals.map((c) => `${c.key} excel=${c.excel} app=${c.bc}`),
+  missingSections: plan.missingSections,
+  missingRows: plan.missingRows,
+};
+
 const files: Record<string, string> = {
   "b1.xml": buildXmlEstat("b1", docCa, saved),
   "b2.xml": buildXmlEstat("b2", docCa, saved),
   "b3.xml": buildXml85b3(docCa, saved).xml,
   "informe-ca.json": JSON.stringify(snapshot(docCa, saved), null, 1),
   "informe-es.json": JSON.stringify(snapshot(docEs, saved), null, 1),
+  "excel-plan.json": JSON.stringify(planSummary, null, 1),
+  "b3-excel.xml": buildXml85b3(docCa, withExcel).xml,
 };
 
 if (process.argv.includes("--update")) {
