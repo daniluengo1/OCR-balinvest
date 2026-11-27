@@ -5,6 +5,7 @@ import { usePathname } from 'next/navigation';
 import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText, Landmark, BookOpen } from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
 import { CompanyCombobox } from '@/components/CompanyCombobox';
+import { SIN_BC, SIN_BC_LABEL } from '@/lib/memoria/sin-bc';
 
 import { useState, useEffect } from 'react';
 
@@ -118,16 +119,20 @@ export default function Sidebar() {
           </label>
           {isLoading ? (
             <div className="h-8 bg-gray-100 rounded-md animate-pulse" />
-          ) : companies.length > 0 ? (
-            <CompanyCombobox
-              companies={companies}
-              selectedCompany={selectedCompany}
-              onSelect={setSelectedCompany}
-            />
           ) : (
-            <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-2">
-              Sin empresas (configura BC en Ajustes)
-            </div>
+            <>
+              {/* Primera opción: empresa sin datos en BC, que se lleva en Excel (Comptes Anuals). */}
+              <CompanyCombobox
+                companies={[{ id: SIN_BC, name: SIN_BC, displayName: SIN_BC_LABEL.es }, ...companies]}
+                selectedCompany={selectedCompany}
+                onSelect={setSelectedCompany}
+              />
+              {companies.length === 0 && (
+                <div className="mt-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-2">
+                  Sin empresas (configura BC en Ajustes)
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>

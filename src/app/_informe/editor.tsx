@@ -5,15 +5,17 @@ import { useRouter } from "next/navigation";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { countryCode, countryOptions } from "@/lib/countries";
 import { t as tr, type Lang, type TKey } from "@/lib/i18n";
-import { EXCEL_INFO, applyChanges, excelEntries, planExcelImport, removeChanges, type ExcelCell } from "@/lib/memoria/excel-import";
+import { EXCEL_INFO, applyChanges, excelCompanyInfo, excelEntries, excelSlot, planExcelImport, removeChanges, type ExcelCell, type ExcelCompany } from "@/lib/memoria/excel-import";
 import { cellKey, fillText, findDefault, isComputed, makeResolver, rowsOf } from "@/lib/memoria/resolve";
 import { parseBody, secKey, sectionStates, type SectionState } from "@/lib/memoria/sections";
 import type { Block, Col, FieldItem, MemoriaDoc, Row, SavedValues, SectionsBlock, TableBlock } from "@/lib/memoria/types";
 import { readXlsx, type XSheets } from "@/lib/memoria/xlsx-read";
-import { refreshLedgerAction, saveFieldAction, saveFieldsAction } from "./actions";
+import { loadExcelSlotAction, refreshLedgerAction, reloadReportAction, saveFieldAction, saveFieldsAction } from "./actions";
 import { IconBalance, IconChart, IconDoc, IconDownload, IconMail, IconRefresh, IconUpload, PageHeader, btnPrimary, btnSecondary } from "../ui";
 
 export type View = "b2" | "b1" | "b3";
+/** De dónde salen los datos: Business Central o, en una empresa sin BC, solo del Excel importado. */
+export type Source = { kind: "bc" } | { kind: "excel"; slot: string };
 
 /* ------------------------------------------------------------------ */
 /* Estado compartido: valores guardados + guardado con debounce        */
@@ -25,7 +27,9 @@ type Ctx = {
   saved: SavedValues;
   set: (key: string, value: unknown, debounce?: boolean) => void;
   /** Varios valores de golpe (importación de Excel). */
-  setMany: (entries: [string, unknown][]) => void;
+  /** slot: en una empresa sin BC, guardar en la empresa del Excel importado (y abrirla). */
+  setMany: (entries: [string, unknown][], slot?: string, base?: SavedValues) => void;
+  source: Source;
   R: ReturnType<typeof makeResolver>;
   /** Resolver sin los importes del Excel (para mostrar el valor de BC). */
   Rbc: ReturnType<typeof makeResolver>;
@@ -56,7 +60,7 @@ const parseNum = (s: string): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: MemoriaDoc; initialSaved: SavedValues; view: View; fetchedAt: string }) {
+export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { kind: "bc" } }: { doc: MemoriaDoc; initialSaved: SavedValues; view: View; fetchedAt: string; source?: Source }) {
   const lang = doc.lang as Lang;
   const t = useCallback((k: TKey) => tr(lang, k), [lang]);
   const [saved, setSaved] = useState<SavedValues>(initialSaved);
@@ -96,10 +100,10 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
   );
 
   const setMany = useCallback(
-    (entries: [string, unknown][]) => {
+    (entries: [string, unknown][], slot?: string, base?: SavedValues) => {
       if (!entries.length) return;
       setSaved((s) => {
-        const next = { ...s };
+        const next = { ...(base ?? s) };
         for (const [k, v] of entries) {
           if (v === null || v === undefined) delete next[k];
           else next[k] = v;
@@ -109,12 +113,14 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
       (async () => {
         pending.current++;
         setStatus("saving");
-        const res = await saveFieldsAction(doc.year, entries);
+        const res = await saveFieldsAction(doc.year, entries, slot);
         pending.current--;
         if (!res.ok) {
           setStatus("error");
           setError(res.error ?? "");
         } else if (pending.current === 0) setStatus("saved");
+        // Empresa sin BC: se vuelve a cargar para que la cabecera y la nota 1 sean las del Excel.
+        if (res.ok && slot !== undefined) await reloadReportAction();
       })();
     },
     [doc.year],
@@ -172,14 +178,14 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
   const pendingYesNo = [...pendingByNote.values()].reduce((a, b) => a + b, 0);
 
   return (
-    <EditorCtx.Provider value={{ doc, saved, set, setMany, R, Rbc, xl, field, t, info }}>
+    <EditorCtx.Provider value={{ doc, saved, set, setMany, source, R, Rbc, xl, field, t, info }}>
       <div className="flex flex-col gap-5">
         <PageHeader
           icon={view === "b2" ? <IconBalance /> : view === "b1" ? <IconChart /> : <IconDoc />}
           title={form ? form.title : t("memoria")}
           description={
             <>
-              {t(view === "b2" ? "balancDesc" : view === "b1" ? "pigDesc" : "memoriaDesc")} <span className="font-medium text-zinc-700">{doc.company}</span> · {t("fiscalYear")} {doc.year} · {t("comparative")} {doc.year - 1}
+              {t(((view === "b2" ? "balancDesc" : view === "b1" ? "pigDesc" : "memoriaDesc") + (source.kind === "excel" ? "Xl" : "")) as TKey)} <span className="font-medium text-zinc-700">{doc.company}</span> · {t("fiscalYear")} {doc.year} · {t("comparative")} {doc.year - 1}
             </>
           }
           actions={
@@ -196,11 +202,13 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
                 </a>
                 <MailButton view={view} formNumber={form?.number ?? "805-B3"} />
               </div>
-              <RefreshButton year={doc.year} fetchedAt={fetchedAt} />
+              {source.kind === "bc" ? <RefreshButton year={doc.year} fetchedAt={fetchedAt} /> : <ExcelImport prominent />}
               <SaveStatus status={status} error={error} />
             </div>
           }
         />
+
+        <SinBcBanner />
 
         <div className="sticky top-0 z-10 -mx-1 flex flex-col gap-2 rounded-xl border border-zinc-200 bg-white/95 px-4 py-2.5 shadow-sm backdrop-blur">
           {view === "b3" && (
@@ -236,7 +244,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt }: { doc: Mem
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <Legend />
-              {view === "b3" && <ExcelImport />}
+              {view === "b3" && source.kind === "bc" && <ExcelImport />}
             </div>
             <button
               type="button"
@@ -443,7 +451,7 @@ function cellOrigin(ed: Ctx, tb: TableBlock, row: Row, col: Col): string {
   }
   const excel = ed.xl.get(cellKey(tb.id, row.key, col.key));
   if (excel !== undefined) {
-    lines.push(`${t("infoExcel")}: ${fmt(excel, col.kind)} · BC: ${fmt(ed.Rbc.num(tb.id, row.key, col.key), col.kind)}`);
+    lines.push(`${t("infoExcel")}: ${fmt(excel, col.kind)}${ed.source.kind === "bc" ? ` · BC: ${fmt(ed.Rbc.num(tb.id, row.key, col.key), col.kind)}` : ""}`);
   } else if (overridden) {
     const bc = typeof original === "number" ? original : tb.derive ? null : 0;
     lines.push(bc === null ? t("legendAdjusted") : `${t("infoAdjusted")}: ${fmt(bc, col.kind)}`);
@@ -721,7 +729,7 @@ function CountrySelect({ value, onChange }: { value: string; onChange: (code: st
 }
 
 function CellView({ tb, row, col }: { tb: TableBlock; row: Row; col: Col }) {
-  const { saved, set, R, Rbc, xl, t, info } = useEd();
+  const { saved, set, R, Rbc, xl, t, info, source } = useEd();
   const key = cellKey(tb.id, row.key, col.key);
   const [draft, setDraft] = useState<string | null>(null);
 
@@ -758,7 +766,7 @@ function CellView({ tb, row, col }: { tb: TableBlock; row: Row; col: Col }) {
       : "bg-white ring-zinc-300 dark:bg-zinc-950 dark:ring-zinc-700";
   const src = row.cells?.[col.key]?.src ?? row.src;
   const title = fromExcel
-    ? `${t("infoExcel")}: ${fmt(value, col.kind)}\nBC: ${fmt(bcValue, col.kind)}`
+    ? `${t("infoExcel")}: ${fmt(value, col.kind)}${source.kind === "bc" ? `\nBC: ${fmt(bcValue, col.kind)}` : ""}`
     : [src && `${t("origin")}: ${src}`, overridden && typeof original === "number" && `${t("computedValue")}: ${fmt(original, col.kind)}`].filter(Boolean).join("\n");
 
   return (
@@ -802,7 +810,7 @@ function CellView({ tb, row, col }: { tb: TableBlock; row: Row; col: Col }) {
       )}
       </span>
       {/* Importe del Excel distinto del de BC: el de BC queda a la vista, solo como información. */}
-      {fromExcel && Math.abs(bcValue - value) >= 0.005 && <span className="mt-0.5 pr-1.5 text-[10px] leading-none whitespace-nowrap text-zinc-500 tabular-nums">BC {fmt(bcValue, col.kind)}</span>}
+      {fromExcel && source.kind === "bc" && Math.abs(bcValue - value) >= 0.005 && <span className="mt-0.5 pr-1.5 text-[10px] leading-none whitespace-nowrap text-zinc-500 tabular-nums">BC {fmt(bcValue, col.kind)}</span>}
     </span>
   );
 }
@@ -924,24 +932,40 @@ function SectionItem({ b, s, editing, onEdit }: { b: SectionsBlock; s: SectionSt
 /* Importación de un Excel de notas                                    */
 /* ------------------------------------------------------------------ */
 
-function ExcelImport() {
-  const { doc, saved, setMany, t } = useEd();
+function ExcelImport({ prominent = false }: { prominent?: boolean }) {
+  const { doc, saved, setMany, source, t } = useEd();
+  const lang = doc.lang as Lang;
+  const excelMode = source.kind === "excel";
   const input = useRef<HTMLInputElement>(null);
-  const [file, setFile] = useState<{ name: string; sheets: XSheets } | null>(null);
+  // base: valores de la empresa en la que se importará (en una empresa sin BC puede ser otra).
+  const [file, setFile] = useState<{ name: string; sheets: XSheets; company: ExcelCompany | null; slot?: string; base: SavedValues } | null>(null);
   const [zeros, setZeros] = useState(false);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const plan = useMemo(() => (file ? planExcelImport(doc, saved, file.sheets, { zeros }) : null), [file, zeros, doc, saved]);
+  const plan = useMemo(() => (file ? planExcelImport(doc, file.base, file.sheets, { zeros, estats: excelMode }) : null), [file, zeros, doc, excelMode]);
   const info = typeof saved[EXCEL_INFO] === "string" ? (saved[EXCEL_INFO] as string) : null;
 
   async function onFile(f: File) {
     setBusy(true);
     setErr(null);
     try {
-      const sheets = readXlsx(new Uint8Array(await f.arrayBuffer()), (n) => /^nota\s+\d+$/i.test(n.trim()));
-      if (!Object.keys(sheets).length) throw new Error(t("xlNothing"));
+      const sheets = readXlsx(new Uint8Array(await f.arrayBuffer()), (n) => /^(nota\s+\d+|pig|balan[cç])$/i.test(n.trim()));
+      if (!Object.keys(sheets).some((n) => /^nota/i.test(n)) && !excelMode) throw new Error(t("xlNothing"));
+      const company = excelCompanyInfo(sheets);
+      let slot: string | undefined;
+      let base = saved;
+      if (excelMode) {
+        // Empresa sin BC: el Excel dice qué empresa es; si es otra, se importa en la suya.
+        if (!company) throw new Error(t("xlNeedCompany"));
+        slot = excelSlot(company);
+        if (slot !== source.slot) {
+          const r = await loadExcelSlotAction(doc.year, slot);
+          if (!r.ok) throw new Error(r.error ?? "Error");
+          base = r.saved ?? {};
+        }
+      }
       setZeros(false);
-      setFile({ name: f.name, sheets });
+      setFile({ name: f.name, sheets, company, slot, base });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -956,14 +980,18 @@ function ExcelImport() {
       <button
         type="button"
         disabled={busy}
-        title={t("xlImportTitle")}
+        title={t(excelMode ? "sinBcImportTitle" : "xlImportTitle")}
         onClick={() => input.current?.click()}
-        className="inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-zinc-600 ring-1 ring-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+        className={
+          prominent
+            ? btnPrimary
+            : "inline-flex items-center gap-1.5 rounded-md bg-white px-2 py-0.5 text-[11px] font-semibold text-zinc-600 ring-1 ring-zinc-300 hover:bg-zinc-50 disabled:opacity-50"
+        }
       >
-        <IconUpload width={13} height={13} />
+        <IconUpload width={prominent ? 16 : 13} height={prominent ? 16 : 13} />
         {busy ? t("xlReading") : t("xlImport")}
       </button>
-      {info && (
+      {info && !excelMode && (
         <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-800 ring-1 ring-emerald-300">
           {info}
           <button type="button" title={t("xlRemoveTitle")} className="font-semibold text-emerald-700 hover:text-red-700" onClick={() => confirm(t("xlRemoveConfirm")) && setMany(removeChanges(saved))}>
@@ -971,21 +999,46 @@ function ExcelImport() {
           </button>
         </span>
       )}
-      {err && <span className="text-[11px] text-red-700">{err}</span>}
+      {info && excelMode && <span className="text-xs text-zinc-500">{info}</span>}
+      {err && <span className="text-xs text-red-700">{err}</span>}
       {file && plan && (
         <ExcelPreview
           name={file.name}
           plan={plan}
           zeros={zeros}
           setZeros={setZeros}
+          company={excelMode ? file.company : null}
+          other={excelMode && file.slot !== source.slot && Object.keys(file.base).length > 0}
           onCancel={() => setFile(null)}
           onApply={() => {
             const when = new Date().toLocaleDateString("es-ES");
-            setMany(applyChanges(saved, plan, `${file.name} · ${when} · ${plan.cells.length}`));
+            const changes = applyChanges(file.base, plan, `${file.name} · ${when} · ${plan.cells.length}`);
+            if (excelMode && file.company) {
+              changes.push(["n1.nom", file.company.name]);
+              if (file.company.nrt) changes.push(["n1.nrt", file.company.nrt]);
+              setMany(changes, file.slot, file.base);
+            } else setMany(changes);
             setFile(null);
           }}
+          lang={lang}
+          year={doc.year}
         />
       )}
+    </div>
+  );
+}
+
+/** Aviso al abrir una empresa sin BC que todavía no tiene datos. */
+function SinBcBanner() {
+  const { t, saved, source } = useEd();
+  if (source.kind !== "excel" || typeof saved[EXCEL_INFO] === "string") return null;
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-indigo-200 bg-indigo-50 px-5 py-4 text-sm text-indigo-950 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="font-semibold">{t("sinBcTitle")}</p>
+        <p className="text-indigo-900/80">{t("sinBcText")}</p>
+      </div>
+      <ExcelImport prominent />
     </div>
   );
 }
@@ -1013,9 +1066,22 @@ function Modal({ title, onClose, children, footer }: { title: string; onClose: (
   );
 }
 
-function ExcelPreview(p: { name: string; plan: ReturnType<typeof planExcelImport>; zeros: boolean; setZeros: (v: boolean) => void; onCancel: () => void; onApply: () => void }) {
-  const { t, doc } = useEd();
-  const lang = doc.lang as Lang;
+function ExcelPreview(p: {
+  name: string;
+  plan: ReturnType<typeof planExcelImport>;
+  zeros: boolean;
+  setZeros: (v: boolean) => void;
+  onCancel: () => void;
+  onApply: () => void;
+  /** Empresa sin BC: la que trae el Excel. */
+  company: ExcelCompany | null;
+  /** La empresa del Excel ya existía y tiene datos: se importa encima de los suyos. */
+  other: boolean;
+  lang: Lang;
+  year: number;
+}) {
+  const { t } = useEd();
+  const lang = p.lang;
   const diffs = p.plan.cells.filter((c) => Math.abs(c.excel - c.bc) >= 0.005);
   const zeroCount = p.zeros ? p.plan.cells.filter((c) => c.excel === 0 && Math.abs(c.bc) >= 0.005).length : p.plan.zeros.length;
   const list = (cells: ExcelCell[], right: string) => (
@@ -1058,8 +1124,18 @@ function ExcelPreview(p: { name: string; plan: ReturnType<typeof planExcelImport
         </>
       }
     >
-      <p className="font-medium text-zinc-900">{p.plan.cells.length ? tr(lang, "xlSummary", { n: p.plan.cells.length, d: diffs.length }) : t("xlNone")}</p>
-      {diffs.length > 0 && (
+      {p.company && (
+        <div className="rounded-lg bg-zinc-50 px-3 py-2 ring-1 ring-zinc-200">
+          <p className="font-semibold text-zinc-900">
+            {p.company.name}
+            {p.company.nrt && <span className="font-normal text-zinc-500"> · NRT {p.company.nrt}</span>}
+          </p>
+          {p.other && <p className="text-xs text-zinc-600">{t("sinBcOther")}</p>}
+          {p.company.year && p.company.year !== p.year && <p className="text-xs text-amber-800">{tr(lang, "xlYearWarn", { excel: p.company.year, any: p.year })}</p>}
+        </div>
+      )}
+      <p className="font-medium text-zinc-900">{p.plan.cells.length ? (p.company ? tr(lang, "xlSummaryExcel", { n: p.plan.cells.length }) : tr(lang, "xlSummary", { n: p.plan.cells.length, d: diffs.length })) : t("xlNone")}</p>
+      {diffs.length > 0 && !p.company && (
         <section className="flex flex-col gap-1.5">
           <h3 className="font-semibold text-zinc-900">{t("xlDiffs")}</h3>
           {list(diffs, "BC")}

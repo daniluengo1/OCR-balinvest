@@ -2,6 +2,7 @@
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
+import { SIN_BC } from '@/lib/memoria/sin-bc';
 
 export type CompanyItem = {
   id: string;
@@ -87,6 +88,12 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
           : (list[0]?.name || '');
 
         let compToSelect = '';
+        if (stored === SIN_BC) {
+          // Empresa sin BC (Comptes Anuals desde Excel): se mantiene tal cual.
+          setSelectedCompanyState(SIN_BC);
+          document.cookie = `empresa_activa=${encodeURIComponent(SIN_BC)}; path=/; max-age=315360000`;
+          return;
+        }
         if (stored && list.some(c => c.name === stored)) {
           compToSelect = stored;
         } else if (defaultCompany) {
@@ -138,6 +145,12 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
     localStorage.setItem('empresa_activa', company);
     document.cookie = `empresa_activa=${encodeURIComponent(company)}; path=/; max-age=31536000`;
     document.cookie = `craze_selected_company=${encodeURIComponent(company)}; path=/; max-age=31536000`;
+
+    // Empresa sin BC: no es una empresa de Business Central, no se guarda en su configuración.
+    if (company === SIN_BC) {
+      router.refresh();
+      return;
+    }
 
     // Notificar y sincronizar inmediatamente con el backend y la base de datos
     fetch('/api/company/active', {
