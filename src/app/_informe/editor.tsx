@@ -940,7 +940,7 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
   const input = useRef<HTMLInputElement>(null);
   // base: valores de la empresa en la que se importará (en una empresa sin BC puede ser otra).
   const [file, setFile] = useState<{ name: string; sheets: XSheets; company: ExcelCompany | null; slot?: string; base: SavedValues } | null>(null);
-  const [zeros, setZeros] = useState(false);
+  const [zeros, setZeros] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const plan = useMemo(() => (file ? planExcelImport(doc, file.base, file.sheets, { zeros, estats: excelMode }) : null), [file, zeros, doc, excelMode]);
@@ -965,7 +965,7 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
           base = r.saved ?? {};
         }
       }
-      setZeros(false);
+      setZeros(true);
       setFile({ name: f.name, sheets, company, slot, base });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -1152,7 +1152,7 @@ function ExcelPreview(p: {
       )}
       {zeroCount > 0 && (
         <section className="flex flex-col gap-1.5 rounded-lg bg-amber-50 px-3 py-2 ring-1 ring-amber-200">
-          <p className="text-amber-900">{tr(lang, "xlZeros", { n: zeroCount })}</p>
+          <p className="text-amber-900">{tr(lang, p.zeros ? "xlZerosOn" : "xlZeros", { n: zeroCount })}</p>
           <label className="inline-flex items-center gap-2 text-amber-900">
             <input type="checkbox" checked={p.zeros} onChange={(e) => p.setZeros(e.target.checked)} />
             {t("xlZerosInclude")}

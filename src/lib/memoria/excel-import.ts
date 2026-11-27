@@ -272,8 +272,14 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
       return typeof v === "string" ? v : r.label;
     };
     const existing = rowsOf(t, base).filter((r) => !isTotal(t, r));
-    const xls = nums.filter((xr) => !/^total/.test(norm(xr[lab])));
-    const totals = nums.filter((xr) => /^total/.test(norm(xr[lab])));
+    let xls = nums.filter((xr) => !/^total/.test(norm(xr[lab])));
+    let totals = nums.filter((xr) => /^total/.test(norm(xr[lab])));
+    if (!xls.length) {
+      // Solo trae la fila «Total» (p. ej. 7.2.1, donde el título hace de fila): si la tabla tiene
+      // una sola fila, ese total es su importe; si no, no se toca nada.
+      if (totals.length !== 1 || existing.length !== 1) return;
+      [xls, totals] = [totals, []];
+    }
     const assigned = new Map<XRow, Row>();
     const used = new Set<string>();
     for (const xr of xls) {
@@ -308,7 +314,7 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
         assigned.set(xr, r);
       }
       const label = typeof xr[lab] === "string" ? String(xr[lab]).trim() : "";
-      if (label && label !== shown(r)) labels.set(r.key, label);
+      if (label && !/^total/.test(norm(label)) && label !== shown(r)) labels.set(r.key, label);
     }
     if (added.length !== before.length) plan.extra.push([rowsKey, added]);
     for (const [rk, label] of labels) plan.extra.push([`${t.id}.${rk}.__label`, label]);
