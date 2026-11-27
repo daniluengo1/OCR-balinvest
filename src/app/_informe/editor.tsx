@@ -2,6 +2,7 @@
 
 import Image from "next/image";
 import { useRouter } from "next/navigation";
+import { createPortal } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { countryCode, countryOptions } from "@/lib/countries";
 import { t as tr, type Lang, type TKey } from "@/lib/i18n";
@@ -1048,9 +1049,16 @@ function Modal({ title, onClose, children, footer }: { title: string; onClose: (
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    // Mientras está abierta, la página de detrás no se desplaza.
+    const overflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.body.style.overflow = overflow;
+    };
   }, [onClose]);
-  return (
+  // Se pinta directamente en <body>: dentro de la barra fija (con desenfoque) «fixed» se fijaría a la barra y no a la pantalla.
+  return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div role="dialog" aria-modal="true" aria-label={title} className="flex max-h-[min(90vh,52rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white font-sans shadow-2xl">
         <div className="flex items-center justify-between gap-4 border-b border-zinc-200 px-5 py-3">
@@ -1062,7 +1070,8 @@ function Modal({ title, onClose, children, footer }: { title: string; onClose: (
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-5 py-4 text-sm text-zinc-700">{children}</div>
         <div className="flex flex-wrap items-center justify-end gap-2 border-t border-zinc-200 bg-zinc-50 px-5 py-3">{footer}</div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 
