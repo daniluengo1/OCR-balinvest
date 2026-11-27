@@ -24,6 +24,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
+import { MailSettingsCard } from '@/app/_informe/mail-settings';
 
 export default function SettingsPage() {
   const { companies: ctxCompanies, refreshCompanies } = useCompany();
@@ -1441,6 +1442,9 @@ export default function SettingsPage() {
           </div>
         )}
       </div>
+
+      {/* Correo desde el que se envían los comptes anuals */}
+      <MailSettingsCard lang="es" />
     </div>
   );
 }

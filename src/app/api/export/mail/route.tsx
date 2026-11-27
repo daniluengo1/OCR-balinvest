@@ -1,6 +1,6 @@
 import { renderToBuffer } from "@react-pdf/renderer";
 import { getLang } from "@/lib/lang-server";
-import { mailConfig, parseAddresses, sendMail, type Attachment } from "@/lib/mail";
+import { getMailSettings, parseAddresses, sendMail, type Attachment } from "@/lib/mail";
 import { MemoriaPdf, type PdfPart } from "@/lib/memoria/pdf";
 import { fileName, loadReport } from "../load";
 
@@ -8,8 +8,8 @@ export const maxDuration = 60;
 
 /** GET /api/export/mail → ¿está configurado el envío? (y desde qué dirección se envía). */
 export async function GET() {
-  const c = mailConfig();
-  return Response.json({ configured: Boolean(c), from: c?.from ?? "" });
+  const c = (await getMailSettings())?.settings;
+  return Response.json({ configured: Boolean(c), from: c ? (c.fromName ? `${c.fromName} <${c.fromAddress}>` : c.fromAddress) : "" });
 }
 
 type Body = { any?: unknown; view?: unknown; attach?: unknown; to?: unknown; cc?: unknown; subject?: unknown; body?: unknown };
@@ -19,7 +19,8 @@ type Body = { any?: unknown; view?: unknown; attach?: unknown; to?: unknown; cc?
  * attach: "this" = el informe que se está viendo (view), "all" = B1+B2+B3 en un PDF, "sep" = tres PDF.
  */
 export async function POST(req: Request) {
-  if (!mailConfig()) return Response.json({ ok: false, error: "L'enviament de correu no està configurat" }, { status: 400 });
+  const mail = (await getMailSettings())?.settings;
+  if (!mail) return Response.json({ ok: false, error: "L'enviament de correu no està configurat" }, { status: 400 });
   let b: Body;
   try {
     b = (await req.json()) as Body;
@@ -47,7 +48,7 @@ export async function POST(req: Request) {
       const prefix = parts.length === 3 ? "CCAA" : `805${parts[0].toUpperCase()}`;
       attachments.push({ filename: fileName(prefix, year, doc.company, "pdf"), content });
     }
-    await sendMail({ to, cc, subject, text, attachments });
+    await sendMail({ to, cc, subject, text, attachments }, mail);
     return Response.json({ ok: true, to, files: attachments.map((a) => a.filename) });
   } catch (err) {
     console.error("[export/mail]", err);
