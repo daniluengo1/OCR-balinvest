@@ -1165,6 +1165,9 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      {/* Correo desde el que se envían los comptes anuals */}
+      <MailSettingsCard lang="es" className="max-w-none" />
+
       {/* Régimen Fiscal por Empresa (España / Andorra) */}
       <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-5">
         <div className="flex items-start justify-between border-b border-gray-100 pb-4">
@@ -1443,8 +1446,6 @@ export default function SettingsPage() {
         )}
       </div>
 
-      {/* Correo desde el que se envían los comptes anuals */}
-      <MailSettingsCard lang="es" />
     </div>
   );
 }

@@ -29,7 +29,7 @@ const toForm = (v: View | null): Form =>
     ? { ...empty, provider: v.provider, fromAddress: v.fromAddress, fromName: v.fromName ?? "", replyTo: v.replyTo ?? "", bcc: v.bcc ?? "", tenantId: v.tenantId ?? "", clientId: v.clientId ?? "", smtpHost: v.smtpHost ?? "", smtpPort: String(v.smtpPort ?? 587), smtpUser: v.smtpUser ?? "" }
     : empty;
 
-export function MailSettingsCard({ lang }: { lang: Lang }) {
+export function MailSettingsCard({ lang, className = "max-w-2xl" }: { lang: Lang; className?: string }) {
   const t = (k: TKey, vars?: Record<string, string | number>) => tr(lang, k, vars);
   const [loaded, setLoaded] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -86,7 +86,7 @@ export function MailSettingsCard({ lang }: { lang: Lang }) {
   const from = view ? (view.fromName ? `${view.fromName} <${view.fromAddress}>` : view.fromAddress) : "";
 
   return (
-    <section className="flex w-full max-w-2xl flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm">
+    <section className={`flex w-full flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm ${className}`}>
       <div>
         <h2 className="text-base font-semibold text-zinc-900">{t("mcTitle")}</h2>
         <p className="mt-0.5 text-sm text-zinc-500">{t("mcDesc")}</p>
