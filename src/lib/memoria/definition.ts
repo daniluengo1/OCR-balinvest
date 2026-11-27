@@ -623,6 +623,9 @@ function nota9(c: Ctx): Note {
         { key: "cur", label: k("Productes en curs", "Productos en curso"), acc: ["393"] },
         { key: "aca", label: k("Productes acabats", "Productos terminados"), acc: ["395"] },
         { key: "alt", label: k("Altres", "Otros"), acc: ["392", "394", "396"] },
+        // Sin cuenta propia en el plan: se rellena a mano o desde el Excel. El formulario 805-B3 de
+        // e-tràmits no tiene esta línea en el 9.2 (solo en el 9.1).
+        { key: "bes", label: k("Bestretes de proveïdors", "Anticipos a proveedores") },
       ]),
       { t: "textarea", id: "n9.successos", num: "9.3.", label: k("Successos i circumstàncies que han dut al reconeixement d’aquestes pèrdues o reversions per deteriorament:", "Sucesos y circunstancias que han llevado al reconocimiento de estas pérdidas o reversiones por deterioro:") },
       { t: "yesno", id: "n9.percglobal", num: "9.4.", label: k("L’empresa ha registrat pèrdues per deteriorament basades en un percentatge global.", "La empresa ha registrado pérdidas por deterioro basadas en un porcentaje global."), detail: { id: "n9.percglobal.obs", label: IF_YES(c) } },
@@ -713,7 +716,8 @@ function nota12(c: Ctx): Note {
     title: c.t("Ingressos i despeses", "Ingresos y gastos"),
     blocks: [
       { t: "h", text: c.t("12.1. Ingressos d'explotació", "12.1. Ingresos de explotación") },
-      yearTable(c, "n12.categoria", c.t("12.1.1. Ingressos d’explotació per categoria d’activitats", "12.1.1. Ingresos de explotación por categoría de actividades"), ingRows),
+      // Lista: las categorías cambian según la empresa (se pueden renombrar, añadir o importar del Excel).
+      { ...yearTable(c, "n12.categoria", c.t("12.1.1. Ingressos d’explotació per categoria d’activitats", "12.1.1. Ingresos de explotación por categoría de actividades"), ingRows), addRows: true, totalRow: "total" },
       {
         t: "table", id: "n12.geo", title: c.t("12.1.2. Ingressos d’explotació per mercats geogràfics", "12.1.2. Ingresos de explotación por mercados geográficos"), cols: yearCols(c),
         rows: [

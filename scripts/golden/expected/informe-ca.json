@@ -8183,6 +8183,14 @@
        }
       },
       {
+       "key": "bes",
+       "label": "Bestretes de proveïdors",
+       "values": {
+        "n": 0,
+        "n1": 0
+       }
+      },
+      {
        "key": "total",
        "label": "Total",
        "style": "total",

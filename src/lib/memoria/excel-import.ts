@@ -12,12 +12,14 @@
  * se comparan para avisar si no cuadran.
  */
 import { cellKey, isComputed, makeResolver, rowsOf } from "./resolve";
-import type { MemoriaDoc, Row, SavedValues, TableBlock } from "./types";
+import type { Col, MemoriaDoc, Row, SavedValues, TableBlock } from "./types";
 import type { XRow, XSheets } from "./xlsx-read";
 
 /** Claves donde se guarda la importación (junto a los valores manuales). */
 export const EXCEL_INFO = "excel.info"; // «fitxer · data · n valors»
 export const EXCEL_VALS = "excel.vals"; // ["n6.brut.n.alt.ini=1234.5", …]
+/** Nombres de fila y filas añadidas por la importación (para poder quitarlos): ["label:n12.categoria.a700", "row:n12.categoria:xl1"]. */
+export const EXCEL_EXTRA = "excel.extra";
 
 export type ExcelCell = { key: string; table: string; title: string; row: string; col: string; excel: number; bc: number };
 export type ExcelPlan = {
@@ -34,6 +36,8 @@ export type ExcelPlan = {
   missingSections: string[];
   /** Filas con importes que no se han podido emparejar. */
   missingRows: string[];
+  /** Otros valores a guardar en las tablas lista: nombres de fila y filas añadidas ([clave, valor]). */
+  extra: [string, unknown][];
 };
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
@@ -132,7 +136,7 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
     const m = t.title?.trim().match(/^(\d+(?:\.\d+)+)\.?\s/);
     if (m && !t.id.startsWith("b")) byNum.set(m[1], t);
   }
-  const plan: ExcelPlan = { cells: [], zeros: [], totals: [], missingSections: [], missingRows: [] };
+  const plan: ExcelPlan = { cells: [], zeros: [], totals: [], missingSections: [], missingRows: [], extra: [] };
   const excelTotals: ExcelCell[] = [];
 
   for (const [sheet, rows] of Object.entries(sheets)) {
@@ -159,7 +163,6 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
         if (sec.num.split(".").length > 2 && sec.rows.some(hasNumbers)) plan.missingSections.push(`${sheet} · ${sec.num}`);
         continue;
       }
-      if (t.addRows) continue; // listas con filas añadidas a mano: no se importan
       importRows(t, sec.rows, sec.labelCol, sec.labelCol + 1, `${sheet} · ${sec.num}`);
     }
   }
@@ -185,6 +188,7 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
     // En el Balanç y la PiG solo cuentan las filas con texto (fuera hay comprobaciones sueltas).
     const nums = xRows.filter((r) => hasNumbers(r) && (!requireLabel || (typeof r[lab] === "string" && norm(r[lab]) !== "")));
     if (!nums.length) return;
+    if (t.addRows) return importList(t, nums, labelCol, firstCol);
     const tRows = rowsOf(t, base);
     const used = new Set<string>();
     // Emparejamiento en tres pasadas, para que una errata no se quede la fila de otro texto:
@@ -255,8 +259,94 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
       else plan.zeros.push(...cells.filter((c) => Math.abs(c.bc) >= 0.005));
     }
   }
+  /**
+   * Tablas lista (categorías, participadas, diferencias…): las filas y sus nombres cambian según la
+   * empresa, así que manda el Excel. Primero se emparejan los nombres iguales; el resto, por orden,
+   * sobre las filas que quedan (que toman el nombre del Excel) y, si faltan, se añaden filas. Las
+   * filas de la app que el Excel ya no trae quedan a 0.
+   */
+  function importList(t: TableBlock, nums: XRow[], labelCol: number, firstCol: number) {
+    const lab = colAt(labelCol);
+    const shown = (r: Row) => {
+      const v = base[`${t.id}.${r.key}.__label`];
+      return typeof v === "string" ? v : r.label;
+    };
+    const existing = rowsOf(t, base).filter((r) => !isTotal(t, r));
+    const xls = nums.filter((xr) => !/^total/.test(norm(xr[lab])));
+    const totals = nums.filter((xr) => /^total/.test(norm(xr[lab])));
+    const assigned = new Map<XRow, Row>();
+    const used = new Set<string>();
+    for (const xr of xls) {
+      const n = norm(xr[lab]);
+      const r = n ? existing.find((e) => !used.has(e.key) && norm(shown(e)) === n) : undefined;
+      if (r) {
+        assigned.set(xr, r);
+        used.add(r.key);
+      }
+    }
+    const free = existing.filter((e) => !used.has(e.key));
+    const rowsKey = `${t.id}.__rows`;
+    const before = Array.isArray(base[rowsKey]) ? (base[rowsKey] as string[]) : [];
+    const added = [...before];
+    let n = 0;
+    const newKey = () => {
+      let k: string;
+      do k = `xl${++n}`;
+      while (added.includes(k) || t.rows.some((r) => r.key === k));
+      return k;
+    };
+    const labels = new Map<string, string>();
+    for (const xr of xls) {
+      let r = assigned.get(xr);
+      if (!r) {
+        r = free.shift();
+        if (!r) {
+          const key = newKey();
+          added.push(key);
+          r = { key, label: "", labelInput: true, manual: true };
+        }
+        assigned.set(xr, r);
+      }
+      const label = typeof xr[lab] === "string" ? String(xr[lab]).trim() : "";
+      if (label && label !== shown(r)) labels.set(r.key, label);
+    }
+    if (added.length !== before.length) plan.extra.push([rowsKey, added]);
+    for (const [rk, label] of labels) plan.extra.push([`${t.id}.${rk}.__label`, label]);
+
+    const byCol = new Map<string, ExcelCell[]>();
+    const push = (r: Row, c: Col, excel: number) => {
+      const cell: ExcelCell = { key: cellKey(t.id, r.key, c.key), table: t.id, title: t.title ?? t.id, row: labels.get(r.key) ?? shown(r), col: c.label, excel, bc: R.num(t.id, r.key, c.key) };
+      (byCol.get(c.key) ?? byCol.set(c.key, []).get(c.key)!).push(cell);
+    };
+    const numCols = t.cols.filter((c) => c.kind !== "text" && c.kind !== "country" && !c.sumOf);
+    for (const [xr, r] of assigned) {
+      const first = typeof xr[lab] === "number" ? labelCol : firstCol;
+      t.cols.forEach((c, i) => {
+        if (!numCols.includes(c)) return;
+        const raw = xr[colAt(first + i)];
+        if (typeof raw !== "number") return;
+        const pct = c.kind === "pct" || /%/.test(r.label);
+        push(r, c, r2(pct && Math.abs(raw) <= 1 && raw !== 0 ? raw * 100 : raw));
+      });
+    }
+    for (const r of free) for (const c of numCols) push(r, c, 0);
+    for (const cells of byCol.values()) {
+      const empty = cells.every((c) => c.excel === 0);
+      if (!empty || opts.zeros) plan.cells.push(...cells);
+      else plan.zeros.push(...cells.filter((c) => Math.abs(c.bc) >= 0.005));
+    }
+    // Fila «Total» del Excel: solo para comparar con el total que calcule la app.
+    const tr = t.totalRow ? t.rows.find((r) => r.key === t.totalRow) : undefined;
+    if (tr)
+      for (const xr of totals)
+        t.cols.forEach((c, i) => {
+          const raw = xr[colAt(firstCol + i)];
+          if (typeof raw === "number" && numCols.includes(c)) excelTotals.push({ key: cellKey(t.id, tr.key, c.key), table: t.id, title: t.title ?? t.id, row: tr.label, col: c.label, excel: r2(raw), bc: 0 });
+        });
+  }
+
   // Totales: se comparan con lo que calculará la app una vez aplicada la importación.
-  const after = makeResolver(doc, { ...base, ...Object.fromEntries(plan.cells.map((c) => [c.key, c.excel])) });
+  const after = makeResolver(doc, { ...base, ...Object.fromEntries(plan.extra), ...Object.fromEntries(plan.cells.map((c) => [c.key, c.excel])) });
   for (const c of excelTotals) {
     const [tid, rk, ck] = [c.table, c.key.slice(c.table.length + 1, c.key.lastIndexOf(".")), c.key.slice(c.key.lastIndexOf(".") + 1)];
     const app = after.num(tid, rk, ck);
@@ -289,6 +379,18 @@ export function applyChanges(saved: SavedValues, plan: ExcelPlan, info: string):
   const now = new Set(plan.cells.map((c) => c.key));
   for (const [k, v] of excelEntries(saved)) if (!now.has(k) && saved[k] === v) out.set(k, null);
   for (const c of plan.cells) out.set(c.key, c.excel);
+  // Nombres de fila y filas añadidas en las tablas lista.
+  const extra: string[] = Array.isArray(saved[EXCEL_EXTRA]) ? [...(saved[EXCEL_EXTRA] as string[])] : [];
+  for (const [k, v] of plan.extra) {
+    out.set(k, v);
+    if (k.endsWith(".__label")) extra.push(`label:${k.slice(0, -".__label".length)}`);
+    else if (k.endsWith(".__rows") && Array.isArray(v)) {
+      const tid = k.slice(0, -".__rows".length);
+      const prev = Array.isArray(saved[k]) ? (saved[k] as string[]) : [];
+      for (const rk of v as string[]) if (!prev.includes(rk)) extra.push(`row:${tid}:${rk}`);
+    }
+  }
+  if (extra.length) out.set(EXCEL_EXTRA, [...new Set(extra)]);
   out.set(EXCEL_VALS, plan.cells.map((c) => `${c.key}=${c.excel}`));
   out.set(EXCEL_INFO, info);
   return [...out];
@@ -297,6 +399,18 @@ export function applyChanges(saved: SavedValues, plan: ExcelPlan, info: string):
 /** Cambios para deshacer la importación: vuelve al valor de BC las celdas que aún tienen el importe del Excel. */
 export function removeChanges(saved: SavedValues): [string, unknown][] {
   const out: [string, unknown][] = excelEntries(saved).flatMap(([k, v]) => (saved[k] === v ? [[k, null] as [string, unknown]] : []));
-  out.push([EXCEL_VALS, null], [EXCEL_INFO, null]);
+  // Nombres de fila puestos por el Excel y filas que añadió.
+  const rows = new Map<string, string[]>();
+  for (const e of Array.isArray(saved[EXCEL_EXTRA]) ? (saved[EXCEL_EXTRA] as string[]) : []) {
+    if (e.startsWith("label:")) out.push([`${e.slice(6)}.__label`, null]);
+    else if (e.startsWith("row:")) {
+      const [, tid, rk] = e.split(":");
+      const k = `${tid}.__rows`;
+      const list = rows.get(k) ?? (Array.isArray(saved[k]) ? [...(saved[k] as string[])] : []);
+      rows.set(k, list.filter((x) => x !== rk));
+    }
+  }
+  for (const [k, list] of rows) out.push([k, list.length ? list : null]);
+  out.push([EXCEL_VALS, null], [EXCEL_INFO, null], [EXCEL_EXTRA, null]);
   return out;
 }

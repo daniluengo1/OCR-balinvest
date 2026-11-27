@@ -151,13 +151,16 @@ export function fixtureSaved(doc: MemoriaDoc): SavedValues {
         if (b.detail) s[b.detail.id] = `Detall ${b.detail.id}`;
         if (b.amount) s[b.amount.id] = 1000 + i;
       } else if (b.t === "table") {
-        if (b.addRows) {
+        // Tablas que pasaron a ser lista o filas añadidas después de crear esta empresa ficticia: se
+        // dejan sin valores para no desplazar los del resto (y comprobar que no cambia nada más).
+        const later = (rk: string) => (b.id === "n9.correccions" && rk === "bes") || (b.id === "n12.categoria" && /^m\d$/.test(rk));
+        if (b.addRows && b.id !== "n12.categoria") {
           s[`${b.id}.__rows`] = ["m1", "m2"];
           s[`${b.id}.m1.__label`] = "Fila afegida 1";
           s[`${b.id}.m2.__label`] = "Fila afegida 2";
         }
         for (const r of rowsOf(b, s)) {
-          if (r.style === "header" || r.sumOf || r.formula || r.key === b.totalRow) continue;
+          if (r.style === "header" || r.sumOf || r.formula || r.key === b.totalRow || later(r.key)) continue;
           if (r.labelInput && !s[`${b.id}.${r.key}.__label`]) s[`${b.id}.${r.key}.__label`] = `Etiqueta ${r.key}`;
           for (const c of b.cols) {
             if (c.sumOf) continue;

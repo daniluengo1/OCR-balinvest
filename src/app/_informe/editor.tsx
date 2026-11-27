@@ -674,7 +674,7 @@ function RowView({ tb, row, hasNotes, onRemove }: { tb: TableBlock; row: Row; ha
             onChange={(e) => set(`${tb.id}.${row.key}.__label`, e.target.value, true)}
           />
         ) : (
-          row.label
+          rowName(saved, tb, row)
         )}
       </td>
       {hasNotes && <td className="px-1 text-center text-xs text-zinc-500">{row.note}</td>}
