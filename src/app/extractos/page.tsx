@@ -1,0 +1,647 @@
+'use client';
+
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  BookCheck,
+  Brain,
+  CheckCircle2,
+  FileSpreadsheet,
+  Landmark,
+  Loader2,
+  RefreshCw,
+  Send,
+  Upload,
+  XCircle,
+} from 'lucide-react';
+import { useCompany } from '@/contexts/CompanyContext';
+import { SIN_BC } from '@/lib/memoria/sin-bc';
+import { CounterpartPicker, TYPE_LABEL, type CounterType, type PickerOptions } from '@/components/CounterpartPicker';
+import type { AnalyzedMovement, Suggestion } from '@/lib/bank/engine';
+
+type BankAccount = { number: string; name: string; iban: string; currencyCode: string };
+type Journal = { id: string; code: string; name: string };
+
+type Analysis = {
+  company: string;
+  bank: BankAccount;
+  iban?: string;
+  period: { from: string; to: string };
+  files: Array<{ name: string; rows: number; error?: string }>;
+  duplicatesRemoved: number;
+  warnings: string[];
+  counts: { total: number; registrado: number; en_diario: number; pendiente: number };
+  learning: {
+    historyCount: number;
+    withCounter: number;
+    from: string;
+    fetchedAt: string;
+    rules: number;
+    rulesConfirmed: number;
+    pairs: number;
+    openDocs: number;
+    vendors: number;
+    customers: number;
+  };
+  movements: AnalyzedMovement[];
+  bcOnly: Array<{ entryNo: number; date: string; documentNo: string; description: string; amount: number }>;
+  options: PickerOptions;
+};
+
+type Draft = {
+  selected: boolean;
+  type: CounterType;
+  no: string;
+  description: string;
+  documentNo: string;
+  appliesTo?: { documentType: string; documentNo: string };
+  sent?: { lineNumber?: number; warning?: string };
+  error?: string;
+};
+
+type Filter = 'pendiente' | 'registrado' | 'en_diario' | 'todos';
+
+const eur = (n: number) => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fdate = (d?: string) => (d ? d.split('-').reverse().join('/') : '');
+const docNoFor = (bankNo: string, date: string) => `${bankNo}-${date.slice(2).replace(/-/g, '')}`.slice(0, 20);
+
+const CONF_STYLE: Record<Suggestion['confidence'], string> = {
+  alta: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+  media: 'bg-amber-50 text-amber-700 border-amber-200',
+  baja: 'bg-gray-100 text-gray-600 border-gray-200',
+};
+
+function draftFrom(m: AnalyzedMovement, bankNo: string): Draft {
+  const s = m.suggestion;
+  const type = (s?.counter.type as CounterType) || (m.amount < 0 ? 'Vendor' : 'Customer');
+  return {
+    selected: Boolean(s && s.confidence !== 'baja'),
+    type,
+    no: s?.counter.no || '',
+    description: (s?.description || m.description).slice(0, 100),
+    documentNo: docNoFor(bankNo, m.date),
+    appliesTo: s?.appliesTo,
+  };
+}
+
+export default function ExtractosPage() {
+  const { selectedCompany } = useCompany();
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [setupLoading, setSetupLoading] = useState(false);
+  const [setupError, setSetupError] = useState('');
+  const [banks, setBanks] = useState<BankAccount[]>([]);
+  const [journals, setJournals] = useState<Journal[]>([]);
+  const [bankNo, setBankNo] = useState('');
+  const [journalId, setJournalId] = useState('');
+  const [files, setFiles] = useState<File[]>([]);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [error, setError] = useState('');
+  const [data, setData] = useState<Analysis | null>(null);
+  const [drafts, setDrafts] = useState<Record<string, Draft>>({});
+  const [filter, setFilter] = useState<Filter>('pendiente');
+  const [sending, setSending] = useState(false);
+  const [sendMsg, setSendMsg] = useState('');
+  const [dragOver, setDragOver] = useState(false);
+
+  const noBc = !selectedCompany || selectedCompany === SIN_BC;
+
+  // Cuentas bancarias y diarios de la empresa activa
+  useEffect(() => {
+    setBanks([]);
+    setJournals([]);
+    setBankNo('');
+    setData(null);
+    setFiles([]);
+    setSetupError('');
+    if (noBc) return;
+    let alive = true;
+    setSetupLoading(true);
+    fetch(`/api/bank/setup?company=${encodeURIComponent(selectedCompany)}`)
+      .then((r) => r.json())
+      .then((j) => {
+        if (!alive) return;
+        if (j.error) throw new Error(j.error);
+        setBanks(j.bankAccounts || []);
+        setJournals(j.journals || []);
+        setJournalId(j.defaultJournalId || '');
+        if ((j.bankAccounts || []).length === 1) setBankNo(j.bankAccounts[0].number);
+      })
+      .catch((e) => alive && setSetupError(e.message || 'No se pudo conectar con BC'))
+      .finally(() => alive && setSetupLoading(false));
+    return () => {
+      alive = false;
+    };
+  }, [selectedCompany, noBc]);
+
+  const analyze = async (list: File[], refresh = false) => {
+    if (!bankNo || !list.length) return;
+    setAnalyzing(true);
+    setError('');
+    setSendMsg('');
+    try {
+      const fd = new FormData();
+      fd.append('company', selectedCompany);
+      fd.append('bankNo', bankNo);
+      fd.append('journalId', journalId);
+      if (refresh) fd.append('refresh', 'true');
+      for (const f of list) fd.append('files', f);
+      const res = await fetch('/api/bank/analyze', { method: 'POST', body: fd });
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error || 'Error analizando el extracto');
+      const a = j as Analysis;
+      setData(a);
+      const d: Record<string, Draft> = {};
+      for (const m of a.movements) if (m.status === 'pendiente') d[m.id] = draftFrom(m, bankNo);
+      setDrafts(d);
+      setFilter(a.counts.pendiente ? 'pendiente' : 'todos');
+    } catch (e: any) {
+      setError(e.message);
+      setData(null);
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const onFiles = (fl: FileList | File[] | null) => {
+    const list = Array.from(fl || []).filter((f) => /\.(xlsx?|csv|txt|n43|c43|q43|aeb)$/i.test(f.name));
+    if (!list.length) {
+      setError('Sube ficheros Excel (.xls, .xlsx), CSV o Norma 43.');
+      return;
+    }
+    setFiles(list);
+    analyze(list);
+  };
+
+  const shown = useMemo(() => {
+    if (!data) return [];
+    return filter === 'todos' ? data.movements : data.movements.filter((m) => m.status === filter);
+  }, [data, filter]);
+
+  const toSend = useMemo(
+    () => (data ? data.movements.filter((m) => m.status === 'pendiente' && drafts[m.id]?.selected && !drafts[m.id]?.sent) : []),
+    [data, drafts]
+  );
+  const missing = toSend.filter((m) => !drafts[m.id].no || !drafts[m.id].documentNo);
+
+  const patch = (id: string, p: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...p } }));
+
+  const send = async () => {
+    if (!data || !toSend.length || missing.length) return;
+    const journal = journals.find((j) => j.id === journalId);
+    if (!confirm(`Se crearán ${toSend.length} línea(s) en el diario ${journal?.code || ''} de ${data.company}, sin registrar. ¿Continuar?`)) return;
+    setSending(true);
+    setSendMsg('');
+    try {
+      const lines = toSend.map((m) => {
+        const d = drafts[m.id];
+        return {
+          movementId: m.id,
+          bankText: m.description,
+          date: m.date,
+          documentNo: d.documentNo,
+          description: d.description,
+          bankAmount: m.amount,
+          counter: { type: d.type, no: d.no },
+          appliesTo: d.appliesTo,
+        };
+      });
+      const res = await fetch('/api/bank/send', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company: selectedCompany, bankNo, journalId, lines }),
+      });
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error || 'Error enviando');
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const r of j.results as Array<{ movementId: string; ok: boolean; lineNumber?: number; error?: string; warning?: string }>) {
+          next[r.movementId] = r.ok
+            ? { ...next[r.movementId], sent: { lineNumber: r.lineNumber, warning: r.warning }, error: undefined, selected: false }
+            : { ...next[r.movementId], error: r.error };
+        }
+        return next;
+      });
+      setSendMsg(
+        j.failed
+          ? `${j.ok} línea(s) creadas y ${j.failed} con error (revisa las marcadas en rojo).`
+          : `${j.ok} línea(s) creadas en el diario ${journal?.code || ''}. Revísalas y regístralas en Business Central.`
+      );
+    } catch (e: any) {
+      setSendMsg(e.message);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const selectedBank = banks.find((b) => b.number === bankNo);
+
+  return (
+    <div className="p-6 max-w-[1400px] mx-auto space-y-5">
+      <header>
+        <h1 className="text-2xl font-bold text-gray-900 flex items-center gap-2">
+          <FileSpreadsheet className="text-indigo-600" size={24} /> Extractos bancarios
+        </h1>
+        <p className="text-sm text-gray-500 mt-1">
+          Importa el extracto del banco: la app detecta lo que ya está en Business Central y sugiere, aprendiendo de cómo se registran los
+          movimientos, las líneas que faltan en el General Journal.
+        </p>
+      </header>
+
+      {noBc ? (
+        <div className="bg-amber-50 border border-amber-200 text-amber-800 rounded-xl p-4 text-sm">Elige una empresa de Business Central en el menú de la izquierda.</div>
+      ) : (
+        <section className="bg-white border border-gray-200 rounded-xl shadow-sm p-5 space-y-4">
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <h2 className="font-semibold text-gray-800 flex items-center gap-2">
+              <span className="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs flex items-center justify-center">1</span>
+              Cuenta bancaria
+            </h2>
+            {journals.length > 0 && (
+              <label className="text-xs text-gray-600 flex items-center gap-2">
+                Diario de destino
+                <select value={journalId} onChange={(e) => setJournalId(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1 text-xs bg-white">
+                  {journals.map((j) => (
+                    <option key={j.id} value={j.id}>
+                      {j.code} · {j.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
+          </div>
+
+          {setupLoading ? (
+            <div className="flex items-center gap-2 text-sm text-gray-500">
+              <Loader2 size={16} className="animate-spin" /> Cargando cuentas bancarias de BC…
+            </div>
+          ) : setupError ? (
+            <div className="text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">{setupError}</div>
+          ) : banks.length === 0 ? (
+            <div className="text-sm text-gray-500">Esta empresa no tiene cuentas bancarias en BC.</div>
+          ) : (
+            <div className="grid gap-2 grid-cols-[repeat(auto-fill,minmax(220px,1fr))]">
+              {banks.map((b) => (
+                <button
+                  key={b.number}
+                  type="button"
+                  onClick={() => {
+                    setBankNo(b.number);
+                    setData(null);
+                    setFiles([]);
+                  }}
+                  className={`text-left border rounded-lg p-3 transition-all ${
+                    bankNo === b.number ? 'border-indigo-500 bg-indigo-50 ring-2 ring-indigo-500/20' : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <Landmark size={16} className={bankNo === b.number ? 'text-indigo-600' : 'text-gray-400'} />
+                    <span className="font-mono text-xs font-bold">{b.number}</span>
+                    <span className="text-sm font-medium truncate">{b.name}</span>
+                  </div>
+                  <div className="text-[11px] text-gray-500 font-mono mt-1 truncate">{b.iban || 'Sin IBAN'}</div>
+                </button>
+              ))}
+            </div>
+          )}
+
+          <div className="pt-1">
+            <h2 className="font-semibold text-gray-800 flex items-center gap-2 mb-3">
+              <span className="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs flex items-center justify-center">2</span>
+              Importar extracto
+            </h2>
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                if (bankNo) setDragOver(true);
+              }}
+              onDragLeave={() => setDragOver(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOver(false);
+                if (bankNo) onFiles(e.dataTransfer.files);
+              }}
+              className={`border-2 border-dashed rounded-xl p-5 flex items-center gap-4 flex-wrap ${
+                !bankNo ? 'border-gray-200 bg-gray-50 opacity-70' : dragOver ? 'border-indigo-500 bg-indigo-50' : 'border-gray-300'
+              }`}
+            >
+              <button
+                type="button"
+                disabled={!bankNo || analyzing}
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex items-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white text-sm font-semibold px-4 py-2 rounded-lg"
+              >
+                {analyzing ? <Loader2 size={16} className="animate-spin" /> : <Upload size={16} />}
+                {analyzing ? 'Analizando…' : 'Importar Excel / CSV'}
+              </button>
+              <div className="text-xs text-gray-500">
+                {!bankNo
+                  ? 'Selecciona primero la cuenta bancaria.'
+                  : files.length
+                    ? `${files.map((f) => f.name).join(', ')}`
+                    : `Puedes subir varios ficheros de ${selectedBank?.name || 'la cuenta'} a la vez (aunque se solapen). También puedes arrastrarlos aquí.`}
+              </div>
+              {data && files.length > 0 && (
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  onClick={() => analyze(files, true)}
+                  className="ml-auto inline-flex items-center gap-1.5 text-xs text-indigo-700 hover:text-indigo-900 font-medium"
+                  title="Vuelve a leer de BC el histórico y los movimientos (por ejemplo, después de registrar el diario)"
+                >
+                  <RefreshCw size={13} /> Volver a leer de BC
+                </button>
+              )}
+              <input
+                ref={fileRef}
+                type="file"
+                multiple
+                accept=".xls,.xlsx,.csv,.txt,.n43,.c43,.q43,.aeb"
+                className="hidden"
+                onChange={(e) => {
+                  onFiles(e.target.files);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+            {error && <div className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">{error}</div>}
+          </div>
+        </section>
+      )}
+
+      {data && (
+        <>
+          <section className="grid gap-3 grid-cols-2 md:grid-cols-4">
+            <Tile label="Movimientos en el extracto" value={data.counts.total} sub={`${fdate(data.period.from)} – ${fdate(data.period.to)}`} />
+            <Tile label="Ya registrados en BC" value={data.counts.registrado} tone="emerald" sub="se ignoran" />
+            <Tile label="Ya en el diario" value={data.counts.en_diario} tone="sky" sub="pendientes de registrar en BC" />
+            <Tile
+              label="Por registrar"
+              value={data.counts.pendiente}
+              tone="amber"
+              sub={`${data.movements.filter((m) => m.status === 'pendiente' && m.suggestion).length} con sugerencia`}
+            />
+          </section>
+
+          <section className="bg-indigo-50/60 border border-indigo-100 rounded-xl p-4 text-sm text-indigo-950 flex gap-3">
+            <Brain size={18} className="text-indigo-600 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <div>
+                Aprendido de <b>{data.learning.historyCount}</b> movimientos de banco de {data.company} desde el {fdate(data.learning.from)} (
+                {data.learning.withCounter} con contrapartida clara), <b>{data.learning.pairs}</b> movimientos de este extracto que ya estaban en BC y{' '}
+                <b>{data.learning.rulesConfirmed}</b> reglas confirmadas al enviar. Se cruzan también {data.learning.vendors} proveedores,{' '}
+                {data.learning.customers} clientes y {data.learning.openDocs} facturas pendientes.
+              </div>
+              {data.duplicatesRemoved > 0 && <div className="text-xs text-indigo-800">{data.duplicatesRemoved} movimientos repetidos entre ficheros se han contado una sola vez.</div>}
+            </div>
+          </section>
+
+          {data.warnings.length > 0 && (
+            <section className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-sm text-amber-900 space-y-1">
+              {data.warnings.map((w) => (
+                <div key={w} className="flex gap-2">
+                  <AlertTriangle size={15} className="shrink-0 mt-0.5" /> {w}
+                </div>
+              ))}
+            </section>
+          )}
+
+          <section className="bg-white border border-gray-200 rounded-xl shadow-sm">
+            <div className="flex items-center gap-2 flex-wrap p-3 border-b border-gray-100">
+              {(
+                [
+                  ['pendiente', `Por registrar (${data.counts.pendiente})`],
+                  ['registrado', `Ya en BC (${data.counts.registrado})`],
+                  ['en_diario', `En el diario (${data.counts.en_diario})`],
+                  ['todos', `Todos (${data.counts.total})`],
+                ] as Array<[Filter, string]>
+              ).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => setFilter(k)}
+                  className={`text-xs font-medium px-3 py-1.5 rounded-full border ${
+                    filter === k ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-gray-600 border-gray-200 hover:bg-gray-50'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+              <div className="ml-auto flex items-center gap-3">
+                {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida o nº de documento</span>}
+                <button
+                  type="button"
+                  disabled={!toSend.length || missing.length > 0 || sending || !journalId}
+                  onClick={send}
+                  className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white text-sm font-semibold px-4 py-2 rounded-lg"
+                >
+                  {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                  Enviar {toSend.length || ''} al General Journal
+                </button>
+              </div>
+            </div>
+            {sendMsg && <div className="px-4 py-2 text-sm bg-emerald-50 text-emerald-900 border-b border-emerald-100">{sendMsg}</div>}
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500">
+                  <tr>
+                    <th className="px-3 py-2 w-8">
+                      {filter === 'pendiente' && (
+                        <input
+                          type="checkbox"
+                          checked={shown.length > 0 && shown.every((m) => drafts[m.id]?.selected || drafts[m.id]?.sent)}
+                          onChange={(e) =>
+                            setDrafts((d) => {
+                              const n = { ...d };
+                              for (const m of shown) if (n[m.id] && !n[m.id].sent) n[m.id] = { ...n[m.id], selected: e.target.checked };
+                              return n;
+                            })
+                          }
+                        />
+                      )}
+                    </th>
+                    <th className="px-2 py-2 text-left">Fecha</th>
+                    <th className="px-2 py-2 text-left">Concepto del banco</th>
+                    <th className="px-2 py-2 text-right">Importe</th>
+                    <th className="px-2 py-2 text-left min-w-[300px]">Contrapartida</th>
+                    <th className="px-2 py-2 text-left min-w-[220px]">Descripción · Nº documento</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {shown.map((m) => (
+                    <Row key={m.id} m={m} draft={drafts[m.id]} options={data.options} onPatch={(p) => patch(m.id, p)} />
+                  ))}
+                  {shown.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-gray-500 text-sm">
+                        Nada en esta vista.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {data.bcOnly.length > 0 && (
+            <section className="bg-white border border-gray-200 rounded-xl shadow-sm p-4">
+              <h3 className="text-sm font-semibold text-gray-800 mb-2">
+                En BC pero no en el extracto ({data.bcOnly.length}) <span className="font-normal text-gray-500">· mismas fechas, cuenta {data.bank.number}</span>
+              </h3>
+              <div className="text-xs divide-y divide-gray-100">
+                {data.bcOnly.map((e) => (
+                  <div key={e.entryNo} className="flex gap-3 py-1.5">
+                    <span className="w-20 text-gray-500">{fdate(e.date)}</span>
+                    <span className="w-28 font-mono text-gray-500 truncate">{e.documentNo}</span>
+                    <span className="flex-1 truncate">{e.description}</span>
+                    <span className={`w-28 text-right font-mono ${e.amount < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{eur(e.amount)}</span>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Tile({ label, value, sub, tone }: { label: string; value: number; sub?: string; tone?: 'emerald' | 'sky' | 'amber' }) {
+  const c = tone === 'emerald' ? 'text-emerald-700' : tone === 'sky' ? 'text-sky-700' : tone === 'amber' ? 'text-amber-700' : 'text-gray-900';
+  return (
+    <div className="bg-white border border-gray-200 rounded-xl p-4 shadow-sm">
+      <div className="text-xs text-gray-500">{label}</div>
+      <div className={`text-2xl font-bold ${c}`}>{value}</div>
+      {sub && <div className="text-[11px] text-gray-400 mt-0.5">{sub}</div>}
+    </div>
+  );
+}
+
+function Row({ m, draft, options, onPatch }: { m: AnalyzedMovement; draft?: Draft; options: PickerOptions; onPatch: (p: Partial<Draft>) => void }) {
+  const amount = (
+    <td className={`px-2 py-2 text-right font-mono whitespace-nowrap align-top ${m.amount < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{eur(m.amount)}</td>
+  );
+  const dateCell = (
+    <td className="px-2 py-2 whitespace-nowrap align-top text-xs">
+      {fdate(m.date)}
+      {m.valueDate && m.valueDate !== m.date && <div className="text-[10px] text-gray-400">valor {fdate(m.valueDate)}</div>}
+    </td>
+  );
+  const text = (
+    <td className="px-2 py-2 align-top max-w-[340px]">
+      <div className="text-xs text-gray-800 break-words">{m.description}</div>
+    </td>
+  );
+
+  if (m.status !== 'pendiente') {
+    const inBc = m.status === 'registrado';
+    return (
+      <tr className="bg-gray-50/40">
+        <td className="px-3 py-2 align-top">
+          {inBc ? <CheckCircle2 size={15} className="text-emerald-600" /> : <BookCheck size={15} className="text-sky-600" />}
+        </td>
+        {dateCell}
+        {text}
+        {amount}
+        <td className="px-2 py-2 align-top text-xs text-gray-600" colSpan={2}>
+          <span className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded border mr-1.5 ${inBc ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-sky-50 text-sky-700 border-sky-200'}`}>
+            {inBc ? 'Ya en BC' : 'En el diario'}
+          </span>
+          {fdate(m.match?.date)} · {m.match?.documentNo} · {m.match?.description}
+          {m.match?.counter && (
+            <span className="text-gray-400">
+              {' '}
+              → {TYPE_LABEL[m.match.counter.type as CounterType] || m.match.counter.type} {m.match.counter.no}
+              {m.match.counter.name ? ` ${m.match.counter.name}` : ''}
+            </span>
+          )}
+        </td>
+      </tr>
+    );
+  }
+
+  if (!draft) return null;
+  const s = m.suggestion;
+  return (
+    <tr className={draft.sent ? 'bg-emerald-50/50' : draft.error ? 'bg-red-50/60' : ''}>
+      <td className="px-3 py-2 align-top">
+        {draft.sent ? (
+          <CheckCircle2 size={15} className="text-emerald-600" />
+        ) : (
+          <input type="checkbox" checked={draft.selected} onChange={(e) => onPatch({ selected: e.target.checked })} />
+        )}
+      </td>
+      {dateCell}
+      {text}
+      {amount}
+      <td className="px-2 py-2 align-top">
+        {draft.sent ? (
+          <div className="text-xs text-emerald-800">
+            Enviado al diario{draft.sent.lineNumber ? ` (línea ${draft.sent.lineNumber})` : ''} · {TYPE_LABEL[draft.type]} {draft.no}
+            {draft.sent.warning && <div className="text-amber-700 mt-0.5">{draft.sent.warning}</div>}
+          </div>
+        ) : (
+          <div className="space-y-1">
+            <CounterpartPicker
+              type={draft.type}
+              no={draft.no}
+              options={options}
+              onChange={(type, no) => onPatch({ type, no, appliesTo: undefined, selected: Boolean(no) || draft.selected })}
+            />
+            {s ? (
+              <div className="text-[11px] text-gray-500 leading-snug">
+                <span className={`inline-block font-semibold px-1.5 rounded border mr-1 ${CONF_STYLE[s.confidence]}`}>{s.confidence}</span>
+                {s.reason}
+                {draft.appliesTo && <span className="text-indigo-700"> · liquida {draft.appliesTo.documentNo}</span>}
+              </div>
+            ) : (
+              <div className="text-[11px] text-gray-400">Sin sugerencia: elige la contrapartida.</div>
+            )}
+            {m.alternatives && m.alternatives.length > 0 && (
+              <div className="flex flex-wrap gap-1">
+                {m.alternatives.map((a) => (
+                  <button
+                    key={`${a.counter.type}${a.counter.no}`}
+                    type="button"
+                    onClick={() =>
+                      onPatch({ type: a.counter.type as CounterType, no: a.counter.no, description: a.description.slice(0, 100), appliesTo: a.appliesTo, selected: true })
+                    }
+                    title={a.reason}
+                    className="text-[10px] px-1.5 py-0.5 rounded border border-gray-200 bg-gray-50 hover:bg-indigo-50 hover:border-indigo-200 text-gray-600 max-w-[260px] truncate"
+                  >
+                    {TYPE_LABEL[a.counter.type as CounterType]} {a.counter.no} {a.counter.name || ''}
+                  </button>
+                ))}
+              </div>
+            )}
+            {m.note && <div className="text-[11px] text-amber-700">{m.note}</div>}
+            {draft.error && (
+              <div className="text-[11px] text-red-700 flex gap-1">
+                <XCircle size={12} className="shrink-0 mt-0.5" /> {draft.error}
+              </div>
+            )}
+          </div>
+        )}
+      </td>
+      <td className="px-2 py-2 align-top">
+        {!draft.sent && (
+          <div className="space-y-1">
+            <input
+              value={draft.description}
+              maxLength={100}
+              onChange={(e) => onPatch({ description: e.target.value })}
+              className="w-full text-xs border border-gray-300 rounded-md px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            />
+            <input
+              value={draft.documentNo}
+              maxLength={20}
+              onChange={(e) => onPatch({ documentNo: e.target.value })}
+              className={`w-36 text-xs font-mono border rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 ${draft.documentNo ? 'border-gray-300' : 'border-amber-400 bg-amber-50/50'}`}
+              placeholder="Nº documento"
+            />
+          </div>
+        )}
+      </td>
+    </tr>
+  );
+}

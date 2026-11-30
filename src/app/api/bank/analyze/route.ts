@@ -1,0 +1,155 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getBcContext } from '@/lib/bcClient';
+import { cached, HOUR, readSetting, writeSetting } from '@/lib/cache';
+import { parseStatements } from '@/lib/bank/parse';
+import { fetchBankEntries, getBankAccounts, getJournalBankLines, getOpenDocs, getParties } from '@/lib/bank/bc';
+import {
+  matchRegistered,
+  Suggester,
+  splitNote,
+  learnRules,
+  type AnalyzedMovement,
+  type HistoryEntry,
+  type LearnedRule,
+} from '@/lib/bank/engine';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 120;
+
+const shift = (date: string, days: number) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
+const HISTORY_MONTHS = 24;
+
+export async function POST(req: NextRequest) {
+  try {
+    const form = await req.formData();
+    const company = (form.get('company') as string) || undefined;
+    const bankNo = String(form.get('bankNo') || '');
+    const journalId = String(form.get('journalId') || '');
+    const refresh = form.get('refresh') === 'true';
+    const files = form.getAll('files').filter((f): f is File => typeof f === 'object' && f !== null && 'arrayBuffer' in f);
+    if (!bankNo) return NextResponse.json({ error: 'Selecciona primero la cuenta bancaria.' }, { status: 400 });
+    if (!files.length) return NextResponse.json({ error: 'No se ha subido ningún extracto.' }, { status: 400 });
+
+    // 1. Leer los extractos
+    const parsed = parseStatements(await Promise.all(files.map(async (f) => ({ name: f.name, data: Buffer.from(await f.arrayBuffer()) }))));
+    if (!parsed.movements.length) {
+      const why = parsed.files.map((f) => `${f.name}: ${f.error || 'sin movimientos'}`).join(' · ');
+      return NextResponse.json({ error: `No se ha encontrado ningún movimiento. ${why}` }, { status: 400 });
+    }
+    const minDate = parsed.movements[0].date;
+    const maxDate = parsed.movements[parsed.movements.length - 1].date;
+
+    // 2. Datos de BC: histórico para aprender (en caché) y datos frescos del periodo
+    const ctx = await getBcContext(company);
+    const historyFrom = shift(minDate, -HISTORY_MONTHS * 30);
+    const learnKey = `bank:learn:v1:${ctx.tenantId}:${ctx.companyName}:${historyFrom.slice(0, 7)}`;
+    const [learn, fresh, journal, openDocs, banks, rules] = await Promise.all([
+      cached(
+        learnKey,
+        2 * HOUR,
+        async () => {
+          const [{ entries }, { parties, glAccounts }] = await Promise.all([fetchBankEntries(ctx, { from: historyFrom }), getParties(ctx)]);
+          return { entries, parties, glAccounts, fetchedAt: new Date().toISOString() };
+        },
+        refresh
+      ),
+      fetchBankEntries(ctx, { from: shift(minDate, -31), to: shift(maxDate, 45), bankNo }),
+      journalId ? getJournalBankLines(ctx, journalId, bankNo) : Promise.resolve([]),
+      getOpenDocs(ctx),
+      getBankAccounts(ctx),
+      readSetting<LearnedRule[]>(`bank_rules:${ctx.tenantId}:${ctx.companyName}`, []),
+    ]);
+
+    const bank = banks.find((b) => b.number === bankNo);
+    if (!bank) return NextResponse.json({ error: `La cuenta bancaria ${bankNo} no existe en ${ctx.companyName}.` }, { status: 400 });
+
+    // El histórico en caché se completa con lo recién leído del periodo
+    const freshIds = new Set(fresh.entries.map((e) => e.entryNo));
+    const history: HistoryEntry[] = [...learn.entries.filter((e) => !freshIds.has(e.entryNo)), ...fresh.entries];
+
+    // 3. ¿Qué está ya en BC o en el diario?
+    const matches = matchRegistered(parsed.movements, fresh.entries, journal);
+    const entryById = new Map(fresh.entries.map((e) => [e.entryNo, e]));
+    const pairs = parsed.movements
+      .filter((m) => matches.get(m.id)?.kind === 'registrado')
+      .map((m) => ({ movement: m, entry: entryById.get(matches.get(m.id)!.entryNo!)! }))
+      .filter((p) => p.entry);
+
+    // 4. Sugerencias para lo pendiente
+    const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs, pairs });
+    const movements: AnalyzedMovement[] = parsed.movements.map((m) => {
+      const match = matches.get(m.id);
+      if (match) {
+        const { kind, ...rest } = match;
+        return { ...m, status: kind, match: { ...rest, counter: rest.counter && { ...rest.counter, name: suggester.nameOf(rest.counter) } } };
+      }
+      const [suggestion, ...alternatives] = suggester.suggest(m);
+      return { ...m, status: 'pendiente', suggestion, alternatives, note: splitNote(m, history) };
+    });
+
+    // Lo que está en BC en esas fechas pero no aparece en el extracto (para revisar)
+    const usedEntries = new Set([...matches.values()].map((x) => x.entryNo).filter(Boolean));
+    const bcOnly = fresh.entries
+      .filter((e) => !usedEntries.has(e.entryNo) && !e.reversed && e.date >= minDate && e.date <= maxDate)
+      .map((e) => ({ entryNo: e.entryNo, date: e.date, documentNo: e.documentNo, description: e.description, amount: e.amount }));
+
+    // 5. Aprender de los pares extracto ↔ BC para la próxima vez
+    if (pairs.length) {
+      const updated = learnRules(
+        rules,
+        pairs
+          .filter((p) => p.entry.counter)
+          .map((p) => ({ bankNo, text: p.movement.description, amount: p.movement.amount, counter: p.entry.counter!, description: p.entry.description, confirmed: false, date: p.movement.date, ref: `bc:${p.entry.entryNo}` }))
+      );
+      await writeSetting(`bank_rules:${ctx.tenantId}:${ctx.companyName}`, updated);
+    }
+
+    const warnings: string[] = [];
+    if (parsed.iban && bank.iban && parsed.iban !== bank.iban) {
+      const other = banks.find((b) => b.iban && b.iban === parsed.iban);
+      warnings.push(
+        other
+          ? `El extracto es de la cuenta ${parsed.iban}, que en BC es ${other.number} (${other.name}), no ${bank.number}.`
+          : `El IBAN del extracto (${parsed.iban}) no coincide con el de ${bank.number} en BC (${bank.iban}).`
+      );
+    }
+    for (const f of parsed.files) if (f.error) warnings.push(`${f.name}: ${f.error}`);
+
+    const count = (s: string) => movements.filter((m) => m.status === s).length;
+    const withCounter = history.filter((h) => h.counter).length;
+    return NextResponse.json({
+      company: ctx.companyName,
+      bank,
+      iban: parsed.iban,
+      period: { from: minDate, to: maxDate },
+      files: parsed.files,
+      duplicatesRemoved: parsed.duplicatesRemoved,
+      warnings,
+      counts: { total: movements.length, registrado: count('registrado'), en_diario: count('en_diario'), pendiente: count('pendiente') },
+      learning: {
+        historyCount: history.length,
+        withCounter,
+        from: historyFrom,
+        fetchedAt: learn.fetchedAt,
+        rules: rules.length,
+        rulesConfirmed: rules.filter((r) => r.confirmed).length,
+        pairs: pairs.length,
+        openDocs: openDocs.length,
+        vendors: learn.parties.filter((p) => p.type === 'Vendor').length,
+        customers: learn.parties.filter((p) => p.type === 'Customer').length,
+      },
+      movements,
+      bcOnly,
+      options: {
+        glAccounts: learn.glAccounts,
+        vendors: learn.parties.filter((p) => p.type === 'Vendor').map((p) => ({ no: p.no, name: p.name })),
+        customers: learn.parties.filter((p) => p.type === 'Customer').map((p) => ({ no: p.no, name: p.name })),
+        banks: banks.filter((b) => b.number !== bankNo).map((b) => ({ no: b.number, name: b.name })),
+      },
+    });
+  } catch (e: any) {
+    console.error('[bank/analyze]', e);
+    return NextResponse.json({ error: e?.message || 'Error analizando el extracto' }, { status: 500 });
+  }
+}

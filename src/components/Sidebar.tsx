@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText, Landmark, BookOpen } from 'lucide-react';
+import { Building2, FileScan, LayoutDashboard, Settings, History, CheckCircle2, AlertCircle, ReceiptText, Landmark, BookOpen, FileSpreadsheet } from 'lucide-react';
 import { useCompany } from '@/contexts/CompanyContext';
 import { CompanyCombobox } from '@/components/CompanyCombobox';
 import { SIN_BC, SIN_BC_LABEL } from '@/lib/memoria/sin-bc';
@@ -85,6 +85,7 @@ export default function Sidebar() {
     { href: '/', label: 'Panel Principal', icon: LayoutDashboard },
     { href: '/ocr', label: 'OCR Facturas Compra', icon: FileScan },
     { href: '/ocr-ventas', label: 'OCR Facturas Venta', icon: ReceiptText },
+    { href: '/extractos', label: 'Extractos Bancarios', icon: FileSpreadsheet },
     ...(enableOrdenesPago ? [{ href: '/ordenes-pago', label: 'Órdenes de Pago (Confirming)', icon: Landmark }] : []),
     ...(enableComptesAnuals ? [{ href: '/pig', label: 'Comptes Anuals (Andorra)', icon: BookOpen }] : []),
     { href: '/audit', label: 'Registro de Actividad', icon: History },

@@ -1,0 +1,56 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { getBcContext } from '@/lib/bcClient';
+import { readSetting, writeSetting } from '@/lib/cache';
+import { logAction } from '@/lib/logger';
+import { createJournalLine, type JournalLineToCreate } from '@/lib/bank/bc';
+import { learnRules, type LearnedRule } from '@/lib/bank/engine';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 120;
+
+type Line = JournalLineToCreate & { movementId: string; bankText: string };
+
+// Crea en el General Journal las líneas elegidas (sin registrarlas) y aprende de lo elegido
+export async function POST(req: NextRequest) {
+  try {
+    const { company, bankNo, journalId, lines } = (await req.json()) as { company?: string; bankNo: string; journalId: string; lines: Line[] };
+    if (!bankNo || !journalId) return NextResponse.json({ error: 'Falta la cuenta bancaria o el diario.' }, { status: 400 });
+    if (!Array.isArray(lines) || !lines.length) return NextResponse.json({ error: 'No hay líneas para enviar.' }, { status: 400 });
+    for (const l of lines) {
+      if (!l.counter?.type || !l.counter?.no) return NextResponse.json({ error: `Falta la contrapartida en «${l.bankText}».` }, { status: 400 });
+      if (!l.documentNo) return NextResponse.json({ error: `Falta el nº de documento en «${l.bankText}».` }, { status: 400 });
+    }
+
+    const ctx = await getBcContext(company);
+    const results: Array<{ movementId: string; ok: boolean; lineNumber?: number; error?: string; warning?: string }> = [];
+    for (const l of lines) {
+      try {
+        const r = await createJournalLine(ctx, journalId, bankNo, l);
+        results.push({ movementId: l.movementId, ok: true, lineNumber: r.lineNumber, warning: r.appliedWarning });
+      } catch (e: any) {
+        results.push({ movementId: l.movementId, ok: false, error: e?.message || String(e) });
+      }
+    }
+
+    const sent = lines.filter((l) => results.find((r) => r.movementId === l.movementId)?.ok);
+    if (sent.length) {
+      const key = `bank_rules:${ctx.tenantId}:${ctx.companyName}`;
+      const rules = await readSetting<LearnedRule[]>(key, []);
+      await writeSetting(
+        key,
+        learnRules(
+          rules,
+          sent.map((l) => ({ bankNo, text: l.bankText, amount: l.bankAmount, counter: { type: l.counter.type, no: l.counter.no }, description: l.description, confirmed: true, date: l.date }))
+        )
+      );
+      await logAction('Extractos bancarios', `${sent.length} línea(s) del banco ${bankNo} enviadas al General Journal`, ctx.companyName);
+    }
+
+    const ok = results.filter((r) => r.ok).length;
+    return NextResponse.json({ ok, failed: results.length - ok, results });
+  } catch (e: any) {
+    console.error('[bank/send]', e);
+    return NextResponse.json({ error: e?.message || 'Error enviando al General Journal' }, { status: 500 });
+  }
+}

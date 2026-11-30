@@ -1,0 +1,493 @@
+// Motor de conciliación y sugerencias para extractos bancarios.
+// Funciones puras (sin llamadas a BC) para poder probarlas con datos guardados.
+import type { StatementMovement } from './parse';
+
+export type CounterType = 'G/L Account' | 'Vendor' | 'Customer' | 'Bank Account' | 'Employee' | 'Fixed Asset';
+
+export interface Counterpart {
+  type: CounterType;
+  no: string;
+  name?: string;
+}
+
+// Movimiento de banco ya registrado en BC, con la contrapartida con la que se registró
+export interface HistoryEntry {
+  entryNo: number;
+  bankNo: string;
+  date: string;
+  documentNo: string;
+  description: string;
+  amount: number;
+  counter?: Counterpart;
+  // En BC se repartió entre varias contrapartidas (p. ej. una remesa de recibos)
+  splitCount?: number;
+  reversed?: boolean;
+}
+
+// Línea que ya está en el diario sin registrar
+export interface JournalLineInfo {
+  id: string;
+  date: string;
+  documentNo: string;
+  description: string;
+  bankAmount: number; // efecto en el banco
+  counter?: Counterpart;
+}
+
+export interface OpenDoc {
+  partyType: 'Vendor' | 'Customer';
+  partyNo: string;
+  partyName: string;
+  documentType: string;
+  documentNo: string;
+  externalDocNo?: string;
+  date: string;
+  remaining: number; // signo de BC: proveedor negativo (le debemos), cliente positivo
+}
+
+export interface Party {
+  type: 'Vendor' | 'Customer' | 'Bank Account' | 'Employee';
+  no: string;
+  name: string;
+  iban?: string;
+}
+
+// Regla aprendida al enviar líneas al diario o al ver un movimiento ya registrado
+export interface LearnedRule {
+  sig: string; // firma del concepto del banco
+  bankNo: string;
+  sign: 1 | -1;
+  counter: Counterpart;
+  description?: string;
+  count: number;
+  confirmed: boolean; // true = la eligió el usuario al enviar al diario
+  last: string;
+  refs?: string[]; // movimientos de BC ya contados
+}
+
+export interface Suggestion {
+  counter: Counterpart;
+  description: string;
+  confidence: 'alta' | 'media' | 'baja';
+  score: number;
+  reason: string;
+  appliesTo?: { documentType: string; documentNo: string };
+}
+
+export type MovementStatus = 'registrado' | 'en_diario' | 'pendiente';
+
+export interface AnalyzedMovement extends StatementMovement {
+  status: MovementStatus;
+  match?: { entryNo?: number; journalLineId?: string; date: string; documentNo: string; description: string; counter?: Counterpart };
+  suggestion?: Suggestion;
+  alternatives?: Suggestion[];
+  note?: string;
+}
+
+// ---------- Texto ----------
+
+const STOP = new Set(
+  'de del la las el els les los lo i y a al en per por para amb con the of and to from sa sl slu sau sas sarl ltd limited gmbh srl inc co cia nº no num ref sr sra'.split(' ')
+);
+
+export function normText(s: string): string {
+  return String(s || '')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+export function tokens(s: string): string[] {
+  return normText(s)
+    .split(' ')
+    .filter((t) => t.length >= 2 && !STOP.has(t) && !/^\d+$/.test(t) && !/\d{4,}/.test(t));
+}
+
+export function signature(s: string): string {
+  return [...new Set(tokens(s))].sort().join(' ');
+}
+
+function jaccard(a: Set<string>, b: Set<string>): number {
+  if (!a.size || !b.size) return 0;
+  let inter = 0;
+  for (const t of a) if (b.has(t)) inter++;
+  return inter / (a.size + b.size - inter);
+}
+
+class Tfidf {
+  private df = new Map<string, number>();
+  private n = 0;
+  add(toks: string[]) {
+    this.n++;
+    for (const t of new Set(toks)) this.df.set(t, (this.df.get(t) || 0) + 1);
+  }
+  vec(toks: string[]): Map<string, number> {
+    const v = new Map<string, number>();
+    for (const t of toks) v.set(t, (v.get(t) || 0) + 1);
+    let norm2 = 0;
+    for (const [t, tf] of v) {
+      const w = tf * Math.log(1 + (this.n + 1) / ((this.df.get(t) || 0) + 1));
+      v.set(t, w);
+      norm2 += w * w;
+    }
+    const nn = Math.sqrt(norm2) || 1;
+    for (const [t, w] of v) v.set(t, w / nn);
+    return v;
+  }
+}
+
+function cosine(a: Map<string, number>, b: Map<string, number>): number {
+  let s = 0;
+  const [small, big] = a.size < b.size ? [a, b] : [b, a];
+  for (const [t, w] of small) {
+    const o = big.get(t);
+    if (o) s += w * o;
+  }
+  return s;
+}
+
+// Tipos de contrapartida que se pueden elegir en la pantalla
+const SUGGESTABLE = new Set<CounterType>(['G/L Account', 'Vendor', 'Customer', 'Bank Account']);
+
+const dayDiff =(a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+const cents = (n: number) => Math.round(n * 100);
+const counterKey = (c: Counterpart) => `${c.type}|${c.no}`;
+
+// ---------- 1. Detectar lo que ya está registrado ----------
+
+export interface MatchOptions {
+  daysBefore: number; // BC puede tener la fecha antes que el banco
+  daysAfter: number; // ...o después (fecha valor, registro tardío)
+}
+
+// Empareja cada movimiento del extracto con un movimiento de banco de BC del mismo importe
+// y fecha cercana (operación o valor). Se asignan primero las parejas más claras, y cada
+// movimiento de BC solo se usa una vez.
+export function matchRegistered(
+  movements: StatementMovement[],
+  bankEntries: HistoryEntry[],
+  journal: JournalLineInfo[],
+  opts: MatchOptions = { daysBefore: 7, daysAfter: 20 }
+): Map<string, AnalyzedMovement['match'] & { kind: 'registrado' | 'en_diario' }> {
+  const result = new Map<string, AnalyzedMovement['match'] & { kind: 'registrado' | 'en_diario' }>();
+  const tf = new Tfidf();
+  for (const e of bankEntries) tf.add(tokens(e.description));
+  for (const m of movements) tf.add(tokens(m.description));
+
+  type Pair = { m: StatementMovement; i: number; score: number; src: 'bc' | 'jnl' };
+  const pairs: Pair[] = [];
+  const byAmount = new Map<number, number[]>();
+  bankEntries.forEach((e, i) => {
+    if (e.reversed) return;
+    const k = cents(e.amount);
+    if (!byAmount.has(k)) byAmount.set(k, []);
+    byAmount.get(k)!.push(i);
+  });
+  const jByAmount = new Map<number, number[]>();
+  journal.forEach((j, i) => {
+    const k = cents(j.bankAmount);
+    if (!jByAmount.has(k)) jByAmount.set(k, []);
+    jByAmount.get(k)!.push(i);
+  });
+
+  const score = (m: StatementMovement, date: string, desc: string) => {
+    const dates = [m.date, m.valueDate].filter(Boolean) as string[];
+    let best = Infinity;
+    for (const d of dates) {
+      const diff = dayDiff(date, d); // >0: BC después del banco
+      if (diff < -opts.daysBefore || diff > opts.daysAfter) continue;
+      best = Math.min(best, Math.abs(diff));
+    }
+    if (best === Infinity) return -1;
+    const sim = cosine(tf.vec(tokens(m.description)), tf.vec(tokens(desc)));
+    return 1 / (1 + best) + sim * 0.5;
+  };
+
+  for (const m of movements) {
+    const k = cents(m.amount);
+    for (const i of byAmount.get(k) || []) {
+      const s = score(m, bankEntries[i].date, bankEntries[i].description);
+      if (s >= 0) pairs.push({ m, i, score: s, src: 'bc' });
+    }
+    for (const i of jByAmount.get(k) || []) {
+      const s = score(m, journal[i].date, journal[i].description);
+      if (s >= 0) pairs.push({ m, i, score: s - 0.001, src: 'jnl' });
+    }
+  }
+  pairs.sort((a, b) => b.score - a.score);
+  const usedBc = new Set<number>();
+  const usedJ = new Set<number>();
+  for (const p of pairs) {
+    if (result.has(p.m.id)) continue;
+    if (p.src === 'bc') {
+      if (usedBc.has(p.i)) continue;
+      usedBc.add(p.i);
+      const e = bankEntries[p.i];
+      result.set(p.m.id, { kind: 'registrado', entryNo: e.entryNo, date: e.date, documentNo: e.documentNo, description: e.description, counter: e.counter });
+    } else {
+      if (usedJ.has(p.i)) continue;
+      usedJ.add(p.i);
+      const j = journal[p.i];
+      result.set(p.m.id, { kind: 'en_diario', journalLineId: j.id, date: j.date, documentNo: j.documentNo, description: j.description, counter: j.counter });
+    }
+  }
+  return result;
+}
+
+// ---------- 2. Aprender y sugerir ----------
+
+export interface LearnInput {
+  bankNo: string;
+  history: HistoryEntry[]; // todos los bancos de la empresa
+  rules: LearnedRule[];
+  parties: Party[];
+  openDocs: OpenDoc[];
+  // Pares extracto ↔ BC encontrados en esta importación (el mejor ejemplo de cómo se registra)
+  pairs: Array<{ movement: StatementMovement; entry: HistoryEntry }>;
+}
+
+const LEGAL = /\b(s\.?\s?a\.?\s?u?|s\.?\s?l\.?\s?u?|sau|slu|sas|sarl|ltd|limited|gmbh|srl|inc|s\.?\s?coop)\b\.?/gi;
+
+function partyTokens(name: string): string[] {
+  return tokens(name.replace(LEGAL, ' ')).filter((t) => t.length >= 3);
+}
+
+// Reutiliza la descripción de un movimiento parecido de BC adaptada al nuevo movimiento:
+// cambia mes/año («REMESA 04-2024» → «REMESA 01-2026») y quita números de factura antiguos
+// que no salen en el concepto del banco («PAG.FRA.60143 CASANETA» → «PAG.FRA. CASANETA»).
+function adaptDescription(desc: string, fromDate: string, toDate: string, bankText: string): string {
+  const [fy, fm] = fromDate.split('-');
+  const [ty, tm] = toDate.split('-');
+  let out = desc;
+  if (fy !== ty || fm !== tm) {
+    out = out
+      .replace(new RegExp(`\\b${fm}([-/.])${fy}\\b`, 'g'), `${tm}$1${ty}`)
+      .replace(new RegExp(`\\b${fm}([-/.])${fy.slice(2)}\\b`, 'g'), `${tm}$1${ty.slice(2)}`)
+      .replace(new RegExp(`\\b${fy}([-/.])${fm}\\b`, 'g'), `${ty}$1${tm}`);
+  }
+  const inBank = normText(bankText);
+  out = out.replace(/(?<![\d/-])\d{4,}(?![\d/-])/g, (n) => (inBank.includes(n) ? n : ''));
+  return cleanBankText(out.replace(/\s+([.,;])/g, '$1')) || cleanBankText(bankText);
+}
+
+export function cleanBankText(s: string): string {
+  return String(s || '').replace(/\s+/g, ' ').trim().slice(0, 100);
+}
+
+type HistItem = { e: HistoryEntry; v: Map<string, number>; set: Set<string> };
+type PairItem = { v: Map<string, number>; set: Set<string>; entry: HistoryEntry; movement: StatementMovement };
+
+export class Suggester {
+  private tf = new Tfidf();
+  private hist: HistItem[] = [];
+  private pairs: PairItem[] = [];
+  private partyIdx: Array<{ p: Party; toks: string[] }> = [];
+  private names = new Map<string, string>();
+
+  constructor(private input: LearnInput) {
+    for (const e of input.history) this.tf.add(tokens(e.description));
+    for (const p of input.pairs) this.tf.add(tokens(p.movement.description));
+    this.hist = input.history
+      .filter((e) => e.counter && !e.reversed)
+      .map((e) => ({ e, v: this.tf.vec(tokens(e.description)), set: new Set(tokens(e.description)) }));
+    this.pairs = input.pairs
+      .filter((p) => p.entry.counter)
+      .map((p) => ({ ...p, v: this.tf.vec(tokens(p.movement.description)), set: new Set(tokens(p.movement.description)) }));
+    for (const p of input.parties) {
+      const toks = partyTokens(p.name);
+      if (toks.length) this.partyIdx.push({ p, toks });
+      this.names.set(`${p.type}|${p.no}`, p.name);
+    }
+  }
+
+  nameOf(c: Counterpart): string | undefined {
+    return c.name || this.names.get(counterKey(c));
+  }
+
+  suggest(m: StatementMovement): Suggestion[] {
+    const sign: 1 | -1 = m.amount >= 0 ? 1 : -1;
+    const mToks = tokens(m.description);
+    const mSet = new Set(mToks);
+    const mVec = this.tf.vec(mToks);
+    const sig = signature(m.description);
+    const cands = new Map<string, Suggestion>();
+    const add = (s: Suggestion) => {
+      const k = counterKey(s.counter);
+      const prev = cands.get(k);
+      if (!prev) {
+        cands.set(k, s);
+        return;
+      }
+      // Varias fuentes que coinciden refuerzan la sugerencia
+      const best = prev.score >= s.score ? prev : s;
+      const other = best === prev ? s : prev;
+      cands.set(k, {
+        ...best,
+        appliesTo: best.appliesTo || other.appliesTo,
+        score: Math.min(0.99, best.score + other.score * 0.15),
+        reason: best.reason.includes(other.reason) ? best.reason : `${best.reason} · ${other.reason}`,
+      });
+    };
+
+    // a) Reglas aprendidas (las confirmadas por el usuario pesan más)
+    for (const r of this.input.rules) {
+      if (r.sign !== sign) continue;
+      const sim = r.sig === sig ? 1 : jaccard(new Set(r.sig.split(' ')), mSet);
+      if (sim < 0.6) continue;
+      const sameBank = r.bankNo === this.input.bankNo ? 1 : 0.93;
+      const base = r.confirmed ? 0.95 : 0.85;
+      add({
+        counter: r.counter,
+        description: r.description || cleanBankText(m.description),
+        score: base * sim * sameBank,
+        confidence: 'media',
+        reason: r.confirmed
+          ? `Lo elegiste ${r.count === 1 ? 'una vez' : `${r.count} veces`} para este concepto`
+          : `Así se registró ${r.count === 1 ? 'una vez' : `${r.count} veces`} este concepto en BC`,
+      });
+    }
+
+    // b) Movimientos de este mismo extracto que ya están en BC
+    {
+      const votes = new Map<string, { sim: number; n: number; p: PairItem }>();
+      for (const p of this.pairs) {
+        if (Math.sign(p.movement.amount) !== sign) continue;
+        const sim = Math.max(cosine(mVec, p.v), jaccard(mSet, p.set));
+        if (sim < 0.55) continue;
+        const k = counterKey(p.entry.counter!);
+        const v = votes.get(k);
+        if (!v || sim > v.sim) votes.set(k, { sim, n: (v?.n || 0) + 1, p });
+        else v.n++;
+      }
+      for (const { sim, n, p } of votes.values()) {
+        add({
+          counter: p.entry.counter!,
+          description: adaptDescription(p.entry.description, p.entry.date, m.date, m.description),
+          score: 0.9 * sim,
+          confidence: 'media',
+          reason: `En este extracto, ${n === 1 ? 'un movimiento parecido ya está' : `${n} movimientos parecidos ya están`} en BC así`,
+        });
+      }
+    }
+
+    // c) Histórico de BC: vecinos más parecidos por concepto, con el mismo signo
+    {
+      const neigh: Array<{ sim: number; h: HistItem }> = [];
+      for (const h of this.hist) {
+        if (Math.sign(h.e.amount) !== sign) continue;
+        let sim = Math.max(cosine(mVec, h.v), jaccard(mSet, h.set) * 0.9);
+        if (sim < 0.3) continue;
+        if (h.e.bankNo === this.input.bankNo) sim *= 1.05;
+        if (cents(h.e.amount) === cents(m.amount)) sim *= 1.1;
+        neigh.push({ sim: Math.min(sim, 1), h });
+      }
+      neigh.sort((a, b) => b.sim - a.sim);
+      const top = neigh.slice(0, 12);
+      const total = top.reduce((s, x) => s + x.sim, 0) || 1;
+      const agg = new Map<string, { w: number; n: number; best: (typeof top)[number] }>();
+      for (const x of top) {
+        const k = counterKey(x.h.e.counter!);
+        const a = agg.get(k);
+        if (!a) agg.set(k, { w: x.sim, n: 1, best: x });
+        else {
+          a.w += x.sim;
+          a.n++;
+        }
+      }
+      for (const { w, n, best } of agg.values()) {
+        const share = w / total;
+        add({
+          counter: best.h.e.counter!,
+          description: adaptDescription(best.h.e.description, best.h.e.date, m.date, m.description),
+          score: 0.85 * best.sim * (0.55 + 0.45 * share),
+          confidence: 'media',
+          reason: `Parecido a ${n === 1 ? `«${best.h.e.description}» (${best.h.e.date})` : `${n} movimientos de BC como «${best.h.e.description}»`}`,
+        });
+      }
+    }
+
+    // d) Nombre de proveedor/cliente/banco dentro del concepto del banco
+    const namedParties: Party[] = [];
+    for (const { p, toks } of this.partyIdx) {
+      const hit = toks.filter((t) => mSet.has(t)).length;
+      const ok = toks.length === 1 ? hit === 1 && toks[0].length >= 4 : hit >= Math.max(2, Math.ceil(toks.length * 0.75));
+      if (!ok) continue;
+      namedParties.push(p);
+      if (p.type === 'Employee') continue;
+      // El sentido tiene que encajar: a un proveedor se le paga, de un cliente se cobra
+      const fits = p.type === 'Bank Account' || (p.type === 'Vendor' ? sign < 0 : sign > 0);
+      add({
+        counter: { type: p.type, no: p.no, name: p.name },
+        description: cleanBankText(`${sign < 0 ? 'PAG.' : 'COBR.'} ${p.name}`),
+        score: (fits ? 0.72 : 0.45) * (hit / toks.length),
+        confidence: 'media',
+        reason: `El concepto menciona a ${p.name}`,
+      });
+    }
+
+    // e) Facturas pendientes con el mismo importe (si además coincide el nombre, casi seguro)
+    {
+      const target = cents(-m.amount); // pago de 100 → factura proveedor con pendiente −100
+      const same = this.input.openDocs.filter((d) => cents(d.remaining) === target && (sign < 0 ? d.partyType === 'Vendor' : d.partyType === 'Customer'));
+      for (const d of same) {
+        const named = namedParties.some((p) => p.type === d.partyType && p.no === d.partyNo);
+        const unique = same.length === 1;
+        const docInText = d.externalDocNo && normText(m.description).includes(normText(d.externalDocNo));
+        add({
+          counter: { type: d.partyType, no: d.partyNo, name: d.partyName },
+          description: cleanBankText(`${sign < 0 ? 'PAG.FRA.' : 'COBR.FRA.'}${d.externalDocNo || d.documentNo} ${d.partyName}`),
+          score: named || docInText ? 0.97 : unique ? 0.6 : 0.4,
+          confidence: 'media',
+          reason: `Factura pendiente ${d.externalDocNo || d.documentNo} de ${d.partyName} por el mismo importe`,
+          appliesTo: { documentType: d.documentType, documentNo: d.documentNo },
+        });
+      }
+    }
+
+    const list = [...cands.values()]
+      .filter((s) => SUGGESTABLE.has(s.counter.type) && !(s.counter.type === 'Bank Account' && s.counter.no === this.input.bankNo))
+      .map((s) => ({ ...s, counter: { ...s.counter, name: this.nameOf(s.counter) } }))
+      .sort((a, b) => b.score - a.score);
+    for (const s of list) s.confidence = s.score >= 0.75 ? 'alta' : s.score >= 0.5 ? 'media' : 'baja';
+    return list.slice(0, 4);
+  }
+}
+
+// Nota para los movimientos que en BC se suelen registrar repartidos (remesas, nóminas...)
+export function splitNote(m: StatementMovement, history: HistoryEntry[]): string | undefined {
+  const mSet = new Set(tokens(m.description));
+  const similar = history.filter((h) => h.splitCount && h.splitCount > 1 && Math.sign(h.amount) === Math.sign(m.amount) && jaccard(mSet, new Set(tokens(h.description))) >= 0.5);
+  if (similar.length < 1) return undefined;
+  const avg = Math.round(similar.reduce((s, h) => s + (h.splitCount || 0), 0) / similar.length);
+  return `En BC, movimientos parecidos se repartieron entre ~${avg} contrapartidas (p. ej. «${similar[0].description}»). Revísalo antes de enviarlo.`;
+}
+
+// Actualiza las reglas aprendidas con lo que el usuario envía o con lo que ya estaba en BC
+export function learnRules(
+  rules: LearnedRule[],
+  items: Array<{ bankNo: string; text: string; amount: number; counter: Counterpart; description?: string; confirmed: boolean; date: string; ref?: string }>,
+  max = 3000
+): LearnedRule[] {
+  const out = rules.map((r) => ({ ...r }));
+  for (const it of items) {
+    const sig = signature(it.text);
+    if (!sig) continue;
+    const sign: 1 | -1 = it.amount >= 0 ? 1 : -1;
+    const ex = out.find((r) => r.sig === sig && r.bankNo === it.bankNo && r.sign === sign && counterKey(r.counter) === counterKey(it.counter));
+    if (ex) {
+      // Un mismo movimiento de BC visto en dos importaciones no cuenta dos veces
+      if (it.ref && ex.refs?.includes(it.ref)) continue;
+      if (it.ref) ex.refs = [...(ex.refs || []), it.ref].slice(-30);
+      ex.count++;
+      ex.last = it.date > ex.last ? it.date : ex.last;
+      ex.confirmed = ex.confirmed || it.confirmed;
+      if (it.description && it.confirmed) ex.description = it.description;
+    } else {
+      out.push({ sig, bankNo: it.bankNo, sign, counter: it.counter, description: it.description, count: 1, confirmed: it.confirmed, last: it.date, refs: it.ref ? [it.ref] : undefined });
+    }
+  }
+  out.sort((a, b) => Number(b.confirmed) - Number(a.confirmed) || b.last.localeCompare(a.last));
+  return out.slice(0, max);
+}
