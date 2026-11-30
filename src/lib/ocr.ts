@@ -132,6 +132,7 @@ export function isValidIsoDate(d: string | null | undefined): boolean {
 export function rateForTaxCode(taxCode: string, isIgi?: boolean): number {
   if (!taxCode) return isIgi ? 0.045 : 0.21;
   const c = taxCode.toUpperCase().replace(/\s/g, '');
+  if (c === '*' || c.includes('EXENTO') || c.includes('NOSUJETO') || c.includes('SINIVA') || c.includes('SUPLIDO') || c.includes('EXEMPT') || c === '0' || /(?:^|\D)0%?$/.test(c)) return 0;
   if (c.includes('21')) return 0.21;
   if (c.includes('9.5') || c.includes('9,5')) return 0.095;
   if (c.includes('10')) return 0.10;
@@ -141,7 +142,6 @@ export function rateForTaxCode(taxCode: string, isIgi?: boolean): number {
   if (c.includes('4')) return 0.04;
   if (c.includes('1')) return 0.01;
   if (c.includes('7')) return 0.07;
-  if (c.includes('EXENTO') || c.includes('NO SUJETO') || c.includes('EXEMPT') || c.includes('0')) return 0;
   if (c.includes('IGI')) return 0.045;
   if (c.includes('IVA')) return 0.21;
   return isIgi ? 0.045 : 0.21;
@@ -2552,15 +2552,19 @@ export function propose(
     }
 
     lines = taxBreakdown.map((tb, idx) => {
-      const code = taxCodeForRate(tb.rate, isIgiDoc);
+      const matchedHistLine =
+        model?.lines?.find(l => l.taxCode && !l.taxCode.startsWith('472') && Math.abs(rateForTaxCode(l.taxCode, isIgiDoc) * 100 - tb.rate) <= 0.5) ||
+        history.flatMap(h => h.lines || []).find(l => l.taxCode && !l.taxCode.startsWith('472') && Math.abs(rateForTaxCode(l.taxCode, isIgiDoc) * 100 - tb.rate) <= 0.5);
+      const code = matchedHistLine?.taxCode || taxCodeForRate(tb.rate, isIgiDoc);
       const rateDesc = findDescriptionForRate(text, tb.rate, tb.base);
+      const baseHistDesc = matchedHistLine?.description || model?.lines?.[idx]?.description || defaultAccDesc;
       const specificDesc = tb.rate === 0
-        ? (rateDesc || (model?.lines?.[idx]?.description ? `${model.lines[idx].description} (Suplidos Exento 0%)` : `${defaultAccDesc} - Suplidos (Exento 0%)`))
-        : ((model?.lines?.[idx]?.description)
-          ? `${model.lines[idx].description} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`
+        ? (rateDesc || `${baseHistDesc} (Suplidos Exento 0%)`)
+        : ((matchedHistLine?.description || model?.lines?.[idx]?.description)
+          ? `${matchedHistLine?.description || model?.lines?.[idx]?.description} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`
           : rateDesc || `${defaultAccDesc} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`);
-      const lineAccount = model?.lines?.[idx]?.number ? model.lines[idx].number : defaultAccNumber;
-      const lineType = model?.lines?.[idx]?.lineType || defaultAccType;
+      const lineAccount = matchedHistLine?.number || (model?.lines?.[idx]?.number ? model.lines[idx].number : defaultAccNumber);
+      const lineType = matchedHistLine?.lineType || model?.lines?.[idx]?.lineType || defaultAccType;
       return {
         lineType,
         number: lineAccount,
@@ -2570,18 +2574,33 @@ export function propose(
         unitCost: tb.base,
         taxCode: code,
         vatAmount: reverseChargeEffective ? 0 : tb.vat,
-        shortcutDimension1Code: model?.lines?.[idx]?.shortcutDimension1Code || defaultAccDim1,
-        shortcutDimension2Code: model?.lines?.[idx]?.shortcutDimension2Code || defaultAccDim2,
-        dimensionSet: model?.lines?.[idx]?.dimensionSet || defaultAccDimSet,
+        shortcutDimension1Code: matchedHistLine?.shortcutDimension1Code || model?.lines?.[idx]?.shortcutDimension1Code || defaultAccDim1,
+        shortcutDimension2Code: matchedHistLine?.shortcutDimension2Code || model?.lines?.[idx]?.shortcutDimension2Code || defaultAccDim2,
+        dimensionSet: matchedHistLine?.dimensionSet || model?.lines?.[idx]?.dimensionSet || defaultAccDimSet,
       };
     });
   } else if (model && model.lines.length && !hasHistoricalReceiptLines && !isDifferentItemsDoc) {
-    lines = model.lines.map(l => {
+    const hasMixedTaxModel =
+      model.lines.length > 1 &&
+      model.lines.some(ml => rateForTaxCode(ml.taxCode, isIgiDoc) > 0) &&
+      model.lines.some(ml => rateForTaxCode(ml.taxCode, isIgiDoc) === 0);
+    // Si el modelo histórico tenía una línea sujeta y otra exenta (suplido), pero la factura actual es 100% sujeta a IVA (sin suplidos), usar solo las líneas sujetas del modelo
+    const isCurrentFullyTaxed =
+      hasMixedTaxModel &&
+      effectiveNet != null &&
+      absVat != null &&
+      absVat > 0 &&
+      Math.abs(r2(effectiveNet * rateForTaxCode(defaultTaxCode, isIgiDoc)) - absVat) <= 0.10;
+    const sourceModelLines = isCurrentFullyTaxed
+      ? model.lines.filter(ml => rateForTaxCode(ml.taxCode, isIgiDoc) > 0)
+      : model.lines;
+
+    lines = sourceModelLines.map(l => {
       let code = l.taxCode && !l.taxCode.startsWith('472') ? l.taxCode : defaultTaxCode;
       const histRate = rateForTaxCode(code, isIgiDoc);
       const defaultRate = rateForTaxCode(defaultTaxCode, isIgiDoc);
       const isWrongRegime = (isIgiDoc && /^IVA/i.test(code)) || (!isIgiDoc && /^IGI/i.test(code));
-      if (absVat != null && absVat > 0 && (histRate === 0 || isWrongRegime || Math.abs(histRate - defaultRate) > 0.005)) {
+      if (absVat != null && absVat > 0 && (!hasMixedTaxModel || isCurrentFullyTaxed) && (histRate === 0 || isWrongRegime || Math.abs(histRate - defaultRate) > 0.005)) {
         code = defaultTaxCode;
       }
       const rate = rateForTaxCode(code, isIgiDoc);

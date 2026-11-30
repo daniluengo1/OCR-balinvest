@@ -89,13 +89,41 @@ const isValidIsoDate = (d: string | null | undefined): boolean => {
   return y >= 1990 && y <= 2099 && mo >= 1 && mo <= 12 && day >= 1 && day <= 31;
 };
 
-const toForm = (s: Suggestion | null, accountsMap?: Map<string, string>, itemsMap?: Map<string, string>): Form => ({
+const resolveCompanyTaxCode = (rawCode: string, lineVat: number | undefined, taxGroups?: TaxGroup[]): string => {
+  if (!taxGroups || taxGroups.length === 0) return rawCode;
+  if (taxGroups.some(tg => tg.code === rawCode)) return rawCode;
+  const c = (rawCode || '').toUpperCase().replace(/\s/g, '');
+  const isZero = c === '*' || c.includes('EXENTO') || c.includes('NOSUJETO') || c.includes('SINIVA') || c.includes('SUPLIDO') || c === '0' || (lineVat === 0 && c === 'EXENTO');
+  if (isZero) {
+    const zeroGroup = taxGroups.find(tg => tg.rate === 0);
+    if (zeroGroup) return zeroGroup.code;
+  }
+  if (c.includes('21')) {
+    const g21 = taxGroups.find(tg => tg.rate === 21);
+    if (g21) return g21.code;
+  }
+  if (c.includes('10')) {
+    const g10 = taxGroups.find(tg => tg.rate === 10);
+    if (g10) return g10.code;
+  }
+  if (c.includes('4.5') || c.includes('4,5')) {
+    const g45 = taxGroups.find(tg => tg.rate === 4.5);
+    if (g45) return g45.code;
+  }
+  if (c.includes('4')) {
+    const g4 = taxGroups.find(tg => tg.rate === 4);
+    if (g4) return g4.code;
+  }
+  return rawCode;
+};
+
+const toForm = (s: Suggestion | null, accountsMap?: Map<string, string>, itemsMap?: Map<string, string>, taxGroups?: TaxGroup[]): Form => ({
   documentType: (s?.documentType as 'invoice' | 'credit_note') || 'invoice',
   invoiceNo: s?.invoiceNo || '', invoiceDate: s?.invoiceDate || '', postingDate: s?.postingDate || '', dueDate: isValidIsoDate(s?.dueDate) ? s!.dueDate : '',
   postingDescription: s?.postingDescription || '',
   lines: (s?.lines || []).map(l => {
     let desc = l.description || '';
-    const isSuplidoExempt = l.taxCode === 'EXENTO' && /suplido|exento/i.test(desc);
+    const isSuplidoExempt = (l.taxCode === 'EXENTO' || l.taxCode === '*' || l.vatAmount === 0) && /suplido|exento/i.test(desc);
     if (l.lineType === 'Account' && l.number && accountsMap?.has(l.number)) {
       const accName = accountsMap.get(l.number)!;
       desc = isSuplidoExempt ? `${accName} (Suplidos - Exento)` : accName;
@@ -103,8 +131,10 @@ const toForm = (s: Suggestion | null, accountsMap?: Map<string, string>, itemsMa
       const itmName = itemsMap.get(l.number)!;
       desc = isSuplidoExempt ? `${itmName} (Suplidos - Exento)` : itmName;
     }
+    const resolvedTaxCode = resolveCompanyTaxCode(l.taxCode, l.vatAmount, taxGroups);
     return {
       ...l,
+      taxCode: resolvedTaxCode,
       description: desc,
       quantity: toText(l.quantity),
       unitCost: toText(l.unitCost),
@@ -281,9 +311,9 @@ export default function OcrPage() {
     return () => { active = false; };
   }, [selectedCompany]);
 
-  // Auto-enriquecer descripciones de líneas con la descripción de la cuenta o del producto
+  // Auto-enriquecer descripciones de líneas con la descripción de la cuenta o del producto y normalizar taxCode con los grupos de la empresa
   useEffect(() => {
-    if (!accounts.length && !items.length) return;
+    if (!accounts.length && !items.length && !taxGroups.length) return;
     const accMap = new Map(accounts.map(a => [a.number, a.name]));
     const itmMap = new Map(items.map(it => [it.number, it.name]));
     setForms(prev => {
@@ -305,13 +335,19 @@ export default function OcrPage() {
               changed = true;
             }
           }
-          return updatedDesc !== line.description ? { ...line, description: updatedDesc } : line;
+          const resolvedTax = resolveCompanyTaxCode(line.taxCode, toNum(line.vatAmount), taxGroups);
+          if (resolvedTax !== line.taxCode) {
+            changed = true;
+          }
+          return (updatedDesc !== line.description || resolvedTax !== line.taxCode)
+            ? { ...line, description: updatedDesc, taxCode: resolvedTax }
+            : line;
         });
         next[file] = { ...form, lines: newLines };
       }
       return changed ? next : prev;
     });
-  }, [accounts, items]);
+  }, [accounts, items, taxGroups]);
 
   // Un PDF por llamada (límite de 4,5 MB por petición en Vercel), dos a la vez
   const parse = async (file: File, vendor?: string) => {
@@ -368,7 +404,7 @@ export default function OcrPage() {
             ...docResult,
             loading: false,
           });
-          newForms[docResult.file] = toForm(docResult.suggestion, accMap, itmMap);
+          newForms[docResult.file] = toForm(docResult.suggestion, accMap, itmMap, taxGroups);
           newStatus[docResult.file] = {};
         }
 
@@ -395,7 +431,7 @@ export default function OcrPage() {
       setDocs(l => l.map(d => (d.file === file.name ? { ...json, file: file.name, loading: false } : d)));
       const accMap = new Map(accounts.map(a => [a.number, a.name]));
       const itmMap = new Map(items.map(it => [it.number, it.name]));
-      setForms(f => ({ ...f, [file.name]: toForm(json.suggestion, accMap, itmMap) }));
+      setForms(f => ({ ...f, [file.name]: toForm(json.suggestion, accMap, itmMap, taxGroups) }));
       setStatus(s => ({ ...s, [file.name]: {} }));
       if (json.vendor) setSelected(prev => new Set(prev).add(file.name));
     } catch (e: any) {
@@ -1035,9 +1071,10 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   const taxLabel = isIgi ? 'IGI' : 'IVA';
 
   const getTaxRate = (code: string): number => {
+    const c = (code || '').toUpperCase().replace(/\s/g, '');
+    if (c === '*' || c.includes('EXENTO') || c.includes('NOSUJETO') || c.includes('SINIVA') || c.includes('SUPLIDO') || c.includes('EXEMPT') || c === '0' || /(?:^|\D)0%?$/.test(c)) return 0;
     const tg = taxGroups.find(t => t.code === code);
     if (tg && typeof tg.rate === 'number') return tg.rate;
-    const c = (code || '').toUpperCase().replace(/\s/g, '');
     if (c.includes('21')) return 21;
     if (c.includes('9.5') || c.includes('9,5')) return 9.5;
     if (c.includes('10')) return 10;
@@ -1047,7 +1084,6 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
     if (c.includes('4')) return 4;
     if (c.includes('1')) return 1;
     if (c.includes('7')) return 7;
-    if (c.includes('EXENTO') || c.includes('NO SUJETO') || c.includes('EXEMPT') || c.includes('0')) return 0;
     if (c.includes('IGI')) return 4.5;
     return isIgi ? 4.5 : 21;
   };
@@ -1317,12 +1353,12 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                           loading={loadingAccounts}
                           disabled={false}
                           onChange={(num, name, vatProdGroup) => {
-                            const isExemptSuplido = l.taxCode === 'EXENTO' && toNum(l.vatAmount) === 0 && ((f?.lines.length || 0) > 1 || /suplido|exento/i.test(l.description || ''));
+                            const isExemptSuplido = (l.taxCode === 'EXENTO' || l.taxCode === '*' || toNum(l.vatAmount) === 0) && ((f?.lines.length || 0) > 1 || /suplido|exento/i.test(l.description || ''));
                             setLine(i, 'number', num);
                             if (name) {
                               setLine(i, 'description', isExemptSuplido ? `${name} (Suplidos - Exento)` : name);
                             }
-                            const effectiveVat = isExemptSuplido ? 'EXENTO' : (vatProdGroup || l.taxCode || 'IVA21');
+                            const effectiveVat = isExemptSuplido ? resolveCompanyTaxCode(l.taxCode || 'EXENTO', 0, taxGroups) : (vatProdGroup || l.taxCode || 'IVA21');
                             setLine(i, 'taxCode', effectiveVat);
                             updateVat(i, l.quantity, l.unitCost, effectiveVat);
                           }}
@@ -1426,6 +1462,11 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                           className={`${input} w-28 font-semibold text-xs py-1`}
                         >
                           {!l.taxCode && <option value="">— Seleccionar —</option>}
+                          {l.taxCode && !taxGroups.some(tg => tg.code === l.taxCode) && (
+                            <option value={l.taxCode}>
+                              {l.taxCode} ({getTaxRate(l.taxCode)}%)
+                            </option>
+                          )}
                           {taxGroups.map(tg => (
                             <option key={tg.code} value={tg.code}>
                               {tg.code} ({tg.rate}%)

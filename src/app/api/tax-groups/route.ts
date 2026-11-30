@@ -13,7 +13,7 @@ export async function GET(req: NextRequest) {
     const fiscalSetup = await getCompanyFiscalSetup(ctx);
 
     const force = url.searchParams.get('refresh') === 'true';
-    const taxGroups = await cached(`tax-groups:${ctx.companyName}`, 6 * HOUR, async () => {
+    const taxGroups = await cached(`tax-groups:v2:${ctx.companyName}`, 6 * HOUR, async () => {
       let raw: any[] = [];
       try {
         raw = await bcFetchAll(`${ctx.apiBase}/taxGroups`, ctx.token);
@@ -22,7 +22,9 @@ export async function GET(req: NextRequest) {
       }
 
       const parseRate = (code: string, name: string): number => {
+        const cleanCode = (code || '').trim().toUpperCase();
         const c = (code + ' ' + name).toUpperCase();
+        if (cleanCode === '*' || cleanCode === '0' || /exento|no\s*sujeto|sin\s*iva|suplido|dua|exempt|superredu|(?:^|\D)0\s*%?$/i.test(c)) return 0;
         if (c.includes('21')) return 21;
         if (c.includes('10')) return 10;
         if (c.includes('9.5') || c.includes('9,5')) return 9.5;
@@ -35,7 +37,6 @@ export async function GET(req: NextRequest) {
         if (/\b(?:RED|REDUIT|REDUCIDO)\b/i.test(c)) return fiscalSetup.isAndorra ? 1 : 10;
         if (/\b(?:ESP|ESPECIAL)\b/i.test(c)) return fiscalSetup.isAndorra ? 2.5 : 4;
         if (/\b(?:INC|INCREMENTAT|INCREMENTADO)\b/i.test(c)) return 9.5;
-        if (/exento|no sujeto|dua|exempt|superredu/i.test(c)) return 0;
         return fiscalSetup.isAndorra ? 4.5 : 21;
       };
 
