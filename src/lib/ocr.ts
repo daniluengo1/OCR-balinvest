@@ -417,8 +417,21 @@ export async function pdfText(
 ): Promise<string> {
   let t = '';
   try {
-    const { text } = await extractText(await getDocumentProxy(data.slice()), { mergePages: true });
-    t = String(text || '').replace(/[ \t]+/g, ' ').trim();
+    const proxy = await getDocumentProxy(data.slice());
+    const { text: pagesText } = await extractText(proxy, { mergePages: false });
+    if (Array.isArray(pagesText) && pagesText.length > 1) {
+      const firstPage = String(pagesText[0] || '').replace(/[ \t]+/g, ' ').trim();
+      const hasFirstPageSuplidosTable = /BASE\s+IMPONIBLE\s+%\s*IVA\s+IVA\s+SUPLIDOS(?:\s+PROV\.?\s*FONDOS)?\s+IMPORTE\s+L[IÍ]QUIDO/i.test(firstPage);
+      if (hasFirstPageSuplidosTable) {
+        // Si la página 1 ya contiene la factura completa con su tabla resumen de suplidos y las páginas siguientes son los justificantes adjuntos del suplido, usar solo la página 1 para la extracción de datos de la factura principal
+        t = firstPage;
+      } else {
+        t = pagesText.map(p => String(p || '')).join('\n').replace(/[ \t]+/g, ' ').trim();
+      }
+    } else {
+      const raw = Array.isArray(pagesText) ? pagesText.join('\n') : String(pagesText || '');
+      t = raw.replace(/[ \t]+/g, ' ').trim();
+    }
   } catch {}
 
   // Si el texto extraído es nulo, vacío o tiene menos de 40 caracteres útiles, es un documento escaneado / fotocopia
@@ -1410,10 +1423,23 @@ export function guessHeader(t: string, filename?: string) {
     tableDueDate = parseDate(headerTableMatch[3]);
   }
 
+  // 0a1. Tabla de cabecera FECHA | CLIENTE | FACTURA (ej. Gibernau Asesores / SDG: "FACTURA 30/11/26 3620 26/2547")
+  if (!invoiceNo) {
+    const fechaClienteFactura = t.match(/(?:FECHA\s+CLIENTE\s+FACTURA|\bFACTURA)\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})\s+(\d{1,10})\s+([A-Z0-9]{1,6}[\/\-]\d{1,8})\b/i);
+    if (fechaClienteFactura) {
+      const d = parseDate(fechaClienteFactura[1].trim());
+      if (d) tableInvDate = d;
+      const c = cleanInvoiceCandidate(fechaClienteFactura[3].trim());
+      if (c) invoiceNo = c;
+    }
+  }
+
   // 0a2. Tabla de cabecera N. Factura Fecha (ej. CompsaOnline / ERPs con cabecera tabular)
-  const nFacturaTable = t.match(/([A-Z0-9][A-Z0-9\-_\/. ]{1,20})\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})[^\n\r]*[\r\n]+\s*(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s+(?:Fecha|Data)/i)
-    || t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s+(?:Fecha|Data)[^\n\r]*[\r\n]+\s*([A-Z0-9][A-Z0-9\-_\/. ]{1,20})\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i)
-    || t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/. ]{1,20})[^\n\r\d]+(?:Fecha|Data)\s*[:.]?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i);
+  const nFacturaTable = (!invoiceNo ? (
+    t.match(/([A-Z0-9][A-Z0-9\-_\/.]{1,20})\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})[^\n\r]*[\r\n]+\s*(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s+(?:Fecha|Data)/i)
+    || t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s+(?:Fecha|Data)[^\n\r]*[\r\n]+\s*([A-Z0-9][A-Z0-9\-_\/.]{1,20})\s+(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i)
+    || t.match(/(?:N[º°o.]?\s*(?:de\s+)?Factura|Factura\s+N[º°o.]?)\s*[:.]?\s*([A-Z0-9][A-Z0-9\-_\/.]{1,20})[^\n\r\d]+(?:Fecha|Data)\s*[:.]?\s*(\d{1,2}[\/\-.]\d{1,2}[\/\-.]\d{2,4})/i)
+  ) : null);
   if (nFacturaTable) {
     const c = cleanInvoiceCandidate(nFacturaTable[1].trim());
     if (c) invoiceNo = c;
@@ -1677,7 +1703,7 @@ export function guessHeader(t: string, filename?: string) {
     invoiceDate = tableInvDate;
   }
   if (!invoiceDate) {
-    invoiceDate = dates(t.slice(0, 1500)).find(d => {
+    invoiceDate = dates(t.slice(0, 3500)).find(d => {
       const y = parseInt(d.iso.slice(0, 4), 10);
       return y >= 2020 && y <= 2030;
     })?.iso || '';
@@ -1763,6 +1789,31 @@ export function parseAmount(s: string): number | null {
 export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
   const breakdowns: TaxBreakdownItem[] = [];
 
+  // Patrón 0: Tabla con columna SUPLIDOS (ej. Gibernau / SDG: "BASE IMPONIBLE % IVA IVA SUPLIDOS PROV. FONDOS IMPORTE LIQUIDO 825,00 21 % 173,25 172,97 1.171,22")
+  const suplidosTableRe = /BASE\s+IMPONIBLE\s+%\s*IVA\s+IVA\s+SUPLIDOS(?:\s+PROV\.?\s*FONDOS)?\s+IMPORTE\s+L[IÍ]QUIDO[\s:]*([\d.,']+)(?:\s*(?:EUR|€))?\s+(\d{1,2}(?:[.,]\d+)?)\s*%\s+([\d.,']+)(?:\s*(?:EUR|€))?\s+([\d.,']+)(?:\s*(?:EUR|€))?(?:\s+([\d.,']+)(?:\s*(?:EUR|€))?)?(?:\s+([\d.,']+)(?:\s*(?:EUR|€))?)?/i;
+  const supTableMatch = t.match(suplidosTableRe);
+  if (supTableMatch) {
+    const base = parseAmount(supTableMatch[1]);
+    const rate = parseFloat(supTableMatch[2].replace(',', '.'));
+    const vat = parseAmount(supTableMatch[3]);
+    const col4 = parseAmount(supTableMatch[4]);
+    const col5 = supTableMatch[5] ? parseAmount(supTableMatch[5]) : null;
+    const col6 = supTableMatch[6] ? parseAmount(supTableMatch[6]) : null;
+    if (base != null && vat != null && isFinite(rate) && rate > 0) {
+      const expectedVat = Math.round(base * (rate / 100) * 100) / 100;
+      if (Math.abs(expectedVat - vat) <= 0.10) {
+        breakdowns.push({ rate, base, vat });
+        if (col4 != null && col4 > 0) {
+          const totalCandidate = col6 ?? col5;
+          if (totalCandidate != null && Math.abs(Math.round((base + vat + col4) * 100) - Math.round(totalCandidate * 100)) <= 5) {
+            breakdowns.push({ rate: 0, base: col4, vat: 0 });
+          }
+        }
+        return breakdowns;
+      }
+    }
+  }
+
   // Patrón 1b: Formato horizontal Andorra / España: "IMPORT: 345,00 IGI 4,5% 15,53" o "BASE: 100,00 IVA 21%: 21,00"
   const re1b = /(?:IMPORT|IMPORTE|BASE|SUBTOTAL|Total)[\s|*:\-]*([-–—]?\s*\d[\d.,']*)[\s€|*]*(?:(?:CUOTA|QUOTA|IMPORTE|IMPORT)?\s*(?:IGI|IVA|I\.G\.I\.|VAT|161|1G1))[\s*:|]*(\d+(?:[.,]\d+)?)\s*%[\s|*:\-]*([-–—]?\s*\d[\d.,']*)/gi;
   for (const m of t.matchAll(re1b)) {
@@ -1834,6 +1885,16 @@ export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
         const expectedVat = Math.round(base * (rate / 100) * 100) / 100;
         if (Math.abs(expectedVat - vat) <= 0.05) {
           breakdowns.push({ rate, base, vat });
+          // Si hay un 4º importe que no es base+vat y va seguido de un 5º importe que cuadra con base+vat+suplido
+          if (m[4]) {
+            const col4 = parseAmount(m[4]);
+            const afterSlice = t.slice((m.index ?? 0) + m[0].length, (m.index ?? 0) + m[0].length + 40);
+            const col5Match = afterSlice.match(/^\s*(?:EUR|€)?\s*([\d.,']+)/i);
+            const col5 = col5Match ? parseAmount(col5Match[1]) : null;
+            if (col4 != null && col4 > 0 && col5 != null && Math.abs(Math.round((base + vat + col4) * 100) - Math.round(col5 * 100)) <= 5 && /\bsuplidos?\b/i.test(t)) {
+              breakdowns.push({ rate: 0, base: col4, vat: 0 });
+            }
+          }
           break;
         }
       }
@@ -1872,12 +1933,55 @@ export function parseTaxBreakdowns(t: string): TaxBreakdownItem[] {
     }
   }
 
+  // Patrón 4: Si ya se detectó desglose sujeto a IVA pero la factura incluye además una partida explícita de SUPLIDOS (exenta 0%)
+  if (breakdowns.length > 0 && !breakdowns.some(b => b.rate === 0) && /\bsuplidos?\b/i.test(t)) {
+    const sumB = breakdowns.reduce((s, b) => s + b.base, 0);
+    const sumV = breakdowns.reduce((s, b) => s + b.vat, 0);
+    for (const sm of t.matchAll(/(?:total\s+suplidos|gastos\s+suplidos|suplidos(?:\s+exentos|\s+seg[úu]n\s+anexo)?)\s*[:.]?\s*€?\s*([\d.,']+)\s*(?:EUR|€)?/gi)) {
+      const supVal = parseAmount(sm[1]);
+      if (supVal != null && supVal > 0) {
+        const expectedTotal = Math.round((sumB + sumV + supVal) * 100) / 100;
+        const allAmounts = amounts(t);
+        if (allAmounts.some(a => Math.abs(a - expectedTotal) <= 0.05)) {
+          breakdowns.push({ rate: 0, base: supVal, vat: 0 });
+          break;
+        }
+      }
+    }
+  }
+
   return breakdowns;
 }
 
-export function findDescriptionForRate(t: string, rate: number): string | null {
+export function findDescriptionForRate(t: string, rate: number, base?: number): string | null {
   const lines = t.split('\n').map(l => l.trim()).filter(Boolean);
   const rateInt = Math.round(rate);
+  if (rateInt === 0) {
+    // Buscar línea de suplido (por importe exacto o palabra clave "suplido" / "minuta")
+    if (base != null && base > 0) {
+      const formattedComma = base.toFixed(2).replace('.', ',');
+      const formattedDot = base.toFixed(2);
+      for (const line of lines) {
+        if ((line.includes(formattedComma) || line.includes(formattedDot)) && !/BASE\s+IMPONIBLE|IMPORTE\s+L[IÍ]QUIDO|TOTAL\s+FACTURA/i.test(line)) {
+          const cleaned = line
+            .replace(new RegExp(String.raw`\s*[-–—]?\s*(?:${formattedComma.replace('.', '\\.')}|${formattedDot.replace('.', '\\.')})\s*(?:EUR|€)?\s*$`, 'i'), '')
+            .trim();
+          if (cleaned.length >= 4 && cleaned.length < 120 && !/^[\d.,%\s€]+$/.test(cleaned)) {
+            return /^suplido/i.test(cleaned) ? `${cleaned} (Exento 0%)` : `Suplidos - ${cleaned} (Exento 0%)`;
+          }
+        }
+      }
+    }
+    for (const line of lines) {
+      if (/\b(?:suplidos?|minuta)\b/i.test(line) && !/BASE\s+IMPONIBLE|IMPORTE\s+L[IÍ]QUIDO/i.test(line)) {
+        const cleaned = line.replace(/\s+[\d.,']+\s*(?:EUR|€)?\s*$/, '').trim();
+        if (cleaned.length >= 4 && cleaned.length < 120) {
+          return /^suplido/i.test(cleaned) ? `${cleaned} (Exento 0%)` : `Suplidos - ${cleaned} (Exento 0%)`;
+        }
+      }
+    }
+    return /\bsuplidos?\b/i.test(t) ? 'Suplidos (Exento 0%)' : null;
+  }
   for (const line of lines) {
     if (new RegExp(String.raw`\b${rateInt}\s*%\s*(?:de\s+)?(?:IVA|IGI)\b`, 'i').test(line) && !/^BASE\b/i.test(line) && !/IVA\s*\d+%/i.test(line)) {
       const cleaned = line
@@ -2136,7 +2240,7 @@ export function totals(t: string) {
       // Inglés
       new RegExp(wbStart + String.raw`(?:total\s+amount\s+due|invoice\s+amount\s+due|total\s+due|amount\s+due|total\s+payable|balance\s+due|grand\s+total)` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Español / Catalán / Andorrano
-      new RegExp(wbStart + String.raw`(?:importe\s+(?:de\s+la\s+)?factura\s+debido|import\s+total(?:\s+a\s+pagar)?|importe\s+total(?:\s+debido)?|total\s+(?:factura|a\s+pagar|importe|import|documento|document))` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
+      new RegExp(wbStart + String.raw`(?:importe\s+l[ií]quido|total\s+l[ií]quido|l[ií]quido\s+a\s+percibir|importe\s+(?:de\s+la\s+)?factura\s+debido|import\s+total(?:\s+a\s+pagar)?|importe\s+total(?:\s+debido)?|total\s+(?:factura|a\s+pagar|a\s+percibir|importe|import|documento|document))` + wbEnd + String.raw`\s*[:.]?\s*(${numRe})(?:PLN|EUR|SEK|CZK|[a-z]{3}|[$€£]|\s|$)`, 'iu'),
       // Total con divisa al final (ej. recuadros de totales con datos bancarios interpuestos)
       new RegExp(wbStart + String.raw`(?:TOTAL|TOTAL\s+FACTURA|IMPORTE\s+TOTAL)\b[^\d€$£]{0,100}?(${numRe})\s*[$€£]`, 'iu'),
       // Genérico internacional
@@ -2449,9 +2553,12 @@ export function propose(
 
     lines = taxBreakdown.map((tb, idx) => {
       const code = taxCodeForRate(tb.rate, isIgiDoc);
-      const specificDesc = (model?.lines?.[idx]?.description)
-        ? `${model.lines[idx].description} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`
-        : findDescriptionForRate(t, tb.rate) || `${defaultAccDesc} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`;
+      const rateDesc = findDescriptionForRate(text, tb.rate, tb.base);
+      const specificDesc = tb.rate === 0
+        ? (rateDesc || (model?.lines?.[idx]?.description ? `${model.lines[idx].description} (Suplidos Exento 0%)` : `${defaultAccDesc} - Suplidos (Exento 0%)`))
+        : ((model?.lines?.[idx]?.description)
+          ? `${model.lines[idx].description} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`
+          : rateDesc || `${defaultAccDesc} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`);
       const lineAccount = model?.lines?.[idx]?.number ? model.lines[idx].number : defaultAccNumber;
       const lineType = model?.lines?.[idx]?.lineType || defaultAccType;
       return {
@@ -3829,8 +3936,21 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
     const isBlank = rawText.trim().length === 0;
     const h = guessHeader(flatText);
     const ind = parsePageIndicator(rawText);
+    const standalonePagMatch = !ind ? rawText.match(/\bP[áaà]g(?:ina)?\.?\s*(\d{1,3})\b/i) : null;
+    const standalonePage = standalonePagMatch ? parseInt(standalonePagMatch[1], 10) : null;
     const isCreditNote = /\b(nota\s+de\s+cr[eé]dito|abono|factura\s+rectificativa|credit\s+note|credit\s+memo|gutschrift|avoir)\b/i.test(flatText.slice(0, 1000));
     const cifs = [...rawText.matchAll(/\b([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|[0-9]{8}[A-Z]|ES[0-9A-Z]{8,9}|[A-Z]\d{6}[A-Z]|AD[A-Z0-9]{8})\b/gi)].map(m => m[1].toUpperCase());
+    const pageTots = isBlank ? null : totals(flatText);
+    const suplidoAmounts: number[] = [];
+    if (pageTots?.taxBreakdown) {
+      for (const tb of pageTots.taxBreakdown) {
+        if (tb.rate === 0 && tb.base > 0) suplidoAmounts.push(tb.base);
+      }
+    }
+    for (const sm of flatText.matchAll(/suplido[^\d\r\n]{0,40}?([\d.,']+)/gi)) {
+      const sv = parseAmount(sm[1]);
+      if (sv != null && sv > 0 && !suplidoAmounts.includes(sv)) suplidoAmounts.push(sv);
+    }
     return {
       pageIndex: idx,
       text: flatText,
@@ -3839,7 +3959,10 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
       invoiceDate: h.invoiceDate,
       isCreditNote,
       pageIndicator: ind,
+      standalonePage,
       cifs: [...new Set(cifs)],
+      total: pageTots?.total ?? null,
+      suplidoAmounts,
     };
   });
 
@@ -3870,6 +3993,37 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
       }
     } else if (!isNewDoc && prev.pageIndicator && prev.pageIndicator.current === prev.pageIndicator.total) {
       isNewDoc = true;
+    }
+
+    // 1b. Numeración "Pág. 1" -> "Pág. 2" sin total de páginas (ej. Registro Mercantil)
+    if (!isNewDoc && !isExplicitContinuation && prev.standalonePage != null && curr.standalonePage != null) {
+      if (curr.standalonePage === prev.standalonePage + 1) {
+        isNewDoc = false;
+        isExplicitContinuation = true;
+      }
+    }
+
+    // 1c. Justificantes / anexos de suplidos incluidos en el mismo PDF de la factura principal
+    if (!isNewDoc && !isExplicitContinuation) {
+      const hasNextContinuation = i + 1 < n && metas[i + 1].standalonePage != null && metas[i + 1].standalonePage === (curr.standalonePage ?? 1) + 1;
+      const nextContinuationTotal = hasNextContinuation ? metas[i + 1].total : null;
+      const candidateTotals = [curr.total, nextContinuationTotal].filter((v): v is number => v != null && v > 0);
+      const combinedAnnexText = hasNextContinuation ? `${curr.text} ${metas[i + 1].text}` : curr.text;
+      const combinedAnnexAmounts = amounts(combinedAnnexText);
+
+      const isSuplidoAnnex = currentGroup.some(gIdx => {
+        const gMeta = metas[gIdx];
+        if (gMeta.suplidoAmounts.length === 0) return false;
+        if (curr.invoiceNo && gMeta.text.includes(curr.invoiceNo)) return true;
+        if (candidateTotals.some(ct => gMeta.suplidoAmounts.some(sa => Math.abs(sa - ct) <= 0.05))) return true;
+        if (gMeta.suplidoAmounts.some(sa => combinedAnnexAmounts.some(a => Math.abs(a - sa) <= 0.02))) return true;
+        return false;
+      });
+
+      if (isSuplidoAnnex) {
+        isNewDoc = false;
+        isExplicitContinuation = true;
+      }
     }
 
     // 2. Si no es continuación explícita de página anterior, evaluar número de factura y tipo
@@ -4028,7 +4182,11 @@ export async function splitMultiDocumentPdf(
       const docTag = seg.isCreditNote ? 'abono' : 'factura';
       const cleanInv = seg.invoiceNo ? `_${seg.invoiceNo.replace(/[^a-zA-Z0-9\-_]/g, '')}` : '';
       const subFileName = `${baseName}_${docTag}_${pageStr}${cleanInv}.pdf`;
-      const segText = seg.pages.map(p => text[p] || '').filter(Boolean).join('\n\n');
+      const firstPageText = String(text[seg.pages[0]] || '').trim();
+      const hasFirstPageSuplidosTable = seg.pages.length > 1 && /BASE\s+IMPONIBLE\s+%\s*IVA\s+IVA\s+SUPLIDOS(?:\s+PROV\.?\s*FONDOS)?\s+IMPORTE\s+L[IÍ]QUIDO/i.test(firstPageText);
+      const segText = hasFirstPageSuplidosTable
+        ? firstPageText
+        : seg.pages.map(p => text[p] || '').filter(Boolean).join('\n\n');
 
       results.push({
         docIndex: seg.docIndex,

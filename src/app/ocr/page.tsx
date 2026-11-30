@@ -95,10 +95,13 @@ const toForm = (s: Suggestion | null, accountsMap?: Map<string, string>, itemsMa
   postingDescription: s?.postingDescription || '',
   lines: (s?.lines || []).map(l => {
     let desc = l.description || '';
+    const isSuplidoExempt = l.taxCode === 'EXENTO' && /suplido|exento/i.test(desc);
     if (l.lineType === 'Account' && l.number && accountsMap?.has(l.number)) {
-      desc = accountsMap.get(l.number)!;
+      const accName = accountsMap.get(l.number)!;
+      desc = isSuplidoExempt ? `${accName} (Suplidos - Exento)` : accName;
     } else if (l.lineType === 'Item' && l.number && itemsMap?.has(l.number)) {
-      desc = itemsMap.get(l.number)!;
+      const itmName = itemsMap.get(l.number)!;
+      desc = isSuplidoExempt ? `${itmName} (Suplidos - Exento)` : itmName;
     }
     return {
       ...l,
@@ -1314,11 +1317,12 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                           loading={loadingAccounts}
                           disabled={false}
                           onChange={(num, name, vatProdGroup) => {
+                            const isExemptSuplido = l.taxCode === 'EXENTO' && toNum(l.vatAmount) === 0 && ((f?.lines.length || 0) > 1 || /suplido|exento/i.test(l.description || ''));
                             setLine(i, 'number', num);
                             if (name) {
-                              setLine(i, 'description', name);
+                              setLine(i, 'description', isExemptSuplido ? `${name} (Suplidos - Exento)` : name);
                             }
-                            const effectiveVat = vatProdGroup || l.taxCode || 'IVA21';
+                            const effectiveVat = isExemptSuplido ? 'EXENTO' : (vatProdGroup || l.taxCode || 'IVA21');
                             setLine(i, 'taxCode', effectiveVat);
                             updateVat(i, l.quantity, l.unitCost, effectiveVat);
                           }}
