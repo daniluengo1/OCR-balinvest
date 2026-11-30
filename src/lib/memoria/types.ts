@@ -74,7 +74,8 @@ export type FieldItem = { id: string; label: string; def?: string; src?: string;
 
 export type Block =
   | { t: "h"; text: string }
-  | { t: "p"; text: string; style?: "italic" | "bold" | "muted" }
+  // editable: en la app, los campos {id} del texto se pueden editar ahí mismo (en el PDF sale el texto)
+  | { t: "p"; text: string; style?: "italic" | "bold" | "muted"; editable?: boolean }
   | { t: "bullets"; items: string[] }
   | { t: "numbered"; items: string[] }
   | { t: "yesno"; id: string; num?: string; label: string; detail?: { id: string; label: string; def?: string }; amount?: { id: string; label: string } }

@@ -138,8 +138,8 @@ function unmapped(L: Ledger, N: number): string[] {
 export function buildEstats(L: Ledger, N: number, t: T): Form[] {
   const header = (title: string): Block[] => [
     { t: "h", text: t("1. Dades de l’obligat tributari", "1. Datos del obligado tributario") },
-    { t: "p", text: t("Nom o raó social: {n1.nom}", "Nombre o razón social: {n1.nom}") },
-    { t: "p", text: t("Núm. de Registre Tributari (NRT): {n1.nrt}", "Núm. de Registro Tributario (NRT): {n1.nrt}") },
+    { t: "p", text: t("Nom o raó social: {n1.nom}", "Nombre o razón social: {n1.nom}"), editable: true },
+    { t: "p", text: t("Núm. de Registre Tributari (NRT): {n1.nrt}", "Núm. de Registro Tributario (NRT): {n1.nrt}"), editable: true },
     { t: "p", text: t("Exercici econòmic (dia / mes / any): del 01/01/{N} al 31/12/{N}", "Ejercicio económico (día / mes / año): del 01/01/{N} al 31/12/{N}") },
     { t: "h", text: title },
   ];

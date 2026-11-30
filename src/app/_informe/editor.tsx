@@ -483,6 +483,7 @@ function BlockView({ block: b }: { block: Block }) {
     case "h":
       return <h3 className="mt-2 text-sm font-bold text-zinc-900">{b.text}</h3>;
     case "p":
+      if (b.editable) return <EditableParagraph text={b.text} />;
       return <p className={b.style === "italic" ? "italic" : b.style === "bold" ? "font-semibold" : b.style === "muted" ? "font-sans text-sm text-amber-800 dark:text-amber-300" : ""}>{fill(b.text)}</p>;
     case "bullets":
       return <ul className="ml-6 list-disc space-y-1">{b.items.map((x, i) => <li key={i}>{x}</li>)}</ul>;
@@ -511,6 +512,33 @@ function BlockView({ block: b }: { block: Block }) {
     case "sections":
       return <SectionsView b={b} />;
   }
+}
+
+/** Párrafo con campos editables en línea («Nom o raó social: [____]»). Se guardan en el mismo campo
+ *  que en la nota 1, así que el cambio sale también allí, en el PDF y en el XML. */
+function EditableParagraph({ text }: { text: string }) {
+  const { doc, field, set } = useEd();
+  const parts = text.split(/(\{[a-z0-9_]+\.[a-z0-9_.]+\})/gi);
+  return (
+    <p className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+      {parts.map((part, i) => {
+        const m = part.match(/^\{([a-z0-9_]+\.[a-z0-9_.]+)\}$/i);
+        if (!m) return part ? <span key={i}>{fillText(part, doc, (id) => field(id))}</span> : null;
+        const id = m[1];
+        const value = field(id);
+        return (
+          <input
+            key={i}
+            aria-label={part}
+            value={value}
+            onChange={(e) => set(id, e.target.value, true)}
+            size={Math.max(12, value.length + 2)}
+            className="max-w-full rounded border border-zinc-300 bg-white px-2 py-0.5 font-sans text-sm outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500"
+          />
+        );
+      })}
+    </p>
+  );
 }
 
 function TextInput({ id, def, multiline, label }: { id: string; def?: string; multiline?: boolean; label?: string }) {
@@ -608,7 +636,7 @@ function NumberInput({ valueKey }: { valueKey: string }) {
 /* ------------------------------------------------------------------ */
 
 function TableView({ t: tb }: { t: TableBlock }) {
-  const { saved, set, R, t } = useEd();
+  const { saved, set, R, t, doc } = useEd();
   const rows = rowsOf(tb, saved);
   const added = Array.isArray(saved[`${tb.id}.__rows`]) ? (saved[`${tb.id}.__rows`] as string[]) : [];
   const hasNotes = tb.rows.some((r) => r.note);
@@ -624,8 +652,12 @@ function TableView({ t: tb }: { t: TableBlock }) {
   if (tb.check) {
     const parts = tb.check.equals.split(".");
     const [tid, rk] = [parts.slice(0, -1).join("."), parts.at(-1)!];
-    const bad = tb.cols.some((c) => Math.abs(R.num(tb.id, tb.check!.row, c.key) - R.num(tid, rk, c.key)) > 0.005);
-    if (bad) check = tb.check.message;
+    // Se dice qué columna (ejercicio) no cuadra y por cuánto: a veces solo falla el comparativo por céntimos
+    const bad = tb.cols
+      .map((c) => ({ c, a: R.num(tb.id, tb.check!.row, c.key), b: R.num(tid, rk, c.key) }))
+      .filter((x) => Math.abs(x.a - x.b) > 0.005)
+      .map((x) => tr(doc.lang as Lang, "checkDiff", { col: x.c.label, a: fmt(x.a), b: fmt(x.b), d: fmt(Math.abs(x.a - x.b)) }));
+    if (bad.length) check = `${tb.check.message} ${bad.join(" · ")}`;
   }
 
   return (

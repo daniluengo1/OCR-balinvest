@@ -94,6 +94,7 @@ const DICT = {
   xlZeros: ["{n} cel·les de columnes que a l’Excel estan tot a 0 mentre BC té imports: s’entén que no es van omplir i es mantenen els de BC.", "{n} celdas de columnas que en el Excel están todo a 0 mientras BC tiene importes: se entiende que no se rellenaron y se mantienen los de BC."],
   xlZerosOn: ["{n} cel·les estan a 0 a l’Excel però tenen import a BC: s’importaran els zeros (l’Excel mana). Desmarca-ho si són caselles que no es van omplir i vols mantenir els imports de BC.", "{n} celdas están a 0 en el Excel pero tienen importe en BC: se importarán los ceros (manda el Excel). Desmárcalo si son casillas que no se rellenaron y quieres mantener los importes de BC."],
   xlZerosInclude: ["Importar també aquests zeros", "Importar también estos ceros"],
+  checkDiff: ["{col}: {a} ≠ {b} (diferència {d})", "{col}: {a} ≠ {b} (diferencia {d})"],
   xlTotals: ["Totals de l’Excel que no quadraran amb la suma de la app ({n})", "Totales del Excel que no cuadrarán con la suma de la app ({n})"],
   xlTotalsHint: ["La app recalcula els totals a partir de les files; revisa l’Excel si alguna diferència no s’explica.", "La app recalcula los totales a partir de las filas; revisa el Excel si alguna diferencia no se explica."],
   xlMissing: ["Files de l’Excel sense equivalent a la memòria ({n})", "Filas del Excel sin equivalente en la memoria ({n})"],
