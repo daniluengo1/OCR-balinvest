@@ -160,7 +160,7 @@ function sharesInformative(a: Set<string>, b: Set<string>): boolean {
 }
 
 // Tipos de contrapartida que se pueden elegir en la pantalla
-const SUGGESTABLE = new Set<CounterType>(['G/L Account', 'Vendor', 'Customer', 'Bank Account']);
+const SUGGESTABLE = new Set<CounterType>(['G/L Account', 'Vendor', 'Customer', 'Bank Account', 'Employee']);
 
 // Conceptos bancarios habituales → grupo del plan de cuentas (sign: 1 entrada, -1 salida)
 const BASE_RULES: Array<{ re: RegExp; sign: 1 | -1; prefixes: string[]; label: string; prefer?: RegExp }> = [

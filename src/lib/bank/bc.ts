@@ -237,16 +237,18 @@ export async function getOpenDocs(ctx: BcContext): Promise<OpenDoc[]> {
 }
 
 export async function getParties(ctx: BcContext): Promise<{ parties: Party[]; glAccounts: GlAccountInfo[] }> {
-  const [vendors, customers, banks, accounts] = await Promise.all([
+  const [vendors, customers, banks, accounts, employees] = await Promise.all([
     tryFetch(`${ctx.apiBase}/vendors?$select=number,displayName,blocked`, ctx.token),
     tryFetch(`${ctx.apiBase}/customers?$select=number,displayName,blocked`, ctx.token),
     tryFetch(`${ctx.apiBase}/bankAccounts?$select=number,displayName,iban`, ctx.token),
     tryFetch(`${ctx.apiBase}/accounts?$filter=accountType eq 'Posting'&$select=number,displayName,directPosting,blocked`, ctx.token),
+    tryFetch(`${ctx.apiBase}/employees?$select=number,displayName`, ctx.token),
   ]);
   const parties: Party[] = [
     ...(vendors || []).map((v: any) => ({ type: 'Vendor' as const, no: v.number, name: v.displayName || v.number })),
     ...(customers || []).map((c: any) => ({ type: 'Customer' as const, no: c.number, name: c.displayName || c.number })),
     ...(banks || []).map((b: any) => ({ type: 'Bank Account' as const, no: b.number, name: b.displayName || b.number, iban: b.iban })),
+    ...(employees || []).map((e: any) => ({ type: 'Employee' as const, no: e.number, name: e.displayName || e.number })),
   ];
   const glAccounts = (accounts || [])
     .filter((a: any) => a.directPosting !== false && a.blocked !== true)

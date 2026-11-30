@@ -5,6 +5,7 @@ import type { Lang } from "@/lib/i18n";
 import { buildMemoria } from "@/lib/memoria/definition";
 import { Ledger } from "@/lib/memoria/ledger";
 import { EXCEL_SLOT_COOKIE, NEW_SLOT, SIN_BC, excelInfo, excelKey, isSlot } from "@/lib/memoria/sin-bc";
+import { markStatus } from "@/lib/memoria/seguiment-mark";
 import { companyKey, loadValues } from "@/lib/memoria/store";
 
 /*
@@ -77,5 +78,7 @@ export async function loadReportData(src: ReportSource, year: number, lang: Lang
     return { doc: buildMemoria(new Ledger([], []), year, excelInfo(saved), lang), saved, fetchedAt: "" };
   }
   const [data, saved] = await Promise.all([src.ledger(year), loadValues(src.key, year)]);
+  // Seguimiento: calculados de BC → «Generats» (solo la primera vez; luego ya está marcado)
+  await markStatus(src.key, year, "generada");
   return { doc: buildMemoria(new Ledger(data.entries, data.accounts), year, data.info, lang), saved, fetchedAt: data.fetchedAt };
 }

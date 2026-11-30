@@ -46,7 +46,7 @@ export async function POST(req: NextRequest) {
     const historyFrom = shift(minDate, -HISTORY_MONTHS * 30);
     const learnData = (c: BcContext) =>
       cached(
-        `bank:learn:v1:${c.tenantId}:${c.companyName}:${historyFrom.slice(0, 7)}`,
+        `bank:learn:v2:${c.tenantId}:${c.companyName}:${historyFrom.slice(0, 7)}`,
         2 * HOUR,
         async () => {
           const [{ entries }, { parties, glAccounts }] = await Promise.all([fetchBankEntries(c, { from: historyFrom }), getParties(c)]);
@@ -170,6 +170,7 @@ export async function POST(req: NextRequest) {
         vendors: learn.parties.filter((p) => p.type === 'Vendor').map((p) => ({ no: p.no, name: p.name })),
         customers: learn.parties.filter((p) => p.type === 'Customer').map((p) => ({ no: p.no, name: p.name })),
         banks: banks.filter((b) => b.number !== bankNo).map((b) => ({ no: b.number, name: b.name })),
+        employees: learn.parties.filter((p) => p.type === 'Employee').map((p) => ({ no: p.no, name: p.name })),
       },
     });
   } catch (e: any) {

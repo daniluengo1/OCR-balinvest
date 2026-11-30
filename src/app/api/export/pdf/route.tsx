@@ -23,7 +23,7 @@ export async function GET(req: Request) {
       <MemoriaPdf doc={doc} saved={saved} parts={parts} notes={notes} />,
     );
     const prefix = parts.length === 3 ? "CCAA" : `805${parts[0].toUpperCase()}`;
-    await markActive(year, "generada");
+    await markActive(year, "validada");
     return new Response(new Uint8Array(buf), {
       headers: {
         "Content-Type": "application/pdf",

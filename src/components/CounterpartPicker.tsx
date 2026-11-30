@@ -4,19 +4,29 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import { Check, ChevronDown, Search } from 'lucide-react';
 
-export type CounterType = 'G/L Account' | 'Vendor' | 'Customer' | 'Bank Account';
+export type CounterType = 'G/L Account' | 'Vendor' | 'Customer' | 'Bank Account' | 'Employee';
 export type PickerOption = { no: string; name: string };
-export type PickerOptions = { glAccounts: PickerOption[]; vendors: PickerOption[]; customers: PickerOption[]; banks: PickerOption[] };
+export type PickerOptions = { glAccounts: PickerOption[]; vendors: PickerOption[]; customers: PickerOption[]; banks: PickerOption[]; employees?: PickerOption[] };
 
 export const TYPE_LABEL: Record<CounterType, string> = {
   'G/L Account': 'Cuenta',
   Vendor: 'Proveedor',
   Customer: 'Cliente',
   'Bank Account': 'Banco',
+  Employee: 'Empleado',
+};
+
+// Para el aviso de lista vacía: «Esta empresa no tiene proveedores en BC»
+const PLURAL: Record<CounterType, string> = {
+  'G/L Account': 'cuentas contables',
+  Vendor: 'proveedores',
+  Customer: 'clientes',
+  'Bank Account': 'otros bancos',
+  Employee: 'empleados',
 };
 
 const listFor = (type: CounterType, o: PickerOptions) =>
-  type === 'Vendor' ? o.vendors : type === 'Customer' ? o.customers : type === 'Bank Account' ? o.banks : o.glAccounts;
+  type === 'Vendor' ? o.vendors : type === 'Customer' ? o.customers : type === 'Bank Account' ? o.banks : type === 'Employee' ? o.employees || [] : o.glAccounts;
 
 interface Props {
   type: CounterType;
@@ -123,7 +133,12 @@ export function CounterpartPicker({ type, no, options, onChange }: Props) {
               style={{ position: 'fixed', top: coords.top, left: coords.left, width: coords.width, maxHeight: coords.maxH, zIndex: 99999 }}
               className="bg-white border border-gray-300 rounded-lg shadow-2xl overflow-y-auto text-xs"
             >
-              {filtered.length === 0 ? (
+              {list.length === 0 ? (
+                <div className="p-4 text-center text-gray-500">
+                  Esta empresa no tiene {PLURAL[type]} en Business Central.
+                  <div className="text-[11px] text-gray-400 mt-1">Créalos en BC y pulsa «Volver a leer de BC», o elige otro tipo.</div>
+                </div>
+              ) : filtered.length === 0 ? (
                 <div className="p-4 text-center text-gray-500">
                   <Search size={18} className="mx-auto mb-1 text-gray-300" />
                   Nada con «{query}»

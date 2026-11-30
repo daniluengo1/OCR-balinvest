@@ -4,6 +4,7 @@ import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { isLang } from "@/lib/i18n";
 import { excelKey, isSlot } from "@/lib/memoria/sin-bc";
+import { markStatus } from "@/lib/memoria/seguiment-mark";
 import { loadValues, saveValue, saveValues } from "@/lib/memoria/store";
 import type { SavedValues } from "@/lib/memoria/types";
 import { getReportSource, setExcelSlot } from "./source";
@@ -49,6 +50,8 @@ export async function saveFieldsAction(year: number, entries: [string, unknown][
       key = excelKey(slot);
     }
     await saveValues(key, year, entries);
+    // Seguimiento: datos importados del Excel → «Generats»
+    if (entries.some(([, v]) => v !== null && v !== undefined)) await markStatus(key, year, "generada");
     return { ok: true };
   } catch (err) {
     return fail(err);

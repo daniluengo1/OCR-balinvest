@@ -73,9 +73,12 @@ const CONF_STYLE: Record<Suggestion['confidence'], string> = {
   baja: 'bg-gray-100 text-gray-600 border-gray-200',
 };
 
-function draftFrom(m: AnalyzedMovement, bankNo: string): Draft {
+function draftFrom(m: AnalyzedMovement, bankNo: string, o: PickerOptions): Draft {
   const s = m.suggestion;
-  const type = (s?.counter.type as CounterType) || (m.amount < 0 ? 'Vendor' : 'Customer');
+  // Sin sugerencia: proveedor (pagos) o cliente (cobros) si la empresa tiene; si no, cuenta contable
+  const party: CounterType = m.amount < 0 ? 'Vendor' : 'Customer';
+  const hasParty = (party === 'Vendor' ? o.vendors : o.customers).length > 0;
+  const type = (s?.counter.type as CounterType) || (hasParty ? party : 'G/L Account');
   return {
     selected: Boolean(s && s.confidence !== 'baja'),
     type,
@@ -170,7 +173,7 @@ export default function ExtractosPage() {
       const a = j as Analysis;
       setData(a);
       const d: Record<string, Draft> = {};
-      for (const m of a.movements) if (m.status === 'pendiente') d[m.id] = draftFrom(m, bankNo);
+      for (const m of a.movements) if (m.status === 'pendiente') d[m.id] = draftFrom(m, bankNo, a.options);
       setDrafts(d);
       setFilter(a.counts.pendiente ? 'pendiente' : 'todos');
     } catch (e: any) {

@@ -25,7 +25,7 @@ export async function GET(req: Request) {
         ? buildXml85b3(doc, saved).xml
         : buildXmlEstat(part, doc, saved);
     const prefix = { b1: "805B1", b2: "805B2", b3: "805B3" }[part];
-    await markActive(year, "generada");
+    await markActive(year, "validada");
     return new Response(xml, {
       headers: {
         "Content-Type": "application/xml; charset=utf-8",

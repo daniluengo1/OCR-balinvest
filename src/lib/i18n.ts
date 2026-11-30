@@ -97,8 +97,8 @@ const DICT = {
   seguiment: ["Seguiment", "Seguimiento"],
   segTitle: ["Seguiment dels comptes anuals", "Seguimiento de las cuentas anuales"],
   segIntro: [
-    "Estat de totes les empreses per a l’exercici {any}. «Generats» es marca sol en descarregar el PDF o l’XML; enviar-los per correu marca els tres. També es poden marcar a mà.",
-    "Estado de todas las empresas para el ejercicio {any}. «Generadas» se marca sola al descargar el PDF o el XML; enviarlas por correo marca las tres. También se pueden marcar a mano.",
+    "Estat de totes les empreses per a l’exercici {any}. «Generats»: en calcular-los de BC per primer cop o en importar un Excel. «Validats»: en descarregar el PDF o l’XML. «Enviats»: en enviar-los per correu. També es poden marcar a mà.",
+    "Estado de todas las empresas para el ejercicio {any}. «Generadas»: al calcularlas de BC por primera vez o al importar un Excel. «Validadas»: al descargar el PDF o el XML. «Enviadas»: al enviarlas por correo. También se pueden marcar a mano.",
   ],
   segSearch: ["Cerca per empresa o NRT", "Buscar por empresa o NRT"],
   segCompany: ["Empresa", "Empresa"],
