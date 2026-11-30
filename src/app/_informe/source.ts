@@ -4,7 +4,7 @@ import { getActiveBcConnection, getLedger } from "@/lib/bc/ledger-fetch";
 import type { Lang } from "@/lib/i18n";
 import { buildMemoria } from "@/lib/memoria/definition";
 import { Ledger } from "@/lib/memoria/ledger";
-import { EXCEL_SLOT_COOKIE, NEW_SLOT, SIN_BC, excelInfo, excelKey, isSlot } from "@/lib/memoria/sin-bc";
+import { EXCEL_SLOT_COOKIE, NEW_SLOT, SIN_BC, excelInfo, isSlot } from "@/lib/memoria/sin-bc";
 import { markStatus } from "@/lib/memoria/seguiment-mark";
 import { companyKey, loadValues } from "@/lib/memoria/store";
 
@@ -29,7 +29,7 @@ export async function getReportSource(): Promise<ReportSource | null> {
   if (active === SIN_BC) {
     const v = jar.get(EXCEL_SLOT_COOKIE)?.value;
     const slot = isSlot(v) ? v : NEW_SLOT;
-    return { kind: "excel", key: excelKey(slot), id: `excel-${slot}`, slot };
+    return { kind: "excel", key: await excelKeyFor(slot), id: `excel-${slot}`, slot };
   }
   const conn = await getActiveBcConnection();
   if (!conn?.companyId) return null;
@@ -41,6 +41,16 @@ export async function getReportSource(): Promise<ReportSource | null> {
 /** Abre otra empresa sin BC (la del Excel que se acaba de importar). */
 export async function setExcelSlot(slot: string): Promise<void> {
   (await cookies()).set(EXCEL_SLOT_COOKIE, slot, { path: "/", maxAge: 60 * 60 * 24 * 365 * 5, sameSite: "lax", httpOnly: true });
+}
+
+/** Clave de guardado de una empresa sin BC (en apps con varios clientes, separada por cliente). */
+export async function excelKeyFor(slot: string): Promise<string> {
+  return `${await excelKeyPrefix()}${slot}`;
+}
+
+/** Prefijo de las claves de las empresas sin BC visibles (aquí todas: la app no separa clientes). */
+export async function excelKeyPrefix(): Promise<string> {
+  return "excel|";
 }
 
 /** Seguimiento: empresas de BC de la conexión activa y cómo leer el NRT de cada una. */

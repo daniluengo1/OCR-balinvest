@@ -8,6 +8,8 @@ type SortKey = "name" | "nrt" | SegStatus;
 type Tri = "all" | "yes" | "no";
 
 const LABEL: Record<SegStatus, TKey> = { generada: "segGenerada", validada: "segValidada", enviada: "segEnviada" };
+// Cuándo se marca cada estado (se ve al pasar el ratón por la columna)
+const HINT: Record<SegStatus, TKey> = { generada: "segHintGenerada", validada: "segHintValidada", enviada: "segHintEnviada" };
 const fdate = (iso?: string) => (iso ? new Date(iso).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
@@ -136,8 +138,8 @@ export function SeguimentView({ year, lang }: { year: number; lang: Lang }) {
               <th className="px-3 py-2 text-left">{header("name", t("segCompany"))}</th>
               <th className="w-40 px-3 py-2 text-left">{header("nrt", "NRT")}</th>
               {SEG_STATUSES.map((s) => (
-                <th key={s} className="w-32 px-2 py-2 text-center align-top">
-                  <div className="flex flex-col items-center gap-1">
+                <th key={s} className="w-32 px-2 py-2 text-center align-top" title={t(HINT[s])}>
+                  <div className="flex flex-col items-center gap-1 cursor-help">
                     {header(s, t(LABEL[s]))}
                     <select
                       value={filters[s]}
@@ -182,7 +184,7 @@ export function SeguimentView({ year, lang }: { year: number; lang: Lang }) {
                       type="button"
                       disabled={busy !== null}
                       onClick={() => toggle(r, s)}
-                      title={r[s] ? t("segMarked", { d: fdate(r[s]) }) : undefined}
+                      title={r[s] ? t("segMarked", { d: fdate(r[s]) }) : t(HINT[s])}
                       aria-pressed={Boolean(r[s])}
                       aria-label={`${t(LABEL[s])}: ${r.name}`}
                       className={`inline-flex h-6 w-6 items-center justify-center rounded-md border text-sm transition ${

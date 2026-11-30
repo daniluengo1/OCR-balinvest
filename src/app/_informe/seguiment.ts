@@ -1,9 +1,9 @@
-import { NEW_SLOT, excelKey } from "@/lib/memoria/sin-bc";
+import { NEW_SLOT } from "@/lib/memoria/sin-bc";
 import { SEG_STATUSES, segChanges, segField, type SegRow, type SegStatus } from "@/lib/memoria/seguiment";
 import { loadAllValues, loadTrackingRows, loadValues, saveValue, saveValues } from "@/lib/memoria/store";
 import type { SavedValues } from "@/lib/memoria/types";
 import { markStatus } from "@/lib/memoria/seguiment-mark";
-import { getReportSource, getTrackingScope, type TrackingScope } from "./source";
+import { excelKeyPrefix, getReportSource, getTrackingScope, type TrackingScope } from "./source";
 
 /*
  * Seguimiento de comptes anuals: todas las empresas de BC de la conexión activa y las empresas
@@ -41,10 +41,11 @@ async function nrtMap(scope: TrackingScope, refresh: boolean): Promise<Record<st
 const statusOf = (v: SavedValues) => Object.fromEntries(SEG_STATUSES.map((s) => [s, str(v[segField(s)]) || undefined])) as Partial<Record<SegStatus, string>>;
 
 export async function listSeguiment(year: number, refresh = false): Promise<{ rows: SegRow[]; bcError?: string }> {
-  const [scopeRes, tracked, src] = await Promise.all([
+  const [scopeRes, tracked, src, xlPrefix] = await Promise.all([
     getTrackingScope().then((s) => ({ s }), (e: unknown) => ({ s: null, error: e instanceof Error ? e.message : String(e) })),
     loadTrackingRows(year),
     getReportSource().catch(() => null),
+    excelKeyPrefix(),
   ]);
   const rows: SegRow[] = [];
   const scope = scopeRes.s;
@@ -56,10 +57,10 @@ export async function listSeguiment(year: number, refresh = false): Promise<{ ro
       rows.push({ key, name: c.name, nrt: str(v["n1.nrt"]) || nrts[c.id] || "", sinBc: false, current: src?.key === key, ...statusOf(v) });
     }
   }
-  // Empresas sin BC: las que tienen algo importado o guardado en ese ejercicio
+  // Empresas sin BC (las del cliente, si la app separa clientes) con algo importado o guardado en ese ejercicio
   for (const [key, v] of tracked) {
-    if (!key.startsWith("excel|") || (key === excelKey(NEW_SLOT) && !str(v["n1.nom"]))) continue;
-    rows.push({ key, name: str(v["n1.nom"]) || key.slice(6), nrt: str(v["n1.nrt"]), sinBc: true, current: src?.key === key, ...statusOf(v) });
+    if (!key.startsWith(xlPrefix) || (key.endsWith(NEW_SLOT) && !str(v["n1.nom"]))) continue;
+    rows.push({ key, name: str(v["n1.nom"]) || key.slice(key.lastIndexOf("~") + 1 || 6), nrt: str(v["n1.nrt"]), sinBc: true, current: src?.key === key, ...statusOf(v) });
   }
   rows.sort((a, b) => a.name.localeCompare(b.name, "ca"));
   return { rows, bcError: scope ? undefined : "error" in scopeRes ? scopeRes.error : undefined };
@@ -68,7 +69,7 @@ export async function listSeguiment(year: number, refresh = false): Promise<{ ro
 /** Marca o desmarca un estado a mano desde el listado. */
 export async function setSeguiment(year: number, key: string, status: SegStatus, on: boolean): Promise<SegRow | null> {
   const scope = await getTrackingScope().catch(() => null);
-  const valid = key.startsWith("excel|") || (scope && scope.companies.some((c) => scope.keyOf(c.id) === key));
+  const valid = key.startsWith(await excelKeyPrefix()) || (scope && scope.companies.some((c) => scope.keyOf(c.id) === key));
   if (!valid) throw new Error("Empresa no vàlida");
   const current = await loadAllValues(key, year);
   const changes = segChanges(statusOf(current), status, on, new Date().toISOString());

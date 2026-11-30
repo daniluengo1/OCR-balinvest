@@ -3,11 +3,11 @@
 import { cookies } from "next/headers";
 import { revalidatePath } from "next/cache";
 import { isLang } from "@/lib/i18n";
-import { excelKey, isSlot } from "@/lib/memoria/sin-bc";
+import { isSlot } from "@/lib/memoria/sin-bc";
 import { markStatus } from "@/lib/memoria/seguiment-mark";
 import { loadValues, saveValue, saveValues } from "@/lib/memoria/store";
 import type { SavedValues } from "@/lib/memoria/types";
-import { getReportSource, setExcelSlot } from "./source";
+import { excelKeyFor, getReportSource, setExcelSlot } from "./source";
 
 const validYear = (y: number) => Number.isInteger(y) && y >= 2000 && y <= 2100;
 const validField = (f: unknown) => typeof f === "string" && /^[a-z0-9_.]+$/i.test(f) && f.length <= 200;
@@ -47,7 +47,7 @@ export async function saveFieldsAction(year: number, entries: [string, unknown][
     if (slot !== undefined) {
       if (src.kind !== "excel" || !isSlot(slot)) return { ok: false, error: "Empresa no vàlida" };
       await setExcelSlot(slot);
-      key = excelKey(slot);
+      key = await excelKeyFor(slot);
     }
     await saveValues(key, year, entries);
     // Seguimiento: datos importados del Excel → «Generats»
@@ -63,7 +63,7 @@ export async function loadExcelSlotAction(year: number, slot: string): Promise<{
   const src = await getReportSource();
   if (src?.kind !== "excel" || !validYear(year) || !isSlot(slot)) return { ok: false, error: "Empresa no vàlida" };
   try {
-    return { ok: true, saved: await loadValues(excelKey(slot), year) };
+    return { ok: true, saved: await loadValues(await excelKeyFor(slot), year) };
   } catch (err) {
     return fail(err);
   }

@@ -105,6 +105,18 @@ const DICT = {
   segGenerada: ["Generats", "Generadas"],
   segValidada: ["Validats", "Validadas"],
   segEnviada: ["Enviats", "Enviadas"],
+  segHintGenerada: [
+    "Es marca en calcular els comptes anuals de BC per primer cop (en obrir B1, B2 o B3) o en importar un Excel. També es pot marcar a mà.",
+    "Se marca al calcular las cuentas anuales de BC por primera vez (al abrir B1, B2 o B3) o al importar un Excel. También se puede marcar a mano.",
+  ],
+  segHintValidada: [
+    "Es marca en descarregar el PDF o l’XML (i marca també «Generats»). També es pot marcar a mà.",
+    "Se marca al descargar el PDF o el XML (y marca también «Generadas»). También se puede marcar a mano.",
+  ],
+  segHintEnviada: [
+    "Es marca en enviar-los per correu des de l’app (i marca també els anteriors). També es pot marcar a mà.",
+    "Se marca al enviarlas por correo desde la app (y marca también las anteriores). También se puede marcar a mano.",
+  ],
   segAll: ["Tots", "Todos"],
   segYes: ["Sí", "Sí"],
   segNo: ["No", "No"],
