@@ -146,7 +146,8 @@ export default function Sidebar() {
             item.href === '/pig' &&
             (pathname.startsWith('/pig') ||
               pathname.startsWith('/balanc') ||
-              pathname.startsWith('/memoria'));
+              pathname.startsWith('/memoria') ||
+              pathname.startsWith('/seguiment'));
           const isActive =
             isComptesRoute ||
             pathname === item.href ||

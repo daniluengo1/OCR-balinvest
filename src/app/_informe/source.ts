@@ -1,4 +1,5 @@
 import { cookies } from "next/headers";
+import { getBcCompanies } from "@/lib/bcClient";
 import { getActiveBcConnection, getLedger } from "@/lib/bc/ledger-fetch";
 import type { Lang } from "@/lib/i18n";
 import { buildMemoria } from "@/lib/memoria/definition";
@@ -40,6 +41,34 @@ export async function getReportSource(): Promise<ReportSource | null> {
 export async function setExcelSlot(slot: string): Promise<void> {
   (await cookies()).set(EXCEL_SLOT_COOKIE, slot, { path: "/", maxAge: 60 * 60 * 24 * 365 * 5, sameSite: "lax", httpOnly: true });
 }
+
+/** Seguimiento: empresas de BC de la conexión activa y cómo leer el NRT de cada una. */
+export async function getTrackingScope(): Promise<TrackingScope | null> {
+  const ctx = await getActiveBcConnection();
+  if (!ctx?.tenantId) return null;
+  const companies = await getBcCompanies();
+  return {
+    scopeId: `${ctx.tenantId}|${ctx.environment}`,
+    companies: companies.map((c) => ({ id: c.id, name: c.displayName || c.name })),
+    keyOf: (id) => companyKey({ tenantId: ctx.tenantId, environment: ctx.environment, companyId: id }),
+    fetchNrt: async (id) => {
+      const res = await fetch(`${ctx.root}/api/v2.0/companies(${id})/companyInformation`, {
+        headers: { Authorization: `Bearer ${ctx.token}`, Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!res.ok) throw new Error(`BC ${res.status}`);
+      const j = (await res.json()) as { value?: { taxRegistrationNumber?: string }[] };
+      return j.value?.[0]?.taxRegistrationNumber || "";
+    },
+  };
+}
+
+export type TrackingScope = {
+  scopeId: string;
+  companies: { id: string; name: string }[];
+  keyOf: (companyId: string) => string;
+  fetchNrt: (companyId: string) => Promise<string>;
+};
 
 /** Documento calculado y valores guardados de la empresa activa. */
 export async function loadReportData(src: ReportSource, year: number, lang: Lang) {

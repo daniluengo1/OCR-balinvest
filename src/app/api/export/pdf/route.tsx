@@ -1,6 +1,7 @@
 import { renderToBuffer } from "@react-pdf/renderer";
 import { getLang } from "@/lib/lang-server";
 import { MemoriaPdf, type PdfPart } from "@/lib/memoria/pdf";
+import { markActive } from "@/app/_informe/seguiment";
 import { fileName, loadReport } from "../load";
 
 export const maxDuration = 60;
@@ -22,6 +23,7 @@ export async function GET(req: Request) {
       <MemoriaPdf doc={doc} saved={saved} parts={parts} notes={notes} />,
     );
     const prefix = parts.length === 3 ? "CCAA" : `805${parts[0].toUpperCase()}`;
+    await markActive(year, "generada");
     return new Response(new Uint8Array(buf), {
       headers: {
         "Content-Type": "application/pdf",

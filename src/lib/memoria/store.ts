@@ -1,4 +1,5 @@
 import prisma from "@/lib/prisma";
+import { isSegField } from "./seguiment";
 import type { SavedValues } from "./types";
 
 /* Valores introducidos a mano en la memoria (tabla memoria_values). */
@@ -36,7 +37,39 @@ function parseStoredValue(raw: unknown): unknown {
   }
 }
 
+/** Valores de la memoria (sin los campos de seguimiento, que no forman parte de ella). */
 export async function loadValues(key: string, year: number): Promise<SavedValues> {
+  const all = await loadAllValues(key, year);
+  return Object.fromEntries(Object.entries(all).filter(([k]) => !isSegField(k)));
+}
+
+/** Para el seguimiento: estados, nombre y NRT guardados de todas las empresas de un ejercicio. */
+export async function loadTrackingRows(year: number): Promise<Map<string, SavedValues>> {
+  const out = new Map<string, SavedValues>();
+  const put = (key: string, field: string, value: unknown) => {
+    if (!out.has(key)) out.set(key, {});
+    out.get(key)![field] = value;
+  };
+  const wanted = (field: string) => isSegField(field) || field === "n1.nom" || field === "n1.nrt";
+  for (const [k, v] of memFallback) {
+    const [key, y, field] = k.split("::");
+    if (Number(y) === year && field && wanted(field)) put(key, field, v);
+  }
+  try {
+    await ensureTable();
+    const rows = await prisma.memoriaValue.findMany({
+      where: { fiscalYear: year, OR: [{ fieldKey: { startsWith: "__seg." } }, { fieldKey: { in: ["n1.nom", "n1.nrt"] } }] },
+      select: { companyKey: true, fieldKey: true, value: true },
+    });
+    for (const r of rows) put(r.companyKey, r.fieldKey, parseStoredValue(r.value));
+  } catch (err) {
+    console.warn("[memoria/store] loadTrackingRows fallback:", (err as Error).message);
+  }
+  return out;
+}
+
+/** Valores de una empresa incluidos los de seguimiento. */
+export async function loadAllValues(key: string, year: number): Promise<SavedValues> {
   const out: SavedValues = {};
   const prefix = `${key}::${year}::`;
   for (const [k, v] of memFallback) {

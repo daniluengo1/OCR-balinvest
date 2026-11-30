@@ -11,6 +11,8 @@ const REPORTS = [
   { base: "pig", key: "pig", form: "B1" },
   { base: "balanc", key: "balanc", form: "B2" },
   { base: "memoria", key: "memoria", form: "B3" },
+  // Estado de los comptes anuals de todas las empresas
+  { base: "seguiment", key: "seguiment", form: "✓" },
 ] as const;
 
 type Props = { lang?: Lang; lastYear?: number };
@@ -28,7 +30,7 @@ export function ReportSwitcherView({
 }: Props & { pathname: string }) {
   const router = useRouter();
   const [switchingLang, startLang] = useTransition();
-  const m = pathname.match(/^\/(pig|balanc|memoria)(?:\/(\d{4}))?/);
+  const m = pathname.match(/^\/(pig|balanc|memoria|seguiment)(?:\/(\d{4}))?/);
   const base = m?.[1];
   const year = m?.[2] ? Number(m[2]) : lastYear;
   const years = lastYear ? Array.from({ length: 6 }, (_, i) => lastYear - i) : [];

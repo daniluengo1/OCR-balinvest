@@ -2,6 +2,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import { getLang } from "@/lib/lang-server";
 import { getMailSettings, parseAddresses, sendMail, type Attachment } from "@/lib/mail";
 import { MemoriaPdf, type PdfPart } from "@/lib/memoria/pdf";
+import { markActive } from "@/app/_informe/seguiment";
 import { fileName, loadReport } from "../load";
 
 export const maxDuration = 60;
@@ -49,6 +50,8 @@ export async function POST(req: Request) {
       attachments.push({ filename: fileName(prefix, year, doc.company, "pdf"), content });
     }
     await sendMail({ to, cc, subject, text, attachments }, mail);
+    // Enviada por correo: generada, validada y enviada
+    await markActive(year, "enviada");
     return Response.json({ ok: true, to, files: attachments.map((a) => a.filename) });
   } catch (err) {
     console.error("[export/mail]", err);
