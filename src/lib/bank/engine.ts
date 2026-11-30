@@ -22,6 +22,8 @@ export interface HistoryEntry {
   // En BC se repartió entre varias contrapartidas (p. ej. una remesa de recibos)
   splitCount?: number;
   reversed?: boolean;
+  // Viene de otra empresa de la que se aprende (solo se usan sus cuentas contables)
+  fromCompany?: string;
 }
 
 // Línea que ya está en el diario sin registrar
@@ -148,10 +150,35 @@ function cosine(a: Map<string, number>, b: Map<string, number>): number {
   return s;
 }
 
+// Palabras bancarias que no dicen a quién ni por qué: dos conceptos no se parecen solo por compartirlas
+const GENERIC = new Set(
+  'transferencia transf transfer traspas rebut rebuts recibo domiciliat domiciliado dom pagament pago pag ingres ingreso efe liquidacio liquidacion credit credito debit debito col lectiu colectivo recepcio immediata inmediata banca online emissio emision bancs and abonament abono cobrament cobro carrec cargo ordre orden permanent compte cuenta operacio operacion moviment movimiento return incoming payment fra factura'.split(' ')
+);
+function sharesInformative(a: Set<string>, b: Set<string>): boolean {
+  for (const t of a) if (b.has(t) && !GENERIC.has(t) && t.length >= 3) return true;
+  return false;
+}
+
 // Tipos de contrapartida que se pueden elegir en la pantalla
 const SUGGESTABLE = new Set<CounterType>(['G/L Account', 'Vendor', 'Customer', 'Bank Account']);
 
-const dayDiff =(a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
+// Conceptos bancarios habituales → grupo del plan de cuentas (sign: 1 entrada, -1 salida)
+const BASE_RULES: Array<{ re: RegExp; sign: 1 | -1; prefixes: string[]; label: string; prefer?: RegExp }> = [
+  { re: /n[oò]min|salari|n[oó]mina/i, sign: -1, prefixes: ['465', '640'], label: 'nòmines' },
+  { re: /\bcass\b|seguretat social|seguridad social/i, sign: -1, prefixes: ['476'], label: 'CASS' },
+  { re: /interess|inter[eé]s|intereses/i, sign: -1, prefixes: ['662', '669'], label: 'interessos' },
+  { re: /interess|inter[eé]s|intereses/i, sign: 1, prefixes: ['769'], label: 'interessos' },
+  { re: /quota pr[eé]stec|cuota pr[eé]stamo|pr[eé]stec|pr[eé]stamo/i, sign: -1, prefixes: ['520', '170'], label: 'quota de préstec' },
+  { re: /comissi|comisi[oó]n|despeses banc|gastos banc|manteniment/i, sign: -1, prefixes: ['626'], label: 'comissions bancàries' },
+  { re: /assegur|asegur|seguro/i, sign: -1, prefixes: ['625'], label: 'assegurances' },
+  { re: /telecom|tel[eè]fon|m[oò]bil/i, sign: -1, prefixes: ['628'], label: 'telèfon', prefer: /tel[eè]f|telecom/i },
+  { re: /\bfeda\b|electric|aig[uü]es|subministr|suministr/i, sign: -1, prefixes: ['628'], label: 'subministraments', prefer: /electr|llum|energ|subministr|suministr/i },
+  { re: /lloguer|alquiler|arrendament/i, sign: -1, prefixes: ['621'], label: 'lloguers' },
+  { re: /\bigi\b|\birpf\b|\bimpost|impuesto|govern (d.?)?andorra|duana|aduana/i, sign: -1, prefixes: ['475'], label: 'impostos' },
+  { re: /liquidaci[oó] targetes|targ\.? ?cr[eè]d|\bt\.? ?cre\b|\btpv\b|comer[cç]os cedents|ingr[eé]s.*seguriser/i, sign: 1, prefixes: ['555'], label: 'cobraments amb targeta / efectiu (partides pendents d’aplicació)' },
+];
+
+const dayDiff = (a: string, b: string) => Math.round((Date.parse(a) - Date.parse(b)) / 86400000);
 const cents = (n: number) => Math.round(n * 100);
 const counterKey = (c: Counterpart) => `${c.type}|${c.no}`;
 
@@ -246,6 +273,8 @@ export interface LearnInput {
   openDocs: OpenDoc[];
   // Pares extracto ↔ BC encontrados en esta importación (el mejor ejemplo de cómo se registra)
   pairs: Array<{ movement: StatementMovement; entry: HistoryEntry }>;
+  // Plan de cuentas de la empresa: nombres y reglas básicas cuando no hay histórico
+  glAccounts?: Array<{ no: string; name: string }>;
 }
 
 const LEGAL = /\b(s\.?\s?a\.?\s?u?|s\.?\s?l\.?\s?u?|sau|slu|sas|sarl|ltd|limited|gmbh|srl|inc|s\.?\s?coop)\b\.?/gi;
@@ -300,6 +329,20 @@ export class Suggester {
       if (toks.length) this.partyIdx.push({ p, toks });
       this.names.set(`${p.type}|${p.no}`, p.name);
     }
+    for (const a of input.glAccounts || []) this.names.set(`G/L Account|${a.no}`, a.name);
+  }
+
+  // Cuenta de registro que empieza por el prefijo (la subcuenta más baja si hay varias)
+  private accountFor(prefixes: string[], prefer?: RegExp): { no: string; name: string } | undefined {
+    const gl = this.input.glAccounts || [];
+    for (const p of prefixes) {
+      let cands = gl.filter((a) => a.no.startsWith(p));
+      if (!cands.length) continue;
+      if (prefer && cands.some((a) => prefer.test(a.name))) cands = cands.filter((a) => prefer.test(a.name));
+      const sub = cands.filter((a) => a.no.length > p.length);
+      return (sub.length ? sub : cands).sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }))[0];
+    }
+    return undefined;
   }
 
   nameOf(c: Counterpart): string | undefined {
@@ -334,6 +377,7 @@ export class Suggester {
     // a) Reglas aprendidas (las confirmadas por el usuario pesan más)
     for (const r of this.input.rules) {
       if (r.sign !== sign) continue;
+      if (r.sig !== sig && !sharesInformative(mSet, new Set(r.sig.split(' ')))) continue;
       const sim = r.sig === sig ? 1 : jaccard(new Set(r.sig.split(' ')), mSet);
       if (sim < 0.6) continue;
       const sameBank = r.bankNo === this.input.bankNo ? 1 : 0.93;
@@ -354,6 +398,7 @@ export class Suggester {
       const votes = new Map<string, { sim: number; n: number; p: PairItem }>();
       for (const p of this.pairs) {
         if (Math.sign(p.movement.amount) !== sign) continue;
+        if (!sharesInformative(mSet, p.set)) continue;
         const sim = Math.max(cosine(mVec, p.v), jaccard(mSet, p.set));
         if (sim < 0.55) continue;
         const k = counterKey(p.entry.counter!);
@@ -377,9 +422,11 @@ export class Suggester {
       const neigh: Array<{ sim: number; h: HistItem }> = [];
       for (const h of this.hist) {
         if (Math.sign(h.e.amount) !== sign) continue;
+        if (!sharesInformative(mSet, h.set)) continue;
         let sim = Math.max(cosine(mVec, h.v), jaccard(mSet, h.set) * 0.9);
         if (sim < 0.3) continue;
-        if (h.e.bankNo === this.input.bankNo) sim *= 1.05;
+        if (h.e.fromCompany) sim *= 0.9;
+        else if (h.e.bankNo === this.input.bankNo) sim *= 1.05;
         if (cents(h.e.amount) === cents(m.amount)) sim *= 1.1;
         neigh.push({ sim: Math.min(sim, 1), h });
       }
@@ -403,7 +450,7 @@ export class Suggester {
           description: adaptDescription(best.h.e.description, best.h.e.date, m.date, m.description),
           score: 0.85 * best.sim * (0.55 + 0.45 * share),
           confidence: 'media',
-          reason: `Parecido a ${n === 1 ? `«${best.h.e.description}» (${best.h.e.date})` : `${n} movimientos de BC como «${best.h.e.description}»`}`,
+          reason: `Parecido a ${n === 1 ? `«${best.h.e.description}» (${best.h.e.date})` : `${n} movimientos de BC como «${best.h.e.description}»`}${best.h.e.fromCompany ? ` en ${best.h.e.fromCompany}` : ''}`,
         });
       }
     }
@@ -444,6 +491,21 @@ export class Suggester {
           appliesTo: { documentType: d.documentType, documentNo: d.documentNo },
         });
       }
+    }
+
+    // f) Reglas básicas por concepto (plan de cuentas andorrano), solo como último recurso
+    for (const r of BASE_RULES) {
+      if (r.sign !== sign || !r.re.test(m.description)) continue;
+      const acc = this.accountFor(r.prefixes, r.prefer);
+      if (!acc) continue;
+      add({
+        counter: { type: 'G/L Account', no: acc.no, name: acc.name },
+        description: cleanBankText(m.description),
+        score: 0.42,
+        confidence: 'baja',
+        reason: `Regla general: «${r.label}» suele ir a la ${acc.no.slice(0, 3)}`,
+      });
+      break;
     }
 
     const list = [...cands.values()]

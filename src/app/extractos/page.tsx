@@ -42,6 +42,8 @@ type Analysis = {
     openDocs: number;
     vendors: number;
     customers: number;
+    learnFrom?: string;
+    foreignCount?: number;
   };
   movements: AnalyzedMovement[];
   bcOnly: Array<{ entryNo: number; date: string; documentNo: string; description: string; amount: number }>;
@@ -85,8 +87,24 @@ function draftFrom(m: AnalyzedMovement, bankNo: string): Draft {
 }
 
 export default function ExtractosPage() {
-  const { selectedCompany } = useCompany();
+  const { selectedCompany, companies } = useCompany();
   const fileRef = useRef<HTMLInputElement>(null);
+  // Otra empresa de la que aprender (se recuerda por empresa en este navegador)
+  const [learnFrom, setLearnFromState] = useState('');
+  useEffect(() => {
+    try {
+      setLearnFromState(localStorage.getItem(`bank_learn_from:${selectedCompany}`) || '');
+    } catch {
+      setLearnFromState('');
+    }
+  }, [selectedCompany]);
+  const setLearnFrom = (v: string) => {
+    setLearnFromState(v);
+    try {
+      if (v) localStorage.setItem(`bank_learn_from:${selectedCompany}`, v);
+      else localStorage.removeItem(`bank_learn_from:${selectedCompany}`);
+    } catch {}
+  };
   const [setupLoading, setSetupLoading] = useState(false);
   const [setupError, setSetupError] = useState('');
   const [banks, setBanks] = useState<BankAccount[]>([]);
@@ -143,6 +161,7 @@ export default function ExtractosPage() {
       fd.append('company', selectedCompany);
       fd.append('bankNo', bankNo);
       fd.append('journalId', journalId);
+      if (learnFrom) fd.append('learnFrom', learnFrom);
       if (refresh) fd.append('refresh', 'true');
       for (const f of list) fd.append('files', f);
       const res = await fetch('/api/bank/analyze', { method: 'POST', body: fd });
@@ -161,6 +180,15 @@ export default function ExtractosPage() {
       setAnalyzing(false);
     }
   };
+
+  // Si se cambia la empresa de la que aprender con un extracto ya cargado, se vuelve a analizar
+  const lastLearnFrom = useRef(learnFrom);
+  useEffect(() => {
+    if (lastLearnFrom.current === learnFrom) return;
+    lastLearnFrom.current = learnFrom;
+    if (data && files.length && !analyzing) analyze(files);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [learnFrom]);
 
   const onFiles = (fl: FileList | File[] | null) => {
     const list = Array.from(fl || []).filter((f) => /\.(xlsx?|csv|txt|n43|c43|q43|aeb)$/i.test(f.name));
@@ -256,6 +284,20 @@ export default function ExtractosPage() {
               <span className="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs flex items-center justify-center">1</span>
               Cuenta bancaria
             </h2>
+            <div className="flex items-center gap-4 flex-wrap">
+            <label className="text-xs text-gray-600 flex items-center gap-2" title="Útil si esta empresa aún tiene poco histórico en BC: se aprenden sus cuentas contables (no sus proveedores ni clientes)">
+              Aprender también de
+              <select value={learnFrom} onChange={(e) => setLearnFrom(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1 text-xs bg-white max-w-[220px]">
+                <option value="">— solo de esta empresa —</option>
+                {companies
+                  .filter((c) => c.name !== selectedCompany && c.id !== SIN_BC)
+                  .map((c) => (
+                    <option key={c.id} value={c.name}>
+                      {c.displayName || c.name}
+                    </option>
+                  ))}
+              </select>
+            </label>
             {journals.length > 0 && (
               <label className="text-xs text-gray-600 flex items-center gap-2">
                 Diario de destino
@@ -268,6 +310,7 @@ export default function ExtractosPage() {
                 </select>
               </label>
             )}
+            </div>
           </div>
 
           {setupLoading ? (
@@ -391,6 +434,16 @@ export default function ExtractosPage() {
                 <b>{data.learning.rulesConfirmed}</b> reglas confirmadas al enviar. Se cruzan también {data.learning.vendors} proveedores,{' '}
                 {data.learning.customers} clientes y {data.learning.openDocs} facturas pendientes.
               </div>
+              {data.learning.learnFrom && (
+                <div>
+                  Además, <b>{data.learning.foreignCount}</b> movimientos de <b>{data.learning.learnFrom}</b> con cuentas que también existen en {data.company}.
+                </div>
+              )}
+              {data.learning.historyCount === 0 && !data.learning.learnFrom && (
+                <div className="text-xs text-amber-800">
+                  Esta empresa aún no tiene movimientos de banco en BC: elige arriba «Aprender también de» otra empresa parecida. Mientras, solo se aplican reglas generales por concepto (confianza baja).
+                </div>
+              )}
               {data.duplicatesRemoved > 0 && <div className="text-xs text-indigo-800">{data.duplicatesRemoved} movimientos repetidos entre ficheros se han contado una sola vez.</div>}
             </div>
           </section>

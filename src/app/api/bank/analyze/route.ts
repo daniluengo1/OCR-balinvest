@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getBcContext } from '@/lib/bcClient';
+import { getBcContext, type BcContext } from '@/lib/bcClient';
 import { cached, HOUR, readSetting, writeSetting } from '@/lib/cache';
 import { parseStatements } from '@/lib/bank/parse';
 import { fetchBankEntries, getBankAccounts, getJournalBankLines, getOpenDocs, getParties } from '@/lib/bank/bc';
@@ -27,6 +27,7 @@ export async function POST(req: NextRequest) {
     const bankNo = String(form.get('bankNo') || '');
     const journalId = String(form.get('journalId') || '');
     const refresh = form.get('refresh') === 'true';
+    const learnFrom = String(form.get('learnFrom') || '') || undefined;
     const files = form.getAll('files').filter((f): f is File => typeof f === 'object' && f !== null && 'arrayBuffer' in f);
     if (!bankNo) return NextResponse.json({ error: 'Selecciona primero la cuenta bancaria.' }, { status: 400 });
     if (!files.length) return NextResponse.json({ error: 'No se ha subido ningún extracto.' }, { status: 400 });
@@ -43,22 +44,28 @@ export async function POST(req: NextRequest) {
     // 2. Datos de BC: histórico para aprender (en caché) y datos frescos del periodo
     const ctx = await getBcContext(company);
     const historyFrom = shift(minDate, -HISTORY_MONTHS * 30);
-    const learnKey = `bank:learn:v1:${ctx.tenantId}:${ctx.companyName}:${historyFrom.slice(0, 7)}`;
-    const [learn, fresh, journal, openDocs, banks, rules] = await Promise.all([
+    const learnData = (c: BcContext) =>
       cached(
-        learnKey,
+        `bank:learn:v1:${c.tenantId}:${c.companyName}:${historyFrom.slice(0, 7)}`,
         2 * HOUR,
         async () => {
-          const [{ entries }, { parties, glAccounts }] = await Promise.all([fetchBankEntries(ctx, { from: historyFrom }), getParties(ctx)]);
+          const [{ entries }, { parties, glAccounts }] = await Promise.all([fetchBankEntries(c, { from: historyFrom }), getParties(c)]);
           return { entries, parties, glAccounts, fetchedAt: new Date().toISOString() };
         },
         refresh
-      ),
+      );
+    // Otra empresa del mismo BC de la que aprender (útil si esta aún no tiene histórico)
+    const lfCtx = learnFrom && learnFrom !== company ? await getBcContext(learnFrom).catch(() => null) : null;
+    // getBcContext cae en otra empresa si no encuentra el nombre: solo se usa si es exactamente la pedida
+    const learnFromCtx = lfCtx && lfCtx.companyName.toLowerCase() === learnFrom!.toLowerCase() ? lfCtx : null;
+    const [learn, fresh, journal, openDocs, banks, rules, other] = await Promise.all([
+      learnData(ctx),
       fetchBankEntries(ctx, { from: shift(minDate, -31), to: shift(maxDate, 45), bankNo }),
       journalId ? getJournalBankLines(ctx, journalId, bankNo) : Promise.resolve([]),
       getOpenDocs(ctx),
       getBankAccounts(ctx),
       readSetting<LearnedRule[]>(`bank_rules:${ctx.tenantId}:${ctx.companyName}`, []),
+      learnFromCtx && learnFromCtx.companyId !== ctx.companyId ? learnData(learnFromCtx) : Promise.resolve(null),
     ]);
 
     const bank = banks.find((b) => b.number === bankNo);
@@ -67,6 +74,21 @@ export async function POST(req: NextRequest) {
     // El histórico en caché se completa con lo recién leído del periodo
     const freshIds = new Set(fresh.entries.map((e) => e.entryNo));
     const history: HistoryEntry[] = [...learn.entries.filter((e) => !freshIds.has(e.entryNo)), ...fresh.entries];
+    // De la otra empresa solo sirven las contrapartidas que también existen aquí: cuentas
+    // contables del plan de cuentas y bancos con el mismo código (proveedores y clientes son otros)
+    let foreignUsed = 0;
+    if (other && learnFromCtx) {
+      const gl = new Set(learn.glAccounts.map((a) => a.no));
+      const bankNos = new Set(banks.map((b) => b.number));
+      for (const e of other.entries) {
+        const c = e.counter;
+        if (!c || e.reversed) continue;
+        const ok = (c.type === 'G/L Account' && gl.has(c.no)) || (c.type === 'Bank Account' && bankNos.has(c.no));
+        if (!ok) continue;
+        history.push({ ...e, entryNo: -1 - foreignUsed, counter: { type: c.type, no: c.no }, fromCompany: learnFromCtx.companyName });
+        foreignUsed++;
+      }
+    }
 
     // 3. ¿Qué está ya en BC o en el diario?
     const matches = matchRegistered(parsed.movements, fresh.entries, journal);
@@ -77,7 +99,7 @@ export async function POST(req: NextRequest) {
       .filter((p) => p.entry);
 
     // 4. Sugerencias para lo pendiente
-    const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs, pairs });
+    const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs, pairs, glAccounts: learn.glAccounts });
     const movements: AnalyzedMovement[] = parsed.movements.map((m) => {
       const match = matches.get(m.id);
       if (match) {
@@ -128,8 +150,10 @@ export async function POST(req: NextRequest) {
       warnings,
       counts: { total: movements.length, registrado: count('registrado'), en_diario: count('en_diario'), pendiente: count('pendiente') },
       learning: {
-        historyCount: history.length,
-        withCounter,
+        historyCount: history.length - foreignUsed,
+        learnFrom: learnFromCtx && other ? learnFromCtx.companyName : undefined,
+        foreignCount: foreignUsed,
+        withCounter: withCounter - foreignUsed,
         from: historyFrom,
         fetchedAt: learn.fetchedAt,
         rules: rules.length,
