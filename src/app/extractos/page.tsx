@@ -19,7 +19,7 @@ import { SIN_BC } from '@/lib/memoria/sin-bc';
 import { CounterpartPicker, TYPE_LABEL, type CounterType, type PickerOptions } from '@/components/CounterpartPicker';
 import type { AnalyzedMovement, Suggestion } from '@/lib/bank/engine';
 
-type BankAccount = { number: string; name: string; iban: string; currencyCode: string };
+type BankAccount = { number: string; name: string; iban: string; currencyCode: string; entries?: number; lastDate?: string };
 type Journal = { id: string; code: string; name: string };
 
 type Analysis = {
@@ -145,7 +145,11 @@ export default function ExtractosPage() {
         setBanks(j.bankAccounts || []);
         setJournals(j.journals || []);
         setJournalId(j.defaultJournalId || '');
-        if ((j.bankAccounts || []).length === 1) setBankNo(j.bankAccounts[0].number);
+        // Se preselecciona si solo hay una cuenta, o solo una con movimientos en BC
+        const list: BankAccount[] = j.bankAccounts || [];
+        const used = list.filter((b) => (b.entries ?? 1) > 0);
+        if (list.length === 1) setBankNo(list[0].number);
+        else if (used.length === 1) setBankNo(used[0].number);
       })
       .catch((e) => alive && setSetupError(e.message || 'No se pudo conectar con BC'))
       .finally(() => alive && setSetupLoading(false));
@@ -345,6 +349,11 @@ export default function ExtractosPage() {
                     <span className="text-sm font-medium truncate">{b.name}</span>
                   </div>
                   <div className="text-[11px] text-gray-500 font-mono mt-1 truncate">{b.iban || 'Sin IBAN'}</div>
+                  {b.entries !== undefined && (
+                    <div className={`text-[11px] mt-0.5 ${b.entries ? 'text-gray-500' : 'text-amber-700'}`}>
+                      {b.entries ? `${b.entries.toLocaleString('es-ES')} movimientos en BC · último ${fdate(b.lastDate)}` : 'Sin movimientos en BC'}
+                    </div>
+                  )}
                 </button>
               ))}
             </div>
@@ -603,6 +612,7 @@ function Row({ m, draft, options, onPatch }: { m: AnalyzedMovement; draft?: Draf
           <span className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded border mr-1.5 ${inBc ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-sky-50 text-sky-700 border-sky-200'}`}>
             {inBc ? 'Ya en BC' : 'En el diario'}
           </span>
+          {m.match?.entryNo ? <span className="font-mono text-gray-700">Entry No. {m.match.entryNo} · </span> : null}
           {fdate(m.match?.date)} · {m.match?.documentNo} · {m.match?.description}
           {m.match?.counter && (
             <span className="text-gray-400">

@@ -8,6 +8,8 @@ export interface BankAccountInfo {
   name: string;
   iban: string;
   currencyCode: string;
+  entries?: number; // movimientos registrados en BC (para distinguir las cuentas que no se usan)
+  lastDate?: string;
 }
 
 export interface JournalInfo {
@@ -41,6 +43,35 @@ export async function getBankAccounts(ctx: BcContext): Promise<BankAccountInfo[]
   return rows
     .map((b: any) => ({ number: b.number, name: b.displayName || b.number, iban: (b.iban || '').replace(/\s+/g, ''), currencyCode: b.currencyCode || 'EUR' }))
     .sort((a, b) => a.number.localeCompare(b.number));
+}
+
+// Cuántos movimientos tiene cada banco en BC y la fecha del último (un número por banco, sin descargarlos)
+export async function withBankUsage(ctx: BcContext, banks: BankAccountInfo[]): Promise<BankAccountInfo[]> {
+  await Promise.all(
+    banks.map(async (b) => {
+      try {
+        // BankAccountLedgerEntries es una «query» de BC: no admite $orderby. Se pide el recuento y
+        // luego el último registro (van por nº de movimiento, así que es el más reciente)
+        const get = async (params: Record<string, string>) => {
+          const url = odataUrl(`${ctx.odataCompanyBase}/BankAccountLedgerEntries`, { $filter: `Bank_Account_No eq ${q(b.number)}`, $select: 'Posting_Date', ...params });
+          const res = await fetch(url, { headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' }, cache: 'no-store' });
+          return res.ok ? res.json() : null;
+        };
+        const first = await get({ $top: '1', $count: 'true' });
+        if (!first) return;
+        b.entries = Number(first['@odata.count']) || 0;
+        if (b.entries > 0) {
+          const last = await get({ $skip: String(b.entries - 1), $top: '1' });
+          const d = last?.value?.[0]?.Posting_Date || first.value?.[0]?.Posting_Date;
+          b.lastDate = d ? String(d).slice(0, 10) : undefined;
+        }
+      } catch {
+        // sin dato: se muestra sin el recuento
+      }
+    })
+  );
+  // Primero las que se usan; si no hay dato, se deja el orden de BC
+  return [...banks].sort((a, b) => Number((b.entries ?? 1) > 0) - Number((a.entries ?? 1) > 0) || a.number.localeCompare(b.number));
 }
 
 export async function getJournals(ctx: BcContext): Promise<JournalInfo[]> {
