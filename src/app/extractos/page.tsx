@@ -18,6 +18,7 @@ import { useCompany } from '@/contexts/CompanyContext';
 import { SIN_BC } from '@/lib/memoria/sin-bc';
 import { CounterpartPicker, TYPE_LABEL, type CounterType, type PickerOptions } from '@/components/CounterpartPicker';
 import type { AnalyzedMovement, Suggestion } from '@/lib/bank/engine';
+import OcrFeedbackButton from '@/components/OcrFeedbackButton';
 
 type BankAccount = { number: string; name: string; iban: string; currencyCode: string; entries?: number; lastDate?: string };
 type Journal = { id: string; code: string; name: string; balAccountType?: string; balAccountNumber?: string };
@@ -270,6 +271,31 @@ export default function ExtractosPage() {
       return next;
     });
 
+  // Feedback: lo que analizó la app (compacto, cabe en el límite de envío) y cómo está en pantalla
+  const feedbackData = () => {
+    const sug = (s?: Suggestion) => (s ? { counter: s.counter, description: s.description, confidence: s.confidence, reason: s.reason, appliesTo: s.appliesTo } : undefined);
+    return {
+      detected: data
+        ? {
+            bank: data.bank, iban: data.iban, period: data.period, files: data.files, duplicatesRemoved: data.duplicatesRemoved,
+            warnings: data.warnings, counts: data.counts, learning: data.learning,
+            movements: data.movements.map((m) => ({
+              id: m.id, date: m.date, valueDate: m.valueDate, description: m.description, amount: m.amount, balance: m.balance, sourceFile: m.sourceFile,
+              status: m.status, match: m.match, suggestion: sug(m.suggestion),
+              alternatives: m.alternatives?.slice(0, 2).map((a) => ({ counter: a.counter, confidence: a.confidence })),
+              note: m.note, offsetWith: m.offsetWith,
+            })),
+            bcOnly: data.bcOnly.slice(0, 200),
+          }
+        : { error, bankNo, files: files.map((f) => f.name) },
+      form: data
+        ? Object.fromEntries(Object.entries(drafts).map(([id, d]) => [id, { selected: d.selected, type: d.type, no: d.no, description: d.description, documentNo: d.documentNo, appliesTo: d.appliesTo, sent: d.sent, error: d.error }]))
+        : undefined,
+      result: { sendMsg: sendMsg || undefined, journal: journals.find((j) => j.id === journalId)?.code, error: error || undefined },
+    };
+  };
+  const feedbackName = files.map((f) => f.name).join(', ') || data?.files.map((f) => f.name).join(', ') || 'Extracto';
+
   const send = async () => {
     if (!data || !toSend.length || missing.length) return;
     const journal = journals.find((j) => j.id === journalId);
@@ -480,7 +506,12 @@ export default function ExtractosPage() {
                 }}
               />
             </div>
-            {error && <div className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3">{error}</div>}
+            {error && (
+              <div className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
+                <span>{error}</span>
+                {files.length > 0 && <OcrFeedbackButton kind="EXTRACTO" compact files={files} fileName={feedbackName} partyNo={bankNo || undefined} collect={feedbackData} />}
+              </div>
+            )}
           </div>
         </section>
       )}
@@ -555,6 +586,7 @@ export default function ExtractosPage() {
               ))}
               <div className="ml-auto flex items-center gap-3">
                 {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida o nº de documento</span>}
+                <OcrFeedbackButton kind="EXTRACTO" files={files} fileName={feedbackName} partyNo={data.bank?.number} partyName={data.bank?.name} collect={feedbackData} />
                 <button
                   type="button"
                   disabled={!toSend.length || missing.length > 0 || sending || !journalId}

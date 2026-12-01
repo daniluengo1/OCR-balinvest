@@ -6,7 +6,7 @@ import { useCompany } from '@/contexts/CompanyContext';
 import { FEEDBACK_AREAS, MAX_COMMENT, MAX_SCREENSHOTS, MAX_TOTAL_BYTES, type FeedbackKind, type FeedbackMeta } from '@/lib/feedback/shared';
 
 /*
- * Botón «Feedback» de cada factura del OCR (compra y venta): envía a revisión la factura con lo
+ * Botón «Feedback» del OCR (facturas de compra y venta) y de los extractos bancarios: envía a revisión el documento con lo
  * que ha detectado la app, cómo está el formulario, un comentario y capturas de pantalla.
  * Mismo fichero en OCR-balinvest y OCRbecentis.
  */
@@ -14,6 +14,8 @@ import { FEEDBACK_AREAS, MAX_COMMENT, MAX_SCREENSHOTS, MAX_TOTAL_BYTES, type Fee
 type Props = {
   kind: FeedbackKind;
   file?: File | null;
+  /** Varios documentos de origen (p. ej. los ficheros de un extracto); si se pasa, sustituye a file */
+  files?: File[];
   fileName: string;
   invoiceNo?: string;
   partyNo?: string;
@@ -21,6 +23,8 @@ type Props = {
   detected?: unknown;
   form?: unknown;
   result?: unknown;
+  /** Alternativa a detected/form/result: se calcula solo al enviar (datos grandes, p. ej. extractos) */
+  collect?: () => { detected?: unknown; form?: unknown; result?: unknown };
   compact?: boolean;
 };
 
@@ -61,7 +65,7 @@ export default function OcrFeedbackButton(props: Props) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        title="Enviar esta factura a revisión: qué ha detectado mal la app"
+        title={props.kind === 'EXTRACTO' ? 'Enviar este extracto a revisión: qué ha detectado mal la app' : 'Enviar esta factura a revisión: qué ha detectado mal la app'}
         className={`inline-flex items-center gap-1.5 font-semibold rounded-lg border transition-colors ${
           sent ? 'text-emerald-700 bg-emerald-50 border-emerald-200 hover:bg-emerald-100' : 'text-amber-800 bg-amber-50 border-amber-200 hover:bg-amber-100'
         } ${props.compact ? 'text-xs px-3 py-2' : 'text-sm px-4 py-2'}`}
@@ -74,12 +78,15 @@ export default function OcrFeedbackButton(props: Props) {
   );
 }
 
-function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, detected, form, result, onClose, onSent }: Props & { onClose: () => void; onSent: () => void }) {
+function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyName, detected, form, result, collect, onClose, onSent }: Props & { onClose: () => void; onSent: () => void }) {
   const { selectedCompany, companies } = useCompany();
   const [comment, setComment] = useState('');
   const [areas, setAreas] = useState<string[]>([]);
   const [shots, setShots] = useState<Shot[]>([]);
-  const [includePdf, setIncludePdf] = useState(Boolean(file && file.size > 0));
+  const docs = (files ?? (file ? [file] : [])).filter(f => f.size > 0);
+  const docsSize = docs.reduce((n, f) => n + f.size, 0);
+  const isExtract = kind === 'EXTRACTO';
+  const [includePdf, setIncludePdf] = useState(docs.length > 0);
   const [loggedIn, setLoggedIn] = useState<boolean | null>(null);
   const [reporter, setReporter] = useState({ name: '', email: '' });
   const [busy, setBusy] = useState(false);
@@ -150,7 +157,7 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy]);
 
-  const pdfSize = includePdf && file ? file.size : 0;
+  const pdfSize = includePdf ? docsSize : 0;
   const total = pdfSize + shots.reduce((n, s) => n + s.file.size, 0);
   const tooBig = total > MAX_TOTAL_BYTES;
   // empresa_activa guarda el nombre de la empresa de BC (no el id)
@@ -185,14 +192,12 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
         invoiceNo,
         partyNo,
         partyName,
-        detected,
-        form,
-        result,
+        ...(collect ? collect() : { detected, form, result }),
         pageUrl: typeof window !== 'undefined' ? window.location.pathname : undefined,
       };
       const fd = new FormData();
       fd.append('meta', JSON.stringify(meta));
-      if (includePdf && file && file.size > 0) fd.append('invoice', file, file.name || fileName);
+      if (includePdf) for (const d of docs) fd.append('invoice', d, d.name || fileName);
       for (const s of shots) fd.append('screenshot', s.file, s.file.name);
       const res = await fetch('/api/feedback', { method: 'POST', body: fd });
       let json: { ok?: boolean; error?: string } = {};
@@ -218,7 +223,7 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
               <MessageSquareWarning size={18} className="text-amber-600" /> Enviar a revisión
             </h2>
             <p className="text-xs text-gray-500 mt-0.5 truncate" title={fileName}>
-              Factura de {kind === 'COMPRA' ? 'compra' : 'venta'} · {fileName}
+              {isExtract ? 'Extracto bancario' : `Factura de ${kind === 'COMPRA' ? 'compra' : 'venta'}`} · {fileName}
             </p>
           </div>
           <button onClick={onClose} disabled={busy} className="text-gray-400 hover:text-gray-700 p-1" title="Cerrar"><X size={18} /></button>
@@ -227,7 +232,7 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
         {done ? (
           <div className="p-8 text-center space-y-3">
             <CheckCircle2 size={40} className="mx-auto text-emerald-600" />
-            <p className="text-sm font-semibold text-gray-900">Gracias. Hemos recibido el feedback de esta factura.</p>
+            <p className="text-sm font-semibold text-gray-900">Gracias. Hemos recibido el feedback {isExtract ? 'de este extracto' : 'de esta factura'}.</p>
             <p className="text-xs text-gray-500">Lo revisaremos para que la app la lea mejor la próxima vez.</p>
             <button onClick={onClose} className="mt-2 bg-indigo-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-indigo-700">Cerrar</button>
           </div>
@@ -237,7 +242,7 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
               <div>
                 <p className="text-xs font-semibold text-gray-600 mb-1.5">¿Qué ha leído mal? <span className="font-normal text-gray-400">(opcional)</span></p>
                 <div className="flex flex-wrap gap-1.5">
-                  {FEEDBACK_AREAS.map(a => {
+                  {FEEDBACK_AREAS.filter(a => a.kinds.includes(kind)).map(a => {
                     const on = areas.includes(a.key);
                     return (
                       <button key={a.key} type="button" onClick={() => setAreas(l => (on ? l.filter(x => x !== a.key) : [...l, a.key]))}
@@ -252,7 +257,9 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
               <div>
                 <label htmlFor="ocr-fb-comment" className="block text-xs font-semibold text-gray-600 mb-1.5">Comentario</label>
                 <textarea id="ocr-fb-comment" value={comment} onChange={e => setComment(e.target.value)} maxLength={MAX_COMMENT} rows={4} autoFocus
-                  placeholder="Qué ha detectado mal y cuál sería lo correcto. Ej.: «El total es 1.210,00 y ha leído 121,00», «El proveedor es X, no Y»…"
+                  placeholder={isExtract
+                    ? 'Qué movimiento está mal y qué sería lo correcto. Ej.: «El cobro del 03/11 de 1.210,00 ya está en BC y lo marca pendiente», «La contrapartida de la comisión es la 6260000»…'
+                    : 'Qué ha detectado mal y cuál sería lo correcto. Ej.: «El total es 1.210,00 y ha leído 121,00», «El proveedor es X, no Y»…'}
                   className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500" />
               </div>
 
@@ -289,13 +296,13 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
                 </div>
               </div>
 
-              {file && file.size > 0 ? (
+              {docs.length > 0 ? (
                 <label className="flex items-center gap-2 text-sm text-gray-700">
                   <input type="checkbox" checked={includePdf} onChange={e => setIncludePdf(e.target.checked)} />
-                  <FileText size={14} className="text-gray-400" /> Incluir el PDF de la factura <span className="text-xs text-gray-400">({kb(file.size)})</span>
+                  <FileText size={14} className="text-gray-400" /> {isExtract ? (docs.length > 1 ? `Incluir los ${docs.length} ficheros del extracto` : 'Incluir el fichero del extracto') : 'Incluir el PDF de la factura'} <span className="text-xs text-gray-400">({kb(docsSize)})</span>
                 </label>
               ) : (
-                <p className="text-xs text-gray-400 flex items-center gap-1.5"><FileText size={13} /> El PDF de esta factura no está disponible en el navegador; se enviarán los datos leídos.</p>
+                <p className="text-xs text-gray-400 flex items-center gap-1.5"><FileText size={13} /> {isExtract ? 'Los ficheros del extracto no están disponibles en el navegador' : 'El PDF de esta factura no está disponible en el navegador'}; se enviarán los datos leídos.</p>
               )}
 
               {loggedIn === false && (
@@ -314,7 +321,7 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
               )}
 
               <p className="text-[11px] text-gray-400">
-                Junto con esto se envía lo que ha leído la app de la factura y cómo está ahora el formulario, para que podamos ver la diferencia.
+                {isExtract ? 'Junto con esto se envía lo que ha analizado la app (movimientos, propuestas y emparejamientos con BC) y cómo están ahora en pantalla, para que podamos ver la diferencia.' : 'Junto con esto se envía lo que ha leído la app de la factura y cómo está ahora el formulario, para que podamos ver la diferencia.'}
               </p>
             </div>
 

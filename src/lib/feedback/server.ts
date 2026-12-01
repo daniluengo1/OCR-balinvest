@@ -1,4 +1,4 @@
-import { MAX_SCREENSHOTS, MAX_TOTAL_BYTES, sanitizeMeta, type FeedbackMeta } from './shared';
+import { MAX_DOCUMENTS, MAX_SCREENSHOTS, MAX_TOTAL_BYTES, sanitizeMeta, type FeedbackMeta } from './shared';
 
 /* Solo servidor (usa Buffer). Mismo fichero en OCR-balinvest y OCRbecentis. */
 
@@ -19,12 +19,14 @@ export async function readFeedbackForm(fd: FormData): Promise<{ meta?: FeedbackM
 
   const files: FeedbackUpload[] = [];
   let total = 0;
-  const invoice = fd.get('invoice');
-  if (invoice && typeof invoice !== 'string' && invoice.size > 0) {
-    if (invoice.type && invoice.type !== 'application/pdf' && !IMAGE.test(invoice.type)) return { files: [], error: 'La factura tiene que ser un PDF o una imagen.' };
-    const data = Buffer.from(await invoice.arrayBuffer());
+  // Documentos de origen: el PDF de la factura (uno) o los ficheros del extracto bancario (varios)
+  const docs = fd.getAll('invoice').filter((f): f is File => typeof f !== 'string' && f.size > 0);
+  if (docs.length > MAX_DOCUMENTS) return { files: [], error: `Máximo ${MAX_DOCUMENTS} documentos.` };
+  for (const doc of docs) {
+    if (meta.kind !== 'EXTRACTO' && doc.type && doc.type !== 'application/pdf' && !IMAGE.test(doc.type)) return { files: [], error: 'La factura tiene que ser un PDF o una imagen.' };
+    const data = Buffer.from(await doc.arrayBuffer());
     total += data.length;
-    files.push({ field: 'invoice', name: (invoice.name || 'factura.pdf').slice(0, 300), mime: invoice.type || 'application/pdf', data });
+    files.push({ field: 'invoice', name: (doc.name || 'documento').slice(0, 300), mime: doc.type || (meta.kind === 'EXTRACTO' ? 'application/octet-stream' : 'application/pdf'), data });
   }
   const shots = fd.getAll('screenshot').filter((f): f is File => typeof f !== 'string' && f.size > 0);
   if (shots.length > MAX_SCREENSHOTS) return { files: [], error: `Máximo ${MAX_SCREENSHOTS} capturas.` };

@@ -8,11 +8,13 @@
  *
  * Se envía como multipart/form-data:
  *   meta        JSON con FeedbackMeta
- *   invoice     el PDF de la factura (opcional, uno)
+ *   invoice     documento de origen: el PDF de la factura o los ficheros del extracto (opcional, 0..MAX_DOCUMENTS)
  *   screenshot  capturas de pantalla (0..MAX_SCREENSHOTS)
  */
 
-export type FeedbackKind = 'COMPRA' | 'VENTA';
+export type FeedbackKind = 'COMPRA' | 'VENTA' | 'EXTRACTO';
+export const FEEDBACK_KINDS: FeedbackKind[] = ['COMPRA', 'VENTA', 'EXTRACTO'];
+export const KIND_LABEL: Record<FeedbackKind, string> = { COMPRA: 'Compra', VENTA: 'Venta', EXTRACTO: 'Extracto' };
 export type FeedbackStatus = 'PENDIENTE' | 'REVISADO' | 'RESUELTO' | 'DESCARTADO';
 export const FEEDBACK_STATUSES: FeedbackStatus[] = ['PENDIENTE', 'REVISADO', 'RESUELTO', 'DESCARTADO'];
 
@@ -45,21 +47,27 @@ export type FeedbackMeta = {
   source?: string;
 };
 
-export const FEEDBACK_AREAS: { key: string; label: string }[] = [
-  { key: 'party', label: 'Proveedor / cliente' },
-  { key: 'number', label: 'Nº de factura' },
-  { key: 'dates', label: 'Fechas' },
-  { key: 'amounts', label: 'Importes / totales' },
-  { key: 'tax', label: 'IVA / IGI' },
-  { key: 'lines', label: 'Líneas / cuentas' },
-  { key: 'split', label: 'Separación de facturas' },
-  { key: 'bc', label: 'Error al enviar a BC' },
-  { key: 'other', label: 'Otro' },
+export const FEEDBACK_AREAS: { key: string; label: string; kinds: FeedbackKind[] }[] = [
+  { key: 'party', label: 'Proveedor / cliente', kinds: ['COMPRA', 'VENTA'] },
+  { key: 'number', label: 'Nº de factura', kinds: ['COMPRA', 'VENTA'] },
+  { key: 'dates', label: 'Fechas', kinds: ['COMPRA', 'VENTA'] },
+  { key: 'amounts', label: 'Importes / totales', kinds: ['COMPRA', 'VENTA'] },
+  { key: 'tax', label: 'IVA / IGI', kinds: ['COMPRA', 'VENTA'] },
+  { key: 'lines', label: 'Líneas / cuentas', kinds: ['COMPRA', 'VENTA'] },
+  { key: 'split', label: 'Separación de facturas', kinds: ['COMPRA', 'VENTA'] },
+  { key: 'read', label: 'Lectura del fichero', kinds: ['EXTRACTO'] },
+  { key: 'match', label: 'Ya en BC / en el diario', kinds: ['EXTRACTO'] },
+  { key: 'counter', label: 'Contrapartida propuesta', kinds: ['EXTRACTO'] },
+  { key: 'apply', label: 'Liquidación de facturas', kinds: ['EXTRACTO'] },
+  { key: 'missing', label: 'Movimientos que faltan o sobran', kinds: ['EXTRACTO'] },
+  { key: 'bc', label: 'Error al enviar a BC', kinds: ['COMPRA', 'VENTA', 'EXTRACTO'] },
+  { key: 'other', label: 'Otro', kinds: ['COMPRA', 'VENTA', 'EXTRACTO'] },
 ];
 
 /** Vercel no acepta peticiones de más de 4,5 MB: dejamos margen para el multipart. */
 export const MAX_TOTAL_BYTES = 4_200_000;
 export const MAX_SCREENSHOTS = 8;
+export const MAX_DOCUMENTS = 10;
 export const MAX_COMMENT = 5000;
 export const MAX_RAW_TEXT = 15000;
 const MAX_JSON = 400_000;
@@ -70,8 +78,8 @@ const str = (v: unknown, max = 300) => (typeof v === 'string' ? v.trim().slice(0
 export function sanitizeMeta(raw: unknown): { meta?: FeedbackMeta; error?: string } {
   if (!raw || typeof raw !== 'object') return { error: 'Faltan los datos del feedback.' };
   const r = raw as Record<string, unknown>;
-  const kind = r.kind === 'VENTA' ? 'VENTA' : r.kind === 'COMPRA' ? 'COMPRA' : null;
-  if (!kind) return { error: 'Tipo de factura no válido.' };
+  const kind = FEEDBACK_KINDS.find(k => k === r.kind);
+  if (!kind) return { error: 'Tipo de documento no válido.' };
   const comment = str(r.comment, MAX_COMMENT);
   if (!comment) return { error: 'Escribe un comentario con lo que la app ha detectado mal.' };
   const json = (v: unknown) => {
