@@ -32,6 +32,8 @@ import { ItemCombobox } from '@/components/ItemCombobox';
 import type { BcItem } from '@/app/api/items/route';
 import { useCompany } from '@/contexts/CompanyContext';
 import { ACCEPT, droppedFiles, expandFiles, isPdf, pickInvoice } from '@/app/ocr/emailFiles';
+import OcrFeedbackButton from '@/components/OcrFeedbackButton';
+import { trimRawText } from '@/lib/feedback/shared';
 
 export type TaxGroup = { code: string; name: string; rate: number };
 type Line = { lineType: string; number: string; description: string; description2: string; quantity: number; unitCost: number; taxCode: string; vatAmount?: number };
@@ -703,7 +705,8 @@ export default function OcrVentasPage() {
                 {d.error && (
                   <div className="p-3 bg-red-50 text-red-800 text-xs border-b border-red-200 flex items-center gap-2">
                     <AlertCircle size={14} className="shrink-0 text-red-600" />
-                    <span>{d.error}</span>
+                    <span className="flex-1">{d.error}</span>
+                    <OcrFeedbackButton kind="VENTA" compact file={files.find(x => x.name === d.file)} fileName={d.file} detected={{ error: d.error, warnings: d.warnings }} />
                   </div>
                 )}
                 {s.error && (
@@ -1064,6 +1067,22 @@ export default function OcrVentasPage() {
                                   {isCredit ? 'Enviar Abono Venta a BC' : 'Enviar Factura Venta a BC'}
                                 </button>
                               )}
+                              <OcrFeedbackButton
+                                kind="VENTA"
+                                compact
+                                file={files.find(x => x.name === d.file)}
+                                fileName={d.file}
+                                invoiceNo={f?.invoiceNo || d.suggestion?.invoiceNo}
+                                partyNo={d.customer?.number}
+                                partyName={d.customer?.name}
+                                detected={{
+                                  customer: d.customer, candidates: d.candidates.slice(0, 5), suggestion: d.suggestion, warnings: d.warnings,
+                                  existing: d.existing, scanned: d.scanned, currency: d.currency, ids: d.ids, pages: d.pages, originalFile: d.originalFile,
+                                  rawText: trimRawText((d as { rawText?: string }).rawText),
+                                }}
+                                form={f}
+                                result={{ created: s.created, error: s.error, warnings: s.warnings }}
+                              />
                             </div>
                           </div>
                         );

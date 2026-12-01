@@ -11,6 +11,8 @@ import { ItemCombobox } from '@/components/ItemCombobox';
 import { NewVendorModal } from '@/components/NewVendorModal';
 import { GeminiConfigModal } from '@/components/GeminiConfigModal';
 import ReceiptsMatchingSection from '@/components/ReceiptsMatchingSection';
+import OcrFeedbackButton from '@/components/OcrFeedbackButton';
+import { trimRawText } from '@/lib/feedback/shared';
 import type { VendorCandidate } from '@/lib/ocr';
 import type { BcItem } from '@/app/api/items/route';
 import type { BcDimensionsResponse } from '@/lib/bcDimensions';
@@ -1057,7 +1059,12 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
     </div>
   );
   if (d.loading) return <section className="bg-white border border-gray-200 rounded-xl shadow-sm">{head}<p className="p-4 text-sm text-gray-500 flex items-center gap-2"><RefreshCw size={14} className="animate-spin" /> Leyendo el PDF…</p></section>;
-  if (d.error) return <div className="rounded-lg border px-4 py-3 text-sm bg-red-50 border-red-200 text-red-800"><b>{d.file}</b>: {d.error}</div>;
+  if (d.error) return (
+    <div className="rounded-lg border px-4 py-3 text-sm bg-red-50 border-red-200 text-red-800 flex flex-wrap items-center justify-between gap-3">
+      <span><b>{d.file}</b>: {d.error}</span>
+      <OcrFeedbackButton kind="COMPRA" compact file={fileObj} fileName={d.file} detected={{ error: d.error, warnings: d.warnings }} />
+    </div>
+  );
   if (!f) return null;
 
   const sumNet = f.lines.filter(l => l.lineType !== 'Comment').reduce((a, l) => a + toNum(l.quantity) * toNum(l.unitCost), 0);
@@ -2006,6 +2013,24 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
               {isCredit ? 'Enviar abono a BC' : 'Enviar a BC'}{d.existing.length ? ' de nuevo' : ''}
             </button>
           )}
+          <div className="ml-auto">
+            <OcrFeedbackButton
+              kind="COMPRA"
+              file={fileObj}
+              fileName={d.file}
+              invoiceNo={f?.invoiceNo || d.suggestion?.invoiceNo}
+              partyNo={d.vendor?.number}
+              partyName={d.vendor?.name || d.suggestedVendor?.name}
+              detected={{
+                vendor: d.vendor, candidates: d.candidates.slice(0, 5), suggestedVendor: d.suggestedVendor, suggestion: d.suggestion,
+                warnings: d.warnings, existing: d.existing, recipientMismatch: d.recipientMismatch, detectedDeliveryNotes: d.detectedDeliveryNotes,
+                scanned: d.scanned, currency: d.currency, ids: d.ids, pages: d.pages, originalFile: d.originalFile, error: d.error,
+                rawText: trimRawText(d.rawText),
+              }}
+              form={f}
+              result={{ created: st.created, error: st.error, warnings: st.warnings }}
+            />
+          </div>
         </div>
         </div>
       </div>
