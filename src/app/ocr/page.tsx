@@ -232,6 +232,7 @@ export default function OcrPage() {
     if (!selectedCompany || selectedCompany === 'ALL') return;
     let active = true;
     setCompanyVendors([]);
+    setDimensionsData(null);
     setLoadingAccounts(true);
     fetch(`/api/accounts?company=${encodeURIComponent(selectedCompany)}`)
       .then(r => r.json())
@@ -878,9 +879,11 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   const dim1Obj = dimensionsData?.dimensions?.find(dim => dim.code.toUpperCase() === dim1Code.toUpperCase()) || dimensionsData?.dimensions?.[0];
   const dim1Values = dim1Obj?.values || [];
 
-  const dim2Name = dimensionsData?.globalDimension2Name || 'Dimensión 2';
-  const dim2Code = dimensionsData?.globalDimension2Code || dimensionsData?.dimensions?.[1]?.code || 'DIM2';
-  const dim2Obj = dimensionsData?.dimensions?.find(dim => dim.code.toUpperCase() === dim2Code.toUpperCase()) || dimensionsData?.dimensions?.[1];
+  const dim2Obj = dimensionsData?.globalDimension2Code
+    ? dimensionsData.dimensions?.find(dim => dim.code.toUpperCase() === dimensionsData.globalDimension2Code!.toUpperCase())
+    : dimensionsData?.dimensions?.find(dim => dim.isGlobal2);
+  const dim2Code = dimensionsData?.globalDimension2Code || dim2Obj?.code || 'DIM2';
+  const dim2Name = dimensionsData?.globalDimension2Name || dim2Obj?.name || 'Dimensión 2';
   const dim2Values = dim2Obj?.values || [];
 
   // Extraer valores de dimensión encontrados en el historial
