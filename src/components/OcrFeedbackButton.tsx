@@ -225,6 +225,11 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
             <p className="text-xs text-gray-500 mt-0.5 truncate" title={fileName}>
               {isExtract ? 'Extracto bancario' : `Factura de ${kind === 'COMPRA' ? 'compra' : 'venta'}`} · {fileName}
             </p>
+            {isExtract && partyName && (
+              <p className="text-xs text-gray-800 mt-0.5 truncate" title={partyName}>
+                Movimiento {invoiceNo ? `${invoiceNo} · ` : ''}<span className="font-semibold">{partyName}</span>
+              </p>
+            )}
           </div>
           <button onClick={onClose} disabled={busy} className="text-gray-400 hover:text-gray-700 p-1" title="Cerrar"><X size={18} /></button>
         </div>

@@ -271,30 +271,48 @@ export default function ExtractosPage() {
       return next;
     });
 
-  // Feedback: lo que analizó la app (compacto, cabe en el límite de envío) y cómo está en pantalla
-  const feedbackData = () => {
+  // Feedback por movimiento: ese movimiento (y su pareja si se anula con otro), con lo que propuso la app
+  // y cómo está la fila en pantalla, más el resumen del extracto. Se calcula solo al enviar.
+  const feedbackName = files.map((f) => f.name).join(', ') || data?.files.map((f) => f.name).join(', ') || 'Extracto';
+  const feedbackFor = (m?: AnalyzedMovement) => () => {
     const sug = (s?: Suggestion) => (s ? { counter: s.counter, description: s.description, confidence: s.confidence, reason: s.reason, appliesTo: s.appliesTo } : undefined);
+    const compact = (x: AnalyzedMovement) => ({
+      id: x.id, date: x.date, valueDate: x.valueDate, description: x.description, amount: x.amount, balance: x.balance, sourceFile: x.sourceFile,
+      status: x.status, match: x.match, suggestion: sug(x.suggestion),
+      alternatives: x.alternatives?.slice(0, 3).map((a) => ({ counter: a.counter, confidence: a.confidence, reason: a.reason })),
+      note: x.note, offsetWith: x.offsetWith,
+    });
+    const draftOf = (id: string) => {
+      const d = drafts[id];
+      return d ? { selected: d.selected, type: d.type, no: d.no, description: d.description, documentNo: d.documentNo, appliesTo: d.appliesTo, sent: d.sent, error: d.error } : undefined;
+    };
+    const result = { sendMsg: sendMsg || undefined, journal: journals.find((j) => j.id === journalId)?.code, error: error || undefined };
+    if (!data) return { detected: { error, bankNo, files: files.map((f) => f.name) }, result };
+    const partner = m?.offsetWith ? data.movements.find((x) => x.id === m.offsetWith) : undefined;
+    const movs = m ? [m, ...(partner ? [partner] : [])] : [];
     return {
-      detected: data
-        ? {
-            bank: data.bank, iban: data.iban, period: data.period, files: data.files, duplicatesRemoved: data.duplicatesRemoved,
-            warnings: data.warnings, counts: data.counts, learning: data.learning,
-            movements: data.movements.map((m) => ({
-              id: m.id, date: m.date, valueDate: m.valueDate, description: m.description, amount: m.amount, balance: m.balance, sourceFile: m.sourceFile,
-              status: m.status, match: m.match, suggestion: sug(m.suggestion),
-              alternatives: m.alternatives?.slice(0, 2).map((a) => ({ counter: a.counter, confidence: a.confidence })),
-              note: m.note, offsetWith: m.offsetWith,
-            })),
-            bcOnly: data.bcOnly.slice(0, 200),
-          }
-        : { error, bankNo, files: files.map((f) => f.name) },
-      form: data
-        ? Object.fromEntries(Object.entries(drafts).map(([id, d]) => [id, { selected: d.selected, type: d.type, no: d.no, description: d.description, documentNo: d.documentNo, appliesTo: d.appliesTo, sent: d.sent, error: d.error }]))
-        : undefined,
-      result: { sendMsg: sendMsg || undefined, journal: journals.find((j) => j.id === journalId)?.code, error: error || undefined },
+      detected: {
+        movementId: m?.id,
+        bank: data.bank, iban: data.iban, period: data.period, files: data.files, duplicatesRemoved: data.duplicatesRemoved,
+        warnings: data.warnings, counts: data.counts, learning: data.learning,
+        movements: movs.map(compact),
+      },
+      form: Object.fromEntries(movs.map((x) => [x.id, draftOf(x.id)]).filter(([, d]) => d)),
+      result,
     };
   };
-  const feedbackName = files.map((f) => f.name).join(', ') || data?.files.map((f) => f.name).join(', ') || 'Extracto';
+  const feedbackButton = (m: AnalyzedMovement) => (
+    <OcrFeedbackButton
+      kind="EXTRACTO"
+      compact
+      files={files}
+      fileName={feedbackName}
+      invoiceNo={`${fdate(m.date)} · ${eur(m.amount)}`}
+      partyNo={data?.bank?.number}
+      partyName={m.description}
+      collect={feedbackFor(m)}
+    />
+  );
 
   const send = async () => {
     if (!data || !toSend.length || missing.length) return;
@@ -509,7 +527,7 @@ export default function ExtractosPage() {
             {error && (
               <div className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
                 <span>{error}</span>
-                {files.length > 0 && <OcrFeedbackButton kind="EXTRACTO" compact files={files} fileName={feedbackName} partyNo={bankNo || undefined} collect={feedbackData} />}
+                {files.length > 0 && <OcrFeedbackButton kind="EXTRACTO" compact files={files} fileName={feedbackName} partyNo={bankNo || undefined} collect={feedbackFor()} />}
               </div>
             )}
           </div>
@@ -586,7 +604,6 @@ export default function ExtractosPage() {
               ))}
               <div className="ml-auto flex items-center gap-3">
                 {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida o nº de documento</span>}
-                <OcrFeedbackButton kind="EXTRACTO" files={files} fileName={feedbackName} partyNo={data.bank?.number} partyName={data.bank?.name} collect={feedbackData} />
                 <button
                   type="button"
                   disabled={!toSend.length || missing.length > 0 || sending || !journalId}
@@ -631,7 +648,7 @@ export default function ExtractosPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {shown.map((m) => (
-                    <Row key={m.id} m={m} draft={drafts[m.id]} options={data.options} openDocs={data.openDocs || []} onPatch={(p) => patch(m.id, p)} />
+                    <Row key={m.id} m={m} draft={drafts[m.id]} options={data.options} openDocs={data.openDocs || []} onPatch={(p) => patch(m.id, p)} feedback={feedbackButton(m)} />
                   ))}
                   {shown.length === 0 && (
                     <tr>
@@ -679,7 +696,7 @@ function Tile({ label, value, sub, tone }: { label: string; value: number; sub?:
   );
 }
 
-function Row({ m, draft, options, openDocs, onPatch }: { m: AnalyzedMovement; draft?: Draft; options: PickerOptions; openDocs: OpenDocLite[]; onPatch: (p: Partial<Draft>) => void }) {
+function Row({ m, draft, options, openDocs, onPatch, feedback }: { m: AnalyzedMovement; draft?: Draft; options: PickerOptions; openDocs: OpenDocLite[]; onPatch: (p: Partial<Draft>) => void; feedback?: React.ReactNode }) {
   const amount = (
     <td className={`px-2 py-2 text-right font-mono whitespace-nowrap align-top ${m.amount < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{eur(m.amount)}</td>
   );
@@ -728,6 +745,7 @@ function Row({ m, draft, options, openDocs, onPatch }: { m: AnalyzedMovement; dr
             </span>
           )}
           {m.match?.applied && <AppliedLine applied={m.match.applied} />}
+          {feedback && <div className="mt-1.5">{feedback}</div>}
         </td>
       </tr>
     );
@@ -816,6 +834,7 @@ function Row({ m, draft, options, openDocs, onPatch }: { m: AnalyzedMovement; dr
             />
           </div>
         )}
+        {feedback && <div className={draft.sent ? '' : 'mt-1.5'}>{feedback}</div>}
       </td>
     </tr>
   );
