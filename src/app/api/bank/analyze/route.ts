@@ -98,19 +98,35 @@ export async function POST(req: NextRequest) {
       .map((m) => ({ movement: m, entry: entryById.get(matches.get(m.id)!.entryNo!)! }))
       .filter((p) => p.entry);
 
-    // Pendientes que se anulan entre sí (p. ej. un recibo y su devolución): se avisa
+    // Pendientes que se anulan entre sí (p. ej. un recibo y su devolución): se emparejan de uno en
+    // uno (el primero con el siguiente de importe opuesto en 10 días)
     const pendingList = parsed.movements.filter((m) => !matches.has(m.id));
-    const offsetNote = (m: (typeof pendingList)[number]) => {
+    const offsetOf = new Map<string, (typeof pendingList)[number]>();
+    for (const m of pendingList) {
+      if (offsetOf.has(m.id)) continue;
       const o = pendingList.find(
-        (x) => x.id !== m.id && Math.round((x.amount + m.amount) * 100) === 0 && Math.abs(Date.parse(x.date) - Date.parse(m.date)) <= 10 * 86400000
+        (x) =>
+          x.id !== m.id &&
+          !offsetOf.has(x.id) &&
+          Math.round((x.amount + m.amount) * 100) === 0 &&
+          Math.abs(Date.parse(x.date) - Date.parse(m.date)) <= 10 * 86400000
       );
+      if (o) {
+        offsetOf.set(m.id, o);
+        offsetOf.set(o.id, m);
+      }
+    }
+    const offsetNote = (m: (typeof pendingList)[number]) => {
+      const o = offsetOf.get(m.id);
       return o
-        ? `Se anula con el movimiento del ${o.date.split('-').reverse().join('/')} (${o.amount.toLocaleString('es-ES', { minimumFractionDigits: 2 })} · «${o.description.slice(0, 50)}»): quizá no haga falta registrar ninguno de los dos.`
+        ? `Se anula con el movimiento del ${o.date.split('-').reverse().join('/')} (${o.amount.toLocaleString('es-ES', { minimumFractionDigits: 2 })} · «${o.description.slice(0, 50)}»): van a la misma cuenta para que se compensen; quizá no haga falta registrar ninguno de los dos.`
         : undefined;
     };
 
     // 4. Sugerencias para lo pendiente
-    const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs, pairs, glAccounts: learn.glAccounts });
+    // Solo se liquidan facturas y abonos (no pagos ni movimientos sin tipo de documento)
+    const liquidable = openDocs.filter((d) => /invoice|credit/i.test(d.documentType));
+    const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs: liquidable, pairs, glAccounts: learn.glAccounts });
     const movements: AnalyzedMovement[] = parsed.movements.map((m) => {
       const match = matches.get(m.id);
       if (match) {
@@ -118,8 +134,25 @@ export async function POST(req: NextRequest) {
         return { ...m, status: kind, match: { ...rest, counter: rest.counter && { ...rest.counter, name: suggester.nameOf(rest.counter) } } };
       }
       const [suggestion, ...alternatives] = suggester.suggest(m);
-      return { ...m, status: 'pendiente', suggestion, alternatives, note: offsetNote(m) || splitNote(m, history) };
+      return { ...m, status: 'pendiente', suggestion, alternatives, note: offsetNote(m) || splitNote(m, history), offsetWith: offsetOf.get(m.id)?.id };
     });
+    // Las dos de una pareja que se anula van a la misma cuenta (la del primer movimiento, el
+    // original), sin liquidar facturas: así en BC se compensan
+    for (const m of movements) {
+      const o = m.offsetWith ? movements.find((x) => x.id === m.offsetWith) : undefined;
+      if (!o || m.date > o.date || (m.date === o.date && m.id > o.id)) continue;
+      const base = m.suggestion || o.suggestion;
+      if (!base) continue;
+      const counter = base.counter;
+      m.suggestion = { ...base, appliesTo: undefined, description: m.suggestion?.description || m.description.slice(0, 100) };
+      o.suggestion = {
+        ...base,
+        counter,
+        appliesTo: undefined,
+        description: `ANUL. ${m.suggestion.description}`.slice(0, 100),
+        reason: `Misma cuenta que el movimiento del ${m.date.split('-').reverse().join('/')} al que anula`,
+      };
+    }
 
     // Lo que está en BC en esas fechas pero no aparece en el extracto (para revisar)
     const usedEntries = new Set([...matches.values()].flatMap((x) => x.entryNos || (x.entryNo ? [x.entryNo] : [])));
@@ -177,7 +210,7 @@ export async function POST(req: NextRequest) {
       movements,
       bcOnly,
       // Facturas pendientes (proveedores y clientes) para elegir cuál liquida cada línea
-      openDocs: openDocs.map((d) => ({ partyType: d.partyType, partyNo: d.partyNo, documentType: d.documentType, documentNo: d.documentNo, externalDocNo: d.externalDocNo, date: d.date, remaining: d.remaining })),
+      openDocs: liquidable.map((d) => ({ partyType: d.partyType, partyNo: d.partyNo, documentType: d.documentType, documentNo: d.documentNo, externalDocNo: d.externalDocNo, date: d.date, remaining: d.remaining })),
       options: {
         glAccounts: learn.glAccounts,
         vendors: learn.parties.filter((p) => p.type === 'Vendor').map((p) => ({ no: p.no, name: p.name })),

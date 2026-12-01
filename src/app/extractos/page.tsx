@@ -66,7 +66,7 @@ type OpenDocLite = { partyType: 'Vendor' | 'Customer'; partyNo: string; document
 
 // Factura pendiente del proveedor/cliente por el mismo importe (solo si hay una): se propone liquidarla
 function exactDoc(docs: OpenDocLite[], type: string, no: string, amount: number) {
-  const same = docs.filter((d) => d.partyType === type && d.partyNo === no && Math.round(d.remaining * 100) === Math.round(amount * 100));
+  const same = docs.filter((d) => d.partyType === type && d.partyNo === no && LIQUIDABLE.test(d.documentType) && Math.round(d.remaining * 100) === Math.round(amount * 100));
   return same.length === 1 ? { documentType: same[0].documentType, documentNo: same[0].documentNo } : undefined;
 }
 
@@ -259,7 +259,16 @@ export default function ExtractosPage() {
   );
   const missing = toSend.filter((m) => !drafts[m.id].no || !drafts[m.id].documentNo);
 
-  const patch = (id: string, p: Partial<Draft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...p } }));
+  // Al cambiar la cuenta de un movimiento que se anula con otro, el otro va a la misma cuenta
+  const patch = (id: string, p: Partial<Draft>) =>
+    setDrafts((d) => {
+      const next = { ...d, [id]: { ...d[id], ...p } };
+      const partner = data?.movements.find((x) => x.id === id)?.offsetWith;
+      if (partner && next[partner] && !next[partner].sent && (p.type !== undefined || p.no !== undefined)) {
+        next[partner] = { ...next[partner], type: next[id].type, no: next[id].no, appliesTo: undefined };
+      }
+      return next;
+    });
 
   const send = async () => {
     if (!data || !toSend.length || missing.length) return;
@@ -779,52 +788,42 @@ function Row({ m, draft, options, openDocs, onPatch }: { m: AnalyzedMovement; dr
   );
 }
 
-// «Liquida factura»: facturas pendientes del proveedor/cliente elegido en BC. Se propone la que tiene
-// el mismo importe; sin factura, el pago/cobro queda a cuenta (sin liquidar) en BC.
+// «Liquida»: facturas o abonos pendientes en BC del proveedor/cliente elegido, del mismo signo que el
+// movimiento. Solo aparece si hay alguno; nunca se preselecciona una liquidación parcial.
+const LIQUIDABLE = /invoice|credit|factura|abono/i;
+
 function ApplyDoc({ m, draft, openDocs, onPatch }: { m: AnalyzedMovement; draft: Draft; openDocs: OpenDocLite[]; onPatch: (p: Partial<Draft>) => void }) {
-  const isPay = m.amount < 0;
+  const same = (d: OpenDocLite) => Math.round(d.remaining * 100) === Math.round(m.amount * 100);
   const docs = openDocs
-    .filter((d) => d.partyType === draft.type && d.partyNo === draft.no && Math.sign(d.remaining) === Math.sign(m.amount))
-    .sort((a, b) => Number(Math.round(b.remaining * 100) === Math.round(m.amount * 100)) - Number(Math.round(a.remaining * 100) === Math.round(m.amount * 100)) || a.date.localeCompare(b.date));
-  const who = draft.type === 'Vendor' ? 'proveedor' : 'cliente';
-  if (!docs.length) {
-    return <div className="text-[11px] text-gray-500">Sin facturas pendientes de este {who} en BC: el {isPay ? 'pago' : 'cobro'} quedará a cuenta, sin liquidar.</div>;
-  }
-  const value = draft.appliesTo ? `${draft.appliesTo.documentType}|${draft.appliesTo.documentNo}` : '';
-  const chosen = docs.find((d) => `${d.documentType}|${d.documentNo}` === value);
-  const exact = chosen && Math.round(chosen.remaining * 100) === Math.round(m.amount * 100);
+    .filter((d) => d.partyType === draft.type && d.partyNo === draft.no && LIQUIDABLE.test(d.documentType) && Math.sign(d.remaining) === Math.sign(m.amount))
+    .sort((a, b) => Number(same(b)) - Number(same(a)) || a.date.localeCompare(b.date));
+  if (!docs.length) return null;
+  const key = (d: { documentType: string; documentNo: string }) => `${d.documentType}|${d.documentNo}`;
+  const value = draft.appliesTo ? key(draft.appliesTo) : '';
+  const chosen = docs.find((d) => key(d) === value);
+  const isInvoice = (d: OpenDocLite) => /invoice|factura/i.test(d.documentType);
   return (
-    <div className={`rounded-md border px-2 py-1.5 text-[11px] ${chosen ? 'border-indigo-200 bg-indigo-50/60' : 'border-gray-200 bg-gray-50'}`}>
-      <label className="flex items-center gap-1.5 flex-wrap">
-        <span className="font-semibold text-gray-700">Liquida factura:</span>
-        <select
-          value={value}
-          onChange={(e) => {
-            const d = docs.find((x) => `${x.documentType}|${x.documentNo}` === e.target.value);
-            onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined });
-          }}
-          className="border border-gray-300 rounded px-1 py-0.5 bg-white max-w-[340px]"
-        >
-          <option value="">— Ninguna ({isPay ? 'pago' : 'cobro'} a cuenta) —</option>
-          {docs.map((d) => {
-            const same = Math.round(d.remaining * 100) === Math.round(m.amount * 100);
-            return (
-              <option key={`${d.documentType}|${d.documentNo}`} value={`${d.documentType}|${d.documentNo}`}>
-                {same ? '✓ ' : ''}
-                {d.documentNo}
-                {d.externalDocNo ? ` (${d.externalDocNo})` : ''} · {fdate(d.date)} · pendiente {eur(Math.abs(d.remaining))}
-              </option>
-            );
-          })}
-        </select>
-      </label>
-      {chosen && (
-        <div className={`mt-0.5 ${exact ? 'text-indigo-800' : 'text-amber-700'}`}>
-          {exact
-            ? `Se liquida la ${chosen.documentType === 'Invoice' ? 'factura' : 'documento'} ${chosen.documentNo} por el importe exacto.`
-            : `Importes distintos: pendiente ${eur(Math.abs(chosen.remaining))} y movimiento ${eur(Math.abs(m.amount))}; quedará liquidada en parte.`}
-        </div>
-      )}
+    <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+      <span className="text-gray-500">Liquida:</span>
+      <select
+        value={value}
+        onChange={(e) => {
+          const d = docs.find((x) => key(x) === e.target.value);
+          onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined });
+        }}
+        className={`border rounded px-1 py-0.5 bg-white max-w-[300px] ${chosen ? (same(chosen) ? 'border-indigo-400 text-indigo-900' : 'border-amber-400 text-amber-900') : 'border-gray-300 text-gray-600'}`}
+      >
+        <option value="">Nada (queda a cuenta)</option>
+        {docs.map((d) => (
+          <option key={key(d)} value={key(d)}>
+            {same(d) ? '✓ ' : ''}
+            {isInvoice(d) ? 'Fra.' : 'Abono'} {d.documentNo}
+            {d.externalDocNo ? ` (${d.externalDocNo})` : ''} · {fdate(d.date)} · {eur(Math.abs(d.remaining))}
+          </option>
+        ))}
+      </select>
+      {!chosen && docs.some(same) && <span className="text-indigo-700">hay una por el mismo importe</span>}
+      {chosen && !same(chosen) && <span className="text-amber-700">importe distinto: quedará liquidada en parte</span>}
     </div>
   );
 }

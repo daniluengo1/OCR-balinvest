@@ -93,6 +93,7 @@ export interface AnalyzedMovement extends StatementMovement {
   suggestion?: Suggestion;
   alternatives?: Suggestion[];
   note?: string;
+  offsetWith?: string; // id del movimiento pendiente con el que se anula (recibo y devolución)
 }
 
 // ---------- Texto ----------
@@ -161,7 +162,7 @@ function cosine(a: Map<string, number>, b: Map<string, number>): number {
 
 // Palabras bancarias que no dicen a quién ni por qué: dos conceptos no se parecen solo por compartirlas
 const GENERIC = new Set(
-  'transferencia transf transfer traspas rebut rebuts recibo domiciliat domiciliado dom pagament pago pag ingres ingreso efe liquidacio liquidacion credit credito debit debito col lectiu colectivo recepcio immediata inmediata banca online emissio emision bancs and abonament abono cobrament cobro carrec cargo ordre orden permanent compte cuenta operacio operacion moviment movimiento return incoming payment fra factura'.split(' ')
+  'transferencia transf transfer traspas rebut rebuts rebuda rebudes recibida recibidas emesa recibo domiciliat domiciliado dom pagament pago pag ingres ingreso efe liquidacio liquidacion credit credito debit debito col lectiu colectivo recepcio immediata inmediata banca online emissio emision bancs and abonament abono cobrament cobro carrec cargo ordre orden permanent compte cuenta operacio operacion moviment movimiento return incoming payment fra factura'.split(' ')
 );
 function sharesInformative(a: Set<string>, b: Set<string>): boolean {
   for (const t of a) if (b.has(t) && !GENERIC.has(t) && t.length >= 3) return true;
@@ -379,6 +380,25 @@ function groupMatch(movements: StatementMovement[], entries: HistoryEntry[], use
         break;
       }
     }
+  }
+
+  // F) Corregido después en BC: un movimiento de BC del mismo concepto (±7 días) más una
+  //    regularización posterior (hasta 15 días, máx. 3 apuntes) suman lo del banco.
+  //    P. ej. banco 706,59 = BC 705,44 (Beatriz Moreno, 22/01) + 1,15 (Regularització 31/01)
+  for (const m of movements.filter((m) => !result.has(m.id))) {
+    const mSet = new Set(tokens(m.description));
+    const base = free().find(
+      (x) =>
+        Math.sign(x.e.amount) === Math.sign(m.amount) &&
+        daysOf(m).some((md) => Math.abs(dayDiff(md, x.e.date)) <= 7) &&
+        sharesInformative(mSet, new Set(tokens(x.e.description)))
+    );
+    if (!base) continue;
+    const rest = cents(m.amount) - cents(base.e.amount);
+    if (!rest) continue;
+    const later = free().filter((x) => x.i !== base.i && dayDiff(x.e.date, base.e.date) >= 0 && dayDiff(x.e.date, base.e.date) <= 15);
+    const sub = subsetSum(later.map((x) => cents(x.e.amount)), rest, 1, 3);
+    if (sub) set([m], [base, ...sub.map((k) => later[k])], `1 del banco = ${sub.length + 1} en BC (corregido después con una regularización)`);
   }
 
   // E) El mismo movimiento con fechas más separadas o con céntimos de diferencia (redondeos),
