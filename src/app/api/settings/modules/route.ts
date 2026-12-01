@@ -102,10 +102,22 @@ export async function GET(req: NextRequest) {
       enableComptesAnuals = fromFile.enable_comptes_anuals;
     }
 
+    // Extractos bancarios: activado por defecto (ya estaba en el menú antes de ser opcional)
+    const cookieExtractos = req.cookies.get('enable_extractos_bancarios')?.value;
+    let enableExtractos = true;
+    if (cookieExtractos === 'true' || cookieExtractos === 'false') enableExtractos = cookieExtractos === 'true';
+    else {
+      try {
+        const v = await readSetting<boolean | null>('enable_extractos_bancarios', null);
+        if (typeof v === 'boolean') enableExtractos = v;
+      } catch {}
+    }
+
     const res = NextResponse.json({
       ok: true,
       enableOrdenesPago,
       enableComptesAnuals,
+      enableExtractos,
     });
 
     if (enableOrdenesPago) {
@@ -142,6 +154,8 @@ export async function POST(req: NextRequest) {
       patch.enable_comptes_anuals = body.enableComptesAnuals;
       await writeSetting('enable_comptes_anuals', body.enableComptesAnuals);
     }
+    const extractos = typeof body.enableExtractos === 'boolean' ? (body.enableExtractos as boolean) : undefined;
+    if (extractos !== undefined) await writeSetting('enable_extractos_bancarios', extractos);
 
     saveLocalConfigFile(patch);
     const current = getLocalConfigFile();
@@ -167,6 +181,9 @@ export async function POST(req: NextRequest) {
         maxAge: 365 * 24 * 60 * 60,
         sameSite: 'lax',
       });
+    }
+    if (extractos !== undefined) {
+      res.cookies.set('enable_extractos_bancarios', String(extractos), { path: '/', maxAge: 365 * 24 * 60 * 60, sameSite: 'lax' });
     }
     if (typeof patch.enable_comptes_anuals === 'boolean') {
       res.cookies.set('enable_comptes_anuals', String(patch.enable_comptes_anuals), {

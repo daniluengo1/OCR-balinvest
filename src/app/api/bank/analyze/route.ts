@@ -165,6 +165,8 @@ export async function POST(req: NextRequest) {
       },
       movements,
       bcOnly,
+      // Facturas pendientes (proveedores y clientes) para elegir cuál liquida cada línea
+      openDocs: openDocs.map((d) => ({ partyType: d.partyType, partyNo: d.partyNo, documentType: d.documentType, documentNo: d.documentNo, externalDocNo: d.externalDocNo, date: d.date, remaining: d.remaining })),
       options: {
         glAccounts: learn.glAccounts,
         vendors: learn.parties.filter((p) => p.type === 'Vendor').map((p) => ({ no: p.no, name: p.name })),

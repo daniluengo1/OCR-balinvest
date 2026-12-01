@@ -14,6 +14,7 @@ export default function Sidebar() {
   const { companies, selectedCompany, setSelectedCompany, isLoading } = useCompany();
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
   const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
+  const [enableExtractos, setEnableExtractos] = useState<boolean>(true);
 
   useEffect(() => {
     try {
@@ -38,6 +39,11 @@ export default function Sidebar() {
       }
     } catch {}
 
+    try {
+      const storedExtractos = localStorage.getItem('enable_extractos_bancarios');
+      if (storedExtractos !== null) setEnableExtractos(storedExtractos !== 'false');
+    } catch {}
+
     fetch('/api/settings/modules')
       .then(res => res.json())
       .then(data => {
@@ -49,6 +55,12 @@ export default function Sidebar() {
               localStorage.setItem('enable_ordenes_pago', String(data.enableOrdenesPago));
             } catch {}
           }
+        }
+        if (data.ok && typeof data.enableExtractos === 'boolean') {
+          setEnableExtractos(data.enableExtractos);
+          try {
+            localStorage.setItem('enable_extractos_bancarios', String(data.enableExtractos));
+          } catch {}
         }
         if (data.ok && typeof data.enableComptesAnuals === 'boolean') {
           const localStoredComptes = localStorage.getItem('enable_comptes_anuals');
@@ -63,6 +75,7 @@ export default function Sidebar() {
       .catch(() => {});
 
     const handleModulesUpdated = (e: any) => {
+      if (typeof e.detail?.enableExtractos === 'boolean') setEnableExtractos(e.detail.enableExtractos);
       if (typeof e.detail?.enableOrdenesPago === 'boolean') {
         setEnableOrdenesPago(e.detail.enableOrdenesPago);
       } else {
@@ -85,11 +98,11 @@ export default function Sidebar() {
     { href: '/', label: 'Panel Principal', icon: LayoutDashboard },
     { href: '/ocr', label: 'OCR Facturas Compra', icon: FileScan },
     { href: '/ocr-ventas', label: 'OCR Facturas Venta', icon: ReceiptText },
-    { href: '/extractos', label: 'Extractos Bancarios', icon: FileSpreadsheet },
+    ...(enableExtractos ? [{ href: '/extractos', label: 'Extractos Bancarios', icon: FileSpreadsheet }] : []),
     ...(enableOrdenesPago ? [{ href: '/ordenes-pago', label: 'Órdenes de Pago (Confirming)', icon: Landmark }] : []),
     ...(enableComptesAnuals ? [{ href: '/pig', label: 'Comptes Anuals (Andorra)', icon: BookOpen }] : []),
     { href: '/audit', label: 'Registro de Actividad', icon: History },
-    { href: '/settings', label: 'Conexión Business Central', icon: Settings },
+    { href: '/settings', label: 'Setup', icon: Settings },
   ];
 
   return (

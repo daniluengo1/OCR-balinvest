@@ -476,7 +476,9 @@ export class Suggester {
 
     // e) Facturas pendientes con el mismo importe (si además coincide el nombre, casi seguro)
     {
-      const target = cents(-m.amount); // pago de 100 → factura proveedor con pendiente −100
+      // Mismo signo que en el banco: pago de 100 (−100) ↔ factura de proveedor con pendiente −100;
+      // cobro de 100 (+100) ↔ factura de cliente con pendiente +100
+      const target = cents(m.amount);
       const same = this.input.openDocs.filter((d) => cents(d.remaining) === target && (sign < 0 ? d.partyType === 'Vendor' : d.partyType === 'Customer'));
       for (const d of same) {
         const named = namedParties.some((p) => p.type === d.partyType && p.no === d.partyNo);
@@ -512,7 +514,14 @@ export class Suggester {
       .filter((s) => SUGGESTABLE.has(s.counter.type) && !(s.counter.type === 'Bank Account' && s.counter.no === this.input.bankNo))
       .map((s) => ({ ...s, counter: { ...s.counter, name: this.nameOf(s.counter) } }))
       .sort((a, b) => b.score - a.score);
-    for (const s of list) s.confidence = s.score >= 0.75 ? 'alta' : s.score >= 0.5 ? 'media' : 'baja';
+    for (const s of list) {
+      s.confidence = s.score >= 0.75 ? 'alta' : s.score >= 0.5 ? 'media' : 'baja';
+      // Proveedor/cliente sugerido por otra vía: si tiene una factura pendiente por el mismo importe, se liquida
+      if (!s.appliesTo && (s.counter.type === 'Vendor' || s.counter.type === 'Customer')) {
+        const docs = this.input.openDocs.filter((d) => d.partyType === s.counter.type && d.partyNo === s.counter.no && cents(d.remaining) === cents(m.amount));
+        if (docs.length === 1) s.appliesTo = { documentType: docs[0].documentType, documentNo: docs[0].documentNo };
+      }
+    }
     return list.slice(0, 4);
   }
 }

@@ -130,7 +130,7 @@ export default function DashboardPage() {
             <div className="w-10 h-10 rounded-lg bg-emerald-100/70 text-emerald-700 flex items-center justify-center mb-4">
               <Settings size={22} />
             </div>
-            <h3 className="text-base font-bold text-gray-900">Conexión Business Central</h3>
+            <h3 className="text-base font-bold text-gray-900">Setup</h3>
             <p className="text-xs text-gray-500 mt-1.5 leading-relaxed">
               Configura y valida la conexión segura con Microsoft Dynamics 365 Business Central vía Microsoft Entra ID (OAuth 2.0). Incluye verificador de conexión en tiempo real y guía de integración paso a paso.
             </p>

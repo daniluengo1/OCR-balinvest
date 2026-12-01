@@ -20,7 +20,7 @@ import { CounterpartPicker, TYPE_LABEL, type CounterType, type PickerOptions } f
 import type { AnalyzedMovement, Suggestion } from '@/lib/bank/engine';
 
 type BankAccount = { number: string; name: string; iban: string; currencyCode: string; entries?: number; lastDate?: string };
-type Journal = { id: string; code: string; name: string };
+type Journal = { id: string; code: string; name: string; balAccountType?: string; balAccountNumber?: string };
 
 type Analysis = {
   company: string;
@@ -47,6 +47,7 @@ type Analysis = {
   };
   movements: AnalyzedMovement[];
   bcOnly: Array<{ entryNo: number; date: string; documentNo: string; description: string; amount: number }>;
+  openDocs: OpenDocLite[];
   options: PickerOptions;
 };
 
@@ -60,6 +61,14 @@ type Draft = {
   sent?: { lineNumber?: number; warning?: string };
   error?: string;
 };
+
+type OpenDocLite = { partyType: 'Vendor' | 'Customer'; partyNo: string; documentType: string; documentNo: string; externalDocNo?: string; date: string; remaining: number };
+
+// Factura pendiente del proveedor/cliente por el mismo importe (solo si hay una): se propone liquidarla
+function exactDoc(docs: OpenDocLite[], type: string, no: string, amount: number) {
+  const same = docs.filter((d) => d.partyType === type && d.partyNo === no && Math.round(d.remaining * 100) === Math.round(amount * 100));
+  return same.length === 1 ? { documentType: same[0].documentType, documentNo: same[0].documentNo } : undefined;
+}
 
 type Filter = 'pendiente' | 'registrado' | 'en_diario' | 'todos';
 
@@ -125,6 +134,37 @@ export default function ExtractosPage() {
   const [dragOver, setDragOver] = useState(false);
 
   const noBc = !selectedCompany || selectedCompany === SIN_BC;
+
+  // Sección (batch) del banco elegido: la que tiene ese banco de contrapartida o se llama como él
+  const bankBatch = useMemo(
+    () =>
+      journals.find((j) => j.balAccountType === 'Bank Account' && j.balAccountNumber === bankNo) ||
+      journals.find((j) => j.code.toUpperCase() === bankNo.toUpperCase()),
+    [journals, bankNo]
+  );
+  useEffect(() => {
+    if (bankBatch) setJournalId(bankBatch.id);
+  }, [bankBatch]);
+  const [creatingBatch, setCreatingBatch] = useState(false);
+  const createBatch = async () => {
+    if (!bankNo || !confirm(`Se creará en Business Central la sección «${bankNo.toUpperCase()}» del diario general, con el banco ${bankNo} como contrapartida. ¿Continuar?`)) return;
+    setCreatingBatch(true);
+    try {
+      const res = await fetch('/api/bank/batch', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ company: selectedCompany, bankNo }),
+      });
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error || 'No se pudo crear la sección');
+      setJournals((js) => (js.some((x) => x.id === j.journal.id) ? js : [...js, j.journal]));
+      setJournalId(j.journal.id);
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setCreatingBatch(false);
+    }
+  };
 
   // Cuentas bancarias y diarios de la empresa activa
   useEffect(() => {
@@ -306,16 +346,28 @@ export default function ExtractosPage() {
               </select>
             </label>
             {journals.length > 0 && (
-              <label className="text-xs text-gray-600 flex items-center gap-2">
-                Diario de destino
-                <select value={journalId} onChange={(e) => setJournalId(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1 text-xs bg-white">
+              <label className="text-xs text-gray-600 flex items-center gap-2" title="Sección (batch) del General Journal donde se crean las líneas">
+                Sección (batch)
+                <select value={journalId} onChange={(e) => setJournalId(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1 text-xs bg-white max-w-[260px]">
                   {journals.map((j) => (
                     <option key={j.id} value={j.id}>
                       {j.code} · {j.name}
+                      {j.balAccountNumber ? ` · Bal. ${j.balAccountNumber}` : ''}
                     </option>
                   ))}
                 </select>
               </label>
+            )}
+            {bankNo && journals.length > 0 && !bankBatch && (
+              <button
+                type="button"
+                disabled={creatingBatch}
+                onClick={createBatch}
+                className="text-xs font-medium text-indigo-700 hover:text-indigo-900 underline decoration-dotted disabled:opacity-50"
+                title="Esta empresa no tiene una sección del diario general para este banco"
+              >
+                {creatingBatch ? 'Creando…' : `Crear sección «${bankNo.toUpperCase()}» para este banco`}
+              </button>
             )}
             </div>
           </div>
@@ -433,7 +485,7 @@ export default function ExtractosPage() {
               label="Por registrar"
               value={data.counts.pendiente}
               tone="amber"
-              sub={`${data.movements.filter((m) => m.status === 'pendiente' && m.suggestion).length} con sugerencia`}
+              sub={`${data.movements.filter((m) => m.status === 'pendiente' && m.suggestion).length} con sugerencia · ${Object.values(drafts).filter((d) => d.appliesTo && !d.sent).length} liquidan factura`}
             />
           </section>
 
@@ -528,13 +580,16 @@ export default function ExtractosPage() {
                     <th className="px-2 py-2 text-left">Fecha</th>
                     <th className="px-2 py-2 text-left">Concepto del banco</th>
                     <th className="px-2 py-2 text-right">Importe</th>
-                    <th className="px-2 py-2 text-left min-w-[300px]">Contrapartida</th>
+                    <th className="px-2 py-2 text-left min-w-[300px]" title="En la línea del diario: Account Type / Account No. La Bal. Account es siempre la cuenta bancaria del extracto.">
+                      Cuenta (Account No.)
+                      <span className="ml-1 normal-case font-normal text-gray-400">· Bal. Account: banco {data.bank.number}</span>
+                    </th>
                     <th className="px-2 py-2 text-left min-w-[220px]">Descripción · Nº documento</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {shown.map((m) => (
-                    <Row key={m.id} m={m} draft={drafts[m.id]} options={data.options} onPatch={(p) => patch(m.id, p)} />
+                    <Row key={m.id} m={m} draft={drafts[m.id]} options={data.options} openDocs={data.openDocs || []} onPatch={(p) => patch(m.id, p)} />
                   ))}
                   {shown.length === 0 && (
                     <tr>
@@ -582,7 +637,7 @@ function Tile({ label, value, sub, tone }: { label: string; value: number; sub?:
   );
 }
 
-function Row({ m, draft, options, onPatch }: { m: AnalyzedMovement; draft?: Draft; options: PickerOptions; onPatch: (p: Partial<Draft>) => void }) {
+function Row({ m, draft, options, openDocs, onPatch }: { m: AnalyzedMovement; draft?: Draft; options: PickerOptions; openDocs: OpenDocLite[]; onPatch: (p: Partial<Draft>) => void }) {
   const amount = (
     <td className={`px-2 py-2 text-right font-mono whitespace-nowrap align-top ${m.amount < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{eur(m.amount)}</td>
   );
@@ -652,13 +707,15 @@ function Row({ m, draft, options, onPatch }: { m: AnalyzedMovement; draft?: Draf
               type={draft.type}
               no={draft.no}
               options={options}
-              onChange={(type, no) => onPatch({ type, no, appliesTo: undefined, selected: Boolean(no) || draft.selected })}
+              onChange={(type, no) => onPatch({ type, no, appliesTo: no ? exactDoc(openDocs, type, no, m.amount) : undefined, selected: Boolean(no) || draft.selected })}
             />
+            {(draft.type === 'Vendor' || draft.type === 'Customer') && draft.no && (
+              <ApplyDoc m={m} draft={draft} openDocs={openDocs} onPatch={onPatch} />
+            )}
             {s ? (
               <div className="text-[11px] text-gray-500 leading-snug">
                 <span className={`inline-block font-semibold px-1.5 rounded border mr-1 ${CONF_STYLE[s.confidence]}`}>{s.confidence}</span>
                 {s.reason}
-                {draft.appliesTo && <span className="text-indigo-700"> · liquida {draft.appliesTo.documentNo}</span>}
               </div>
             ) : (
               <div className="text-[11px] text-gray-400">Sin sugerencia: elige la contrapartida.</div>
@@ -709,5 +766,55 @@ function Row({ m, draft, options, onPatch }: { m: AnalyzedMovement; draft?: Draf
         )}
       </td>
     </tr>
+  );
+}
+
+// «Liquida factura»: facturas pendientes del proveedor/cliente elegido en BC. Se propone la que tiene
+// el mismo importe; sin factura, el pago/cobro queda a cuenta (sin liquidar) en BC.
+function ApplyDoc({ m, draft, openDocs, onPatch }: { m: AnalyzedMovement; draft: Draft; openDocs: OpenDocLite[]; onPatch: (p: Partial<Draft>) => void }) {
+  const isPay = m.amount < 0;
+  const docs = openDocs
+    .filter((d) => d.partyType === draft.type && d.partyNo === draft.no && Math.sign(d.remaining) === Math.sign(m.amount))
+    .sort((a, b) => Number(Math.round(b.remaining * 100) === Math.round(m.amount * 100)) - Number(Math.round(a.remaining * 100) === Math.round(m.amount * 100)) || a.date.localeCompare(b.date));
+  const who = draft.type === 'Vendor' ? 'proveedor' : 'cliente';
+  if (!docs.length) {
+    return <div className="text-[11px] text-gray-500">Sin facturas pendientes de este {who} en BC: el {isPay ? 'pago' : 'cobro'} quedará a cuenta, sin liquidar.</div>;
+  }
+  const value = draft.appliesTo ? `${draft.appliesTo.documentType}|${draft.appliesTo.documentNo}` : '';
+  const chosen = docs.find((d) => `${d.documentType}|${d.documentNo}` === value);
+  const exact = chosen && Math.round(chosen.remaining * 100) === Math.round(m.amount * 100);
+  return (
+    <div className={`rounded-md border px-2 py-1.5 text-[11px] ${chosen ? 'border-indigo-200 bg-indigo-50/60' : 'border-gray-200 bg-gray-50'}`}>
+      <label className="flex items-center gap-1.5 flex-wrap">
+        <span className="font-semibold text-gray-700">Liquida factura:</span>
+        <select
+          value={value}
+          onChange={(e) => {
+            const d = docs.find((x) => `${x.documentType}|${x.documentNo}` === e.target.value);
+            onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined });
+          }}
+          className="border border-gray-300 rounded px-1 py-0.5 bg-white max-w-[340px]"
+        >
+          <option value="">— Ninguna ({isPay ? 'pago' : 'cobro'} a cuenta) —</option>
+          {docs.map((d) => {
+            const same = Math.round(d.remaining * 100) === Math.round(m.amount * 100);
+            return (
+              <option key={`${d.documentType}|${d.documentNo}`} value={`${d.documentType}|${d.documentNo}`}>
+                {same ? '✓ ' : ''}
+                {d.documentNo}
+                {d.externalDocNo ? ` (${d.externalDocNo})` : ''} · {fdate(d.date)} · pendiente {eur(Math.abs(d.remaining))}
+              </option>
+            );
+          })}
+        </select>
+      </label>
+      {chosen && (
+        <div className={`mt-0.5 ${exact ? 'text-indigo-800' : 'text-amber-700'}`}>
+          {exact
+            ? `Se liquida la ${chosen.documentType === 'Invoice' ? 'factura' : 'documento'} ${chosen.documentNo} por el importe exacto.`
+            : `Importes distintos: pendiente ${eur(Math.abs(chosen.remaining))} y movimiento ${eur(Math.abs(m.amount))}; quedará liquidada en parte.`}
+        </div>
+      )}
+    </div>
   );
 }

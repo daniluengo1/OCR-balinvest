@@ -16,6 +16,9 @@ export interface JournalInfo {
   id: string;
   code: string;
   name: string;
+  // Contrapartida por defecto de la sección (Bal. Account): la sección «del banco» tiene el banco
+  balAccountType?: string;
+  balAccountNumber?: string;
 }
 
 export interface GlAccountInfo {
@@ -74,9 +77,44 @@ export async function withBankUsage(ctx: BcContext, banks: BankAccountInfo[]): P
   return [...banks].sort((a, b) => Number((b.entries ?? 1) > 0) - Number((a.entries ?? 1) > 0) || a.number.localeCompare(b.number));
 }
 
+// Secciones (batches) del diario general. La API v2 no trae su contrapartida; la página de
+// workflow de BC sí (mismo id), así se sabe cuál es la sección de cada banco.
 export async function getJournals(ctx: BcContext): Promise<JournalInfo[]> {
-  const rows = await bcFetchAll(`${ctx.apiBase}/journals`, ctx.token);
-  return rows.map((j: any) => ({ id: j.id, code: j.code, name: j.displayName || j.code }));
+  const [rows, wf] = await Promise.all([
+    bcFetchAll(`${ctx.apiBase}/journals`, ctx.token),
+    tryFetch(odataUrl(`${ctx.odataCompanyBase}/workflowGenJournalBatches`, { $select: 'id,balAccountType,balAccountNumber' }), ctx.token),
+  ]);
+  const bal = new Map<string, any>((wf || []).map((b: any) => [String(b.id).toLowerCase(), b]));
+  return rows.map((j: any) => {
+    const b = bal.get(String(j.id).toLowerCase());
+    return {
+      id: j.id,
+      code: j.code,
+      name: j.displayName || j.code,
+      balAccountType: b?.balAccountNumber ? enumName(b.balAccountType) : undefined,
+      balAccountNumber: b?.balAccountNumber || undefined,
+    };
+  });
+}
+
+/** Sección del diario general para un banco (código = nº del banco, contrapartida = el banco). */
+export async function createBankBatch(ctx: BcContext, bank: { number: string; name: string }): Promise<JournalInfo> {
+  const code = bank.number.slice(0, 10).toUpperCase();
+  const existing = (await getJournals(ctx)).find((j) => j.code.toUpperCase() === code);
+  if (existing) return existing;
+  const created = await bcRequest('POST', `${ctx.apiBase}/journals`, ctx.token, { code, displayName: `Extractes ${bank.name}`.slice(0, 100) });
+  let balOk = true;
+  try {
+    await bcRequest('PATCH', `${ctx.odataCompanyBase}/workflowGenJournalBatches(${created.id})`, ctx.token, {
+      balAccountType: 'Bank Account',
+      balAccountNumber: bank.number,
+    });
+  } catch (e) {
+    // Sin la contrapartida en la sección también sirve: cada línea ya lleva el banco
+    balOk = false;
+    console.warn('[bank] sección creada sin contrapartida:', e instanceof Error ? e.message : e);
+  }
+  return { id: created.id, code: created.code, name: created.displayName || code, ...(balOk ? { balAccountType: 'Bank Account', balAccountNumber: bank.number } : {}) };
 }
 
 // Movimientos de banco registrados, con su descripción y contrapartida

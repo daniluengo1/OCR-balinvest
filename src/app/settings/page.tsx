@@ -46,6 +46,7 @@ export default function SettingsPage() {
   const [customPostingFrom, setCustomPostingFrom] = useState<string>('');
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
   const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
+  const [enableExtractos, setEnableExtractos] = useState<boolean>(true);
 
   useEffect(() => {
     // 1. Carga inmediata de localStorage y cookies para evitar reseteos tras actualizar la página
@@ -84,6 +85,7 @@ export default function SettingsPage() {
             } catch {}
           }
         }
+        if (data.ok && typeof data.enableExtractos === 'boolean') setEnableExtractos(data.enableExtractos);
         if (data.ok && typeof data.enableComptesAnuals === 'boolean') {
           const localStoredComptes = localStorage.getItem('enable_comptes_anuals');
           if (data.enableComptesAnuals || localStoredComptes === null) {
@@ -112,6 +114,27 @@ export default function SettingsPage() {
       const data = await res.json();
       if (data.ok) {
         setSavedNotice(checked ? 'Módulo de Órdenes de Pago activado' : 'Módulo de Órdenes de Pago ocultado');
+        setTimeout(() => setSavedNotice(null), 3000);
+      }
+    } catch (err: any) {
+      console.error('Error guardando configuración de módulos:', err);
+    }
+  };
+
+  const handleToggleExtractos = async (checked: boolean) => {
+    setEnableExtractos(checked);
+    try {
+      localStorage.setItem('enable_extractos_bancarios', String(checked));
+      document.cookie = `enable_extractos_bancarios=${checked}; path=/; max-age=${365 * 24 * 60 * 60}; SameSite=Lax`;
+      window.dispatchEvent(new CustomEvent('settings:modules_updated', { detail: { enableExtractos: checked } }));
+      const res = await fetch('/api/settings/modules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enableExtractos: checked }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setSavedNotice(checked ? 'Módulo de Extractos Bancarios activado' : 'Módulo de Extractos Bancarios ocultado');
         setTimeout(() => setSavedNotice(null), 3000);
       }
     } catch (err: any) {
@@ -575,7 +598,7 @@ export default function SettingsPage() {
     <div className="p-8 max-w-5xl mx-auto space-y-8">
       {/* Header */}
       <div>
-        <h1 className="text-2xl font-bold text-gray-900">Configuración de Business Central</h1>
+        <h1 className="text-2xl font-bold text-gray-900">Setup</h1>
         <p className="text-sm text-gray-500 mt-1">
           Gestiona las credenciales de conexión API (OAuth 2.0) entre la plataforma y tu entorno de Microsoft Dynamics 365 Business Central.
         </p>
@@ -1049,6 +1072,33 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={enableComptesAnuals}
                 onChange={(e) => handleToggleComptesAnuals(e.target.checked)}
+                className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-start justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl">
+            <div className="pr-4">
+              <label htmlFor="toggle-extractos" className="text-sm font-bold text-gray-900 flex items-center gap-2 cursor-pointer">
+                <span>Extractos Bancarios</span>
+                <span className="text-[10px] bg-emerald-50 text-emerald-800 font-semibold px-2 py-0.5 rounded border border-emerald-200">
+                  Excel · CSV · Norma 43 → General Journal
+                </span>
+              </label>
+              <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+                Importa el extracto del banco, detecta los movimientos que ya están registrados en Business Central y sugiere, aprendiendo de cómo se registran, las líneas que faltan para el General Journal (sin registrarlas).
+              </p>
+              <p className="text-[11px] text-gray-400 mt-1">
+                Si está desactivado, esta opción se oculta automáticamente del menú lateral.
+              </p>
+            </div>
+
+            <div className="flex items-center pt-1">
+              <input
+                id="toggle-extractos"
+                type="checkbox"
+                checked={enableExtractos}
+                onChange={(e) => handleToggleExtractos(e.target.checked)}
                 className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
               />
             </div>
