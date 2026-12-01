@@ -21,9 +21,11 @@ export async function POST(req: NextRequest) {
   // Entorno de BC desde donde se envía: lo decide el servidor, no lo que diga el navegador
   meta.bcTenantId = meta.bcEnvironment = meta.clientName = undefined;
   try {
-    const cfg = (await getEffectiveBcConfig()) as { tenantId?: string; environment?: string; activeClientName?: string };
-    meta.bcTenantId = cfg.tenantId || undefined;
-    meta.bcEnvironment = cfg.tenantId ? cfg.environment || undefined : undefined;
+    const cfg = (await getEffectiveBcConfig()) as { tenantId?: string; clientId?: string; clientSecret?: string; environment?: string; activeClientName?: string };
+    // Sin secreto no hay conexión: tenant/entorno serían los valores por defecto, no los reales
+    const connected = Boolean(cfg.tenantId && cfg.clientId && cfg.clientSecret);
+    meta.bcTenantId = connected ? cfg.tenantId : undefined;
+    meta.bcEnvironment = connected ? cfg.environment || undefined : undefined;
     meta.clientName = cfg.activeClientName || undefined;
   } catch (err) {
     console.warn('[feedback] entorno BC:', (err as Error).message);
