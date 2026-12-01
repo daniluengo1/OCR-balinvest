@@ -89,7 +89,8 @@ function draftFrom(m: AnalyzedMovement, bankNo: string, o: PickerOptions): Draft
   const hasParty = (party === 'Vendor' ? o.vendors : o.customers).length > 0;
   const type = (s?.counter.type as CounterType) || (hasParty ? party : 'G/L Account');
   return {
-    selected: Boolean(s && s.confidence !== 'baja'),
+    // No se marcan los que se anulan con otro movimiento (recibo y su devolución)
+    selected: Boolean(s && s.confidence !== 'baja') && !m.note?.startsWith('Se anula'),
     type,
     no: s?.counter.no || '',
     description: (s?.description || m.description).slice(0, 100),
@@ -667,7 +668,16 @@ function Row({ m, draft, options, openDocs, onPatch }: { m: AnalyzedMovement; dr
           <span className={`inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded border mr-1.5 ${inBc ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-sky-50 text-sky-700 border-sky-200'}`}>
             {inBc ? 'Ya en BC' : 'En el diario'}
           </span>
-          {m.match?.entryNo ? <span className="font-mono text-gray-700">Entry No. {m.match.entryNo} · </span> : null}
+          {m.match?.group && (
+            <span className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded border mr-1.5 bg-violet-50 text-violet-700 border-violet-200" title="No es 1 a 1: la suma coincide al céntimo">
+              {m.match.group}
+            </span>
+          )}
+          {m.match?.entryNos && m.match.entryNos.length > 1 ? (
+            <span className="font-mono text-gray-700">Entry No. {m.match.entryNos.join(', ')} · </span>
+          ) : m.match?.entryNo ? (
+            <span className="font-mono text-gray-700">Entry No. {m.match.entryNo} · </span>
+          ) : null}
           {fdate(m.match?.date)} · {m.match?.documentNo} · {m.match?.description}
           {m.match?.counter && (
             <span className="text-gray-400">

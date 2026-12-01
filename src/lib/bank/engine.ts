@@ -80,7 +80,16 @@ export type MovementStatus = 'registrado' | 'en_diario' | 'pendiente';
 
 export interface AnalyzedMovement extends StatementMovement {
   status: MovementStatus;
-  match?: { entryNo?: number; journalLineId?: string; date: string; documentNo: string; description: string; counter?: Counterpart };
+  match?: {
+    entryNo?: number;
+    entryNos?: number[]; // si en BC está repartido en varios movimientos (o varios del banco en uno)
+    group?: string;
+    journalLineId?: string;
+    date: string;
+    documentNo: string;
+    description: string;
+    counter?: Counterpart;
+  };
   suggestion?: Suggestion;
   alternatives?: Suggestion[];
   note?: string;
@@ -260,7 +269,138 @@ export function matchRegistered(
       result.set(p.m.id, { kind: 'en_diario', journalLineId: j.id, date: j.date, documentNo: j.documentNo, description: j.description, counter: j.counter });
     }
   }
+  // Fase 2: no siempre es 1 a 1. Con lo que queda se buscan combinaciones del mismo día
+  groupMatch(movements, bankEntries, usedBc, result);
   return result;
+}
+
+type MatchMap = Map<string, AnalyzedMovement['match'] & { kind: 'registrado' | 'en_diario' }>;
+
+// Índices de un subconjunto (de minK a maxK elementos) cuya suma es exactamente target (en céntimos)
+function subsetSum(values: number[], target: number, minK: number, maxK: number, budget = 300000): number[] | null {
+  const n = values.length;
+  if (n < minK) return null;
+  let steps = 0;
+  const pick: number[] = [];
+  const dfs = (start: number, sum: number): number[] | null => {
+    if (++steps > budget) return null;
+    if (pick.length >= minK && sum === target) return [...pick];
+    if (pick.length === maxK) return null;
+    for (let i = start; i < n; i++) {
+      pick.push(i);
+      const r = dfs(i + 1, sum + values[i]);
+      pick.pop();
+      if (r) return r;
+    }
+    return null;
+  };
+  return dfs(0, 0);
+}
+
+function groupMatch(movements: StatementMovement[], entries: HistoryEntry[], usedBc: Set<number>, result: MatchMap) {
+  const free = () => entries.map((e, i) => ({ e, i })).filter((x) => !usedBc.has(x.i) && !x.e.reversed);
+  const eur = (n: number) => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const set = (ms: StatementMovement[], es: Array<{ e: HistoryEntry; i: number }>, group: string) => {
+    for (const x of es) usedBc.add(x.i);
+    const first = es[0].e;
+    const counters = new Set(es.map((x) => (x.e.counter ? counterKey(x.e.counter) : '')));
+    for (const m of ms) {
+      result.set(m.id, {
+        kind: 'registrado',
+        entryNo: first.entryNo,
+        entryNos: es.map((x) => x.e.entryNo),
+        date: first.date,
+        documentNo: [...new Set(es.map((x) => x.e.documentNo))].join(', '),
+        description: es.length === 1 ? first.description : es.map((x) => `${x.e.description} (${eur(x.e.amount)})`).join(' + '),
+        counter: counters.size === 1 ? first.counter : undefined,
+        group,
+      });
+    }
+  };
+  const daysOf = (m: StatementMovement) => [...new Set([m.date, m.valueDate].filter(Boolean) as string[])];
+
+  // A) Un movimiento del banco = varios de BC del mismo día (en BC se desglosó)
+  for (const m of [...movements].filter((m) => !result.has(m.id)).sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount))) {
+    for (const d of daysOf(m)) {
+      const cands = free().filter((x) => x.e.date === d);
+      const sub = subsetSum(cands.map((x) => cents(x.e.amount)), cents(m.amount), 2, 8);
+      if (sub) {
+        set([m], sub.map((k) => cands[k]), `1 movimiento del banco = ${sub.length} en BC (desglosado)`);
+        break;
+      }
+    }
+  }
+
+  // B) Varios movimientos del banco = uno de BC (en BC se agruparon)
+  for (const x of free()) {
+    const cands = movements.filter((m) => !result.has(m.id) && daysOf(m).includes(x.e.date));
+    const sub = subsetSum(cands.map((m) => cents(m.amount)), cents(x.e.amount), 2, 8);
+    if (sub) set(sub.map((k) => cands[k]), [x], `${sub.length} movimientos del banco = 1 en BC (agrupados)`);
+  }
+
+  // C) Lo que queda de un día: si el total del banco coincide con el total en BC, es lo mismo repartido distinto
+  const byDay = new Map<string, StatementMovement[]>();
+  for (const m of movements) if (!result.has(m.id)) byDay.set(m.date, [...(byDay.get(m.date) || []), m]);
+  for (const [d, ms] of byDay) {
+    const es = free().filter((x) => x.e.date === d);
+    if (!es.length) continue;
+    const sumM = ms.reduce((s, m) => s + cents(m.amount), 0);
+    const sumE = es.reduce((s, x) => s + cents(x.e.amount), 0);
+    if (sumM === sumE && sumM !== 0) set(ms, es, `${ms.length} del banco = ${es.length} en BC (mismo total del día)`);
+  }
+
+  // D) Lo que queda de un día en BC = varios del banco en días cercanos (p. ej. una remesa que el
+  //    banco abona entre el día 2 y el 3 y en BC está toda el día 2)
+  const bcDays = new Map<string, Array<{ e: HistoryEntry; i: number }>>();
+  for (const x of free()) bcDays.set(x.e.date, [...(bcDays.get(x.e.date) || []), x]);
+  for (const [d, es] of bcDays) {
+    const live = es.filter((x) => !usedBc.has(x.i));
+    if (!live.length) continue;
+    const total = live.reduce((s, x) => s + cents(x.e.amount), 0);
+    if (!total) continue;
+    const cands = movements.filter((m) => !result.has(m.id) && daysOf(m).some((md) => Math.abs(dayDiff(md, d)) <= 4));
+    const sub = subsetSum(cands.map((m) => cents(m.amount)), total, 1, 10);
+    if (sub) set(sub.map((k) => cands[k]), live, `${sub.length} del banco (días cercanos) = ${live.length} en BC del ${d.split('-').reverse().join('/')}`);
+  }
+
+  // D2) Igual, pero repartido en dos o tres días también en BC (remesas que van del día 1 al 2)
+  const days = [...new Set(free().map((x) => x.e.date))].sort();
+  for (let a = 0; a < days.length; a++) {
+    for (let span = 2; span <= 3 && a + span - 1 < days.length; span++) {
+      const win = days.slice(a, a + span);
+      if (dayDiff(win[win.length - 1], win[0]) > 4) break;
+      const live = free().filter((x) => win.includes(x.e.date));
+      const total = live.reduce((s, x) => s + cents(x.e.amount), 0);
+      if (!live.length || !total) continue;
+      const cands = movements.filter((m) => !result.has(m.id) && daysOf(m).some((md) => dayDiff(md, win[0]) >= -2 && dayDiff(md, win[win.length - 1]) <= 4));
+      const sub = subsetSum(cands.map((m) => cents(m.amount)), total, 1, 10);
+      if (sub) {
+        set(sub.map((k) => cands[k]), live, `${sub.length} del banco = ${live.length} en BC (mismo total del ${win[0].split('-').reverse().join('/')} al ${win[win.length - 1].split('-').reverse().join('/')})`);
+        break;
+      }
+    }
+  }
+
+  // E) El mismo movimiento con fechas más separadas o con céntimos de diferencia (redondeos),
+  //    solo si el concepto lo confirma (comparten una referencia o un nombre)
+  for (const m of movements.filter((m) => !result.has(m.id))) {
+    const mSet = new Set(tokens(m.description));
+    const mDigits = (m.description.match(/\d{4,}/g) || []).map((s) => s.replace(/^0+/, ''));
+    const hit = free().find((x) => {
+      const diff = Math.abs(cents(x.e.amount) - cents(m.amount));
+      const maxDays = diff === 0 ? 15 : 7;
+      return (
+        diff <= 5 &&
+        Math.sign(x.e.amount) === Math.sign(m.amount) &&
+        daysOf(m).some((md) => Math.abs(dayDiff(md, x.e.date)) <= maxDays) &&
+        (sharesInformative(mSet, new Set(tokens(x.e.description))) || mDigits.some((dg) => dg.length >= 3 && `${x.e.description} ${x.e.documentNo}`.includes(dg)))
+      );
+    });
+    if (hit) {
+      const diff = Math.abs(hit.e.amount - m.amount);
+      set([m], [hit], diff >= 0.005 ? `mismo movimiento con ${eur(diff)} € de diferencia (redondeo)` : `mismo movimiento con fecha distinta en BC (${hit.e.date.split('-').reverse().join('/')})`);
+    }
+  }
 }
 
 // ---------- 2. Aprender y sugerir ----------

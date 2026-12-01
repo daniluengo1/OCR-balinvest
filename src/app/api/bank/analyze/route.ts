@@ -94,9 +94,20 @@ export async function POST(req: NextRequest) {
     const matches = matchRegistered(parsed.movements, fresh.entries, journal);
     const entryById = new Map(fresh.entries.map((e) => [e.entryNo, e]));
     const pairs = parsed.movements
-      .filter((m) => matches.get(m.id)?.kind === 'registrado')
+      .filter((m) => matches.get(m.id)?.kind === 'registrado' && !matches.get(m.id)?.group)
       .map((m) => ({ movement: m, entry: entryById.get(matches.get(m.id)!.entryNo!)! }))
       .filter((p) => p.entry);
+
+    // Pendientes que se anulan entre sí (p. ej. un recibo y su devolución): se avisa
+    const pendingList = parsed.movements.filter((m) => !matches.has(m.id));
+    const offsetNote = (m: (typeof pendingList)[number]) => {
+      const o = pendingList.find(
+        (x) => x.id !== m.id && Math.round((x.amount + m.amount) * 100) === 0 && Math.abs(Date.parse(x.date) - Date.parse(m.date)) <= 10 * 86400000
+      );
+      return o
+        ? `Se anula con el movimiento del ${o.date.split('-').reverse().join('/')} (${o.amount.toLocaleString('es-ES', { minimumFractionDigits: 2 })} · «${o.description.slice(0, 50)}»): quizá no haga falta registrar ninguno de los dos.`
+        : undefined;
+    };
 
     // 4. Sugerencias para lo pendiente
     const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs, pairs, glAccounts: learn.glAccounts });
@@ -107,11 +118,11 @@ export async function POST(req: NextRequest) {
         return { ...m, status: kind, match: { ...rest, counter: rest.counter && { ...rest.counter, name: suggester.nameOf(rest.counter) } } };
       }
       const [suggestion, ...alternatives] = suggester.suggest(m);
-      return { ...m, status: 'pendiente', suggestion, alternatives, note: splitNote(m, history) };
+      return { ...m, status: 'pendiente', suggestion, alternatives, note: offsetNote(m) || splitNote(m, history) };
     });
 
     // Lo que está en BC en esas fechas pero no aparece en el extracto (para revisar)
-    const usedEntries = new Set([...matches.values()].map((x) => x.entryNo).filter(Boolean));
+    const usedEntries = new Set([...matches.values()].flatMap((x) => x.entryNos || (x.entryNo ? [x.entryNo] : [])));
     const bcOnly = fresh.entries
       .filter((e) => !usedEntries.has(e.entryNo) && !e.reversed && e.date >= minDate && e.date <= maxDate)
       .map((e) => ({ entryNo: e.entryNo, date: e.date, documentNo: e.documentNo, description: e.description, amount: e.amount }));
