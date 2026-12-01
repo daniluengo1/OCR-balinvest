@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readFeedbackForm } from '@/lib/feedback/server';
 import { deliverFeedback } from '@/lib/feedback/sink';
+import { getEffectiveBcConfig } from '@/lib/bcClient';
 
 /* Recibe el feedback de una factura del OCR (compra/venta). Mismo fichero en las dos apps:
  * lo que cambia es deliverFeedback (src/lib/feedback/sink.ts). */
@@ -17,6 +18,16 @@ export async function POST(req: NextRequest) {
   }
   const { meta, files, error } = await readFeedbackForm(fd);
   if (!meta) return NextResponse.json({ ok: false, error }, { status: 400 });
+  // Entorno de BC desde donde se envía: lo decide el servidor, no lo que diga el navegador
+  meta.bcTenantId = meta.bcEnvironment = meta.clientName = undefined;
+  try {
+    const cfg = (await getEffectiveBcConfig()) as { tenantId?: string; environment?: string; activeClientName?: string };
+    meta.bcTenantId = cfg.tenantId || undefined;
+    meta.bcEnvironment = cfg.tenantId ? cfg.environment || undefined : undefined;
+    meta.clientName = cfg.activeClientName || undefined;
+  } catch (err) {
+    console.warn('[feedback] entorno BC:', (err as Error).message);
+  }
   try {
     const r = await deliverFeedback(req, meta, files);
     return NextResponse.json(r, { status: r.ok ? 200 : 502 });

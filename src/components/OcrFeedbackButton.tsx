@@ -153,7 +153,8 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
   const pdfSize = includePdf && file ? file.size : 0;
   const total = pdfSize + shots.reduce((n, s) => n + s.file.size, 0);
   const tooBig = total > MAX_TOTAL_BYTES;
-  const companyName = companies.find(c => c.id === selectedCompany);
+  // empresa_activa guarda el nombre de la empresa de BC (no el id)
+  const company = companies.find(c => c.name === selectedCompany || c.id === selectedCompany);
 
   const submit = async () => {
     if (!comment.trim()) {
@@ -178,8 +179,8 @@ function FeedbackModal({ kind, file, fileName, invoiceNo, partyNo, partyName, de
         areas,
         reporterName: loggedIn ? undefined : reporter.name.trim() || undefined,
         reporterEmail: loggedIn ? undefined : reporter.email.trim() || undefined,
-        companyId: selectedCompany || undefined,
-        companyName: companyName?.displayName || companyName?.name || undefined,
+        companyId: company?.id || undefined,
+        companyName: company?.displayName || company?.name || selectedCompany || undefined,
         fileName,
         invoiceNo,
         partyNo,

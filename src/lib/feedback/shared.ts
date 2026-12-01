@@ -25,6 +25,11 @@ export type FeedbackMeta = {
   reporterEmail?: string;
   companyId?: string;
   companyName?: string;
+  /** Entorno de BC desde donde se envía; lo pone el servidor (getEffectiveBcConfig), no el navegador */
+  bcTenantId?: string;
+  bcEnvironment?: string;
+  /** Cliente activo en OCRbecentis (multi-cliente) */
+  clientName?: string;
   fileName?: string;
   invoiceNo?: string;
   partyNo?: string;
@@ -87,6 +92,9 @@ export function sanitizeMeta(raw: unknown): { meta?: FeedbackMeta; error?: strin
       reporterEmail: str(r.reporterEmail, 200),
       companyId: str(r.companyId, 120),
       companyName: str(r.companyName, 200),
+      bcTenantId: str(r.bcTenantId, 80),
+      bcEnvironment: str(r.bcEnvironment, 80),
+      clientName: str(r.clientName, 200),
       fileName: str(r.fileName, 300),
       invoiceNo: str(r.invoiceNo, 120),
       partyNo: str(r.partyNo, 60),
