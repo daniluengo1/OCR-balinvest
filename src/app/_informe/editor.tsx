@@ -29,7 +29,7 @@ type Ctx = {
   set: (key: string, value: unknown, debounce?: boolean) => void;
   /** Varios valores de golpe (importación de Excel). */
   /** slot: en una empresa sin BC, guardar en la empresa del Excel importado (y abrirla). */
-  setMany: (entries: [string, unknown][], slot?: string, base?: SavedValues) => void;
+  setMany: (entries: [string, unknown][], slot?: string, base?: SavedValues, reload?: boolean) => void;
   source: Source;
   R: ReturnType<typeof makeResolver>;
   /** Resolver sin los importes del Excel (para mostrar el valor de BC). */
@@ -69,6 +69,13 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
   const [error, setError] = useState<string | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
   const pending = useRef(0);
+  // Next conserva las páginas ya visitadas (B1, B2, B3): cuando el servidor manda valores nuevos
+  // (p. ej. tras importar un Excel desde otra página), se toman, salvo que haya cambios por guardar.
+  const [prevInitial, setPrevInitial] = useState(initialSaved);
+  if (initialSaved !== prevInitial) {
+    setPrevInitial(initialSaved);
+    if (pending.current === 0 && timers.current.size === 0) setSaved(initialSaved);
+  }
 
   const persist = useCallback(
     async (key: string, value: unknown) => {
@@ -94,14 +101,24 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
       });
       const tm = timers.current.get(key);
       if (tm) clearTimeout(tm);
-      if (debounce) timers.current.set(key, setTimeout(() => persist(key, value), 700));
-      else persist(key, value);
+      if (debounce)
+        timers.current.set(
+          key,
+          setTimeout(() => {
+            timers.current.delete(key);
+            persist(key, value);
+          }, 700),
+        );
+      else {
+        timers.current.delete(key);
+        persist(key, value);
+      }
     },
     [persist],
   );
 
   const setMany = useCallback(
-    (entries: [string, unknown][], slot?: string, base?: SavedValues) => {
+    (entries: [string, unknown][], slot?: string, base?: SavedValues, reload = slot !== undefined) => {
       if (!entries.length) return;
       setSaved((s) => {
         const next = { ...(base ?? s) };
@@ -120,8 +137,9 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
           setStatus("error");
           setError(res.error ?? "");
         } else if (pending.current === 0) setStatus("saved");
-        // Empresa sin BC: se vuelve a cargar para que la cabecera y la nota 1 sean las del Excel.
-        if (res.ok && slot !== undefined) await reloadReportAction();
+        // Importación del Excel: se vuelve a cargar para que B1, B2 y B3 (y, en una empresa sin BC,
+        // la cabecera y la nota 1) tomen los importes nuevos.
+        if (res.ok && reload) await reloadReportAction();
       })();
     },
     [doc.year],
@@ -245,7 +263,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
               <Legend />
-              {view === "b3" && source.kind === "bc" && <ExcelImport />}
+              {source.kind === "bc" && <ExcelImport />}
             </div>
             <button
               type="button"
@@ -975,7 +993,7 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
   const [zeros, setZeros] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const plan = useMemo(() => (file ? planExcelImport(doc, file.base, file.sheets, { zeros, estats: excelMode }) : null), [file, zeros, doc, excelMode]);
+  const plan = useMemo(() => (file ? planExcelImport(doc, file.base, file.sheets, { zeros, estats: true }) : null), [file, zeros, doc, excelMode]);
   const info = typeof saved[EXCEL_INFO] === "string" ? (saved[EXCEL_INFO] as string) : null;
 
   async function onFile(f: File) {
@@ -983,7 +1001,7 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
     setErr(null);
     try {
       const sheets = readXlsx(new Uint8Array(await f.arrayBuffer()), (n) => /^(nota\s+\d+|pig|balan[cç])$/i.test(n.trim()));
-      if (!Object.keys(sheets).some((n) => /^nota/i.test(n)) && !excelMode) throw new Error(t("xlNothing"));
+      if (!Object.keys(sheets).some((n) => /^(nota|pig|balan)/i.test(n.trim())) && !excelMode) throw new Error(t("xlNothing"));
       const company = excelCompanyInfo(sheets);
       let slot: string | undefined;
       let base = saved;
@@ -1027,7 +1045,7 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
       {info && !excelMode && (
         <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] text-emerald-800 ring-1 ring-emerald-300">
           {info}
-          <button type="button" title={t("xlRemoveTitle")} className="font-semibold text-emerald-700 hover:text-red-700" onClick={() => confirm(t("xlRemoveConfirm")) && setMany(removeChanges(saved))}>
+          <button type="button" title={t("xlRemoveTitle")} className="font-semibold text-emerald-700 hover:text-red-700" onClick={() => confirm(t("xlRemoveConfirm")) && setMany(removeChanges(saved), undefined, undefined, true)}>
             {t("xlRemove")}
           </button>
         </span>
@@ -1050,7 +1068,7 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
               changes.push(["n1.nom", file.company.name]);
               if (file.company.nrt) changes.push(["n1.nrt", file.company.nrt]);
               setMany(changes, file.slot, file.base);
-            } else setMany(changes);
+            } else setMany(changes, undefined, undefined, true);
             setFile(null);
           }}
           lang={lang}

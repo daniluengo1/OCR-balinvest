@@ -1,6 +1,6 @@
 /*
  * Importación de un Excel de notas de la memoria (p. ej. Notes_memòria.xlsm) sobre las tablas
- * de la Memòria (805-B3). Solo se leen las pestañas «Nota N».
+ * de la Memòria (805-B3), y de las pestañas PiG y Balanç sobre el 805-B1 y el 805-B2.
  *
  * En cada pestaña, una fila cuyo texto empieza por un número de apartado («6.1.1 Actiu…»)
  * abre una sección, que se empareja con la tabla de la app que tiene ese mismo número.
