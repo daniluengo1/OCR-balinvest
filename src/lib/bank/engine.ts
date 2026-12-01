@@ -13,6 +13,7 @@ export interface Counterpart {
 // Movimiento de banco ya registrado en BC, con la contrapartida con la que se registró
 export interface HistoryEntry {
   entryNo: number;
+  transactionNo?: number;
   bankNo: string;
   date: string;
   documentNo: string;
@@ -24,6 +25,17 @@ export interface HistoryEntry {
   reversed?: boolean;
   // Viene de otra empresa de la que se aprende (solo se usan sus cuentas contables)
   fromCompany?: string;
+}
+
+// Lo que liquidó en BC un movimiento de proveedor/cliente registrado desde el banco
+export interface AppliedInfo {
+  partyType: 'Vendor' | 'Customer';
+  partyNo: string;
+  amount: number; // importe del cobro/pago en el movimiento de proveedor/cliente (signo de BC)
+  remaining: number; // lo que de él sigue abierto (a cuenta)
+  docs: { documentType: string; documentNo: string; externalDocNo?: string; date: string; amount: number; shared: boolean }[];
+  // Remesa que en BC no se puede separar por movimiento del banco: es el asiento entero
+  batch?: boolean;
 }
 
 // Línea que ya está en el diario sin registrar
@@ -89,6 +101,8 @@ export interface AnalyzedMovement extends StatementMovement {
     documentNo: string;
     description: string;
     counter?: Counterpart;
+    // Contra qué liquidó en BC el cobro/pago de proveedor o cliente (deducido de la fecha de cierre)
+    applied?: AppliedInfo[];
   };
   suggestion?: Suggestion;
   alternatives?: Suggestion[];
@@ -278,7 +292,7 @@ export function matchRegistered(
 type MatchMap = Map<string, AnalyzedMovement['match'] & { kind: 'registrado' | 'en_diario' }>;
 
 // Índices de un subconjunto (de minK a maxK elementos) cuya suma es exactamente target (en céntimos)
-function subsetSum(values: number[], target: number, minK: number, maxK: number, budget = 300000): number[] | null {
+export function subsetSum(values: number[], target: number, minK: number, maxK: number, budget = 300000): number[] | null {
   const n = values.length;
   if (n < minK) return null;
   let steps = 0;

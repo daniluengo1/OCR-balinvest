@@ -2,13 +2,15 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBcContext, type BcContext } from '@/lib/bcClient';
 import { cached, HOUR, readSetting, writeSetting } from '@/lib/cache';
 import { parseStatements } from '@/lib/bank/parse';
-import { fetchBankEntries, getBankAccounts, getJournalBankLines, getOpenDocs, getParties } from '@/lib/bank/bc';
+import { fetchBankEntries, getAppliedByTxn, getBankAccounts, getJournalBankLines, getOpenDocs, getParties } from '@/lib/bank/bc';
 import {
   matchRegistered,
   Suggester,
   splitNote,
+  subsetSum,
   learnRules,
   type AnalyzedMovement,
+  type AppliedInfo,
   type HistoryEntry,
   type LearnedRule,
 } from '@/lib/bank/engine';
@@ -58,7 +60,7 @@ export async function POST(req: NextRequest) {
     const lfCtx = learnFrom && learnFrom !== company ? await getBcContext(learnFrom).catch(() => null) : null;
     // getBcContext cae en otra empresa si no encuentra el nombre: solo se usa si es exactamente la pedida
     const learnFromCtx = lfCtx && lfCtx.companyName.toLowerCase() === learnFrom!.toLowerCase() ? lfCtx : null;
-    const [learn, fresh, journal, openDocs, banks, rules, other] = await Promise.all([
+    const [learn, fresh, journal, openDocs, banks, rules, other, appliedByTxn] = await Promise.all([
       learnData(ctx),
       fetchBankEntries(ctx, { from: shift(minDate, -31), to: shift(maxDate, 45), bankNo }),
       journalId ? getJournalBankLines(ctx, journalId, bankNo) : Promise.resolve([]),
@@ -66,6 +68,7 @@ export async function POST(req: NextRequest) {
       getBankAccounts(ctx),
       readSetting<LearnedRule[]>(`bank_rules:${ctx.tenantId}:${ctx.companyName}`, []),
       learnFromCtx && learnFromCtx.companyId !== ctx.companyId ? learnData(learnFromCtx) : Promise.resolve(null),
+      getAppliedByTxn(ctx, shift(minDate, -31), shift(maxDate, 45)).catch(() => new Map<number, AppliedInfo[]>()),
     ]);
 
     const bank = banks.find((b) => b.number === bankNo);
@@ -124,14 +127,32 @@ export async function POST(req: NextRequest) {
     };
 
     // 4. Sugerencias para lo pendiente
-    // Solo se liquidan facturas y abonos (no pagos ni movimientos sin tipo de documento)
-    const liquidable = openDocs.filter((d) => /invoice|credit/i.test(d.documentType));
+    // Se liquidan facturas, abonos, pagos y reembolsos (una devolución liquida el pago que devuelve);
+    // no los movimientos sin tipo de documento
+    const liquidable = openDocs.filter((d) => /invoice|credit|payment|refund/i.test(d.documentType));
+    // Qué liquidó en BC cada movimiento ya registrado
+    const entryOf = new Map(fresh.entries.map((e) => [e.entryNo, e]));
+    const cents = (n: number) => Math.round(n * 100);
+    const appliedFor = (entryNos: number[]) => {
+      const own = entryNos.map((n) => entryOf.get(n)).filter((e): e is HistoryEntry => Boolean(e));
+      const txns = [...new Set(own.map((e) => e.transactionNo).filter((t): t is number => t != null))];
+      const list = txns.flatMap((t) => appliedByTxn.get(t) || []);
+      if (!list.length) return undefined;
+      // Una remesa son varios movimientos de banco en una misma transacción: a cada uno le tocan
+      // los cobros/pagos que suman su importe
+      const target = -cents(own.reduce((s, e) => s + e.amount, 0));
+      if (cents(list.reduce((s, a) => s + a.amount, 0)) === target) return list;
+      const sub = list.length <= 30 ? subsetSum(list.map((a) => cents(a.amount)), target, 1, Math.min(list.length, 12)) : null;
+      // Si no cuadra al céntimo (p. ej. comisiones de la remesa), se muestra el asiento entero
+      return sub ? sub.map((i) => list[i]) : list.map((a) => ({ ...a, batch: true }));
+    };
     const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs: liquidable, pairs, glAccounts: learn.glAccounts });
     const movements: AnalyzedMovement[] = parsed.movements.map((m) => {
       const match = matches.get(m.id);
       if (match) {
         const { kind, ...rest } = match;
-        return { ...m, status: kind, match: { ...rest, counter: rest.counter && { ...rest.counter, name: suggester.nameOf(rest.counter) } } };
+        const applied = kind === 'registrado' ? appliedFor(rest.entryNos || (rest.entryNo ? [rest.entryNo] : [])) : undefined;
+        return { ...m, status: kind, match: { ...rest, applied, counter: rest.counter && { ...rest.counter, name: suggester.nameOf(rest.counter) } } };
       }
       const [suggestion, ...alternatives] = suggester.suggest(m);
       return { ...m, status: 'pendiente', suggestion, alternatives, note: offsetNote(m) || splitNote(m, history), offsetWith: offsetOf.get(m.id)?.id };

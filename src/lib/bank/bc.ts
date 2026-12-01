@@ -1,7 +1,7 @@
 // Lectura en BC de lo necesario para conciliar y aprender, y escritura de líneas en el General Journal
 import { bcFetchAll, odataUrl, type BcContext } from '@/lib/bcClient';
 import { bcRequest } from '@/lib/bcWrite';
-import type { Counterpart, CounterType, HistoryEntry, JournalLineInfo, OpenDoc, Party } from './engine';
+import type { AppliedInfo, Counterpart, CounterType, HistoryEntry, JournalLineInfo, OpenDoc, Party } from './engine';
 
 export interface BankAccountInfo {
   number: string;
@@ -191,6 +191,7 @@ export async function fetchBankEntries(
     }
     return {
       entryNo: b.Entry_No,
+      transactionNo: b.Transaction_No,
       bankNo: b.Bank_Account_No,
       date: String(b.Posting_Date).slice(0, 10),
       documentNo: b.Document_No || '',
@@ -303,6 +304,64 @@ export async function getOpenDocs(ctx: BcContext): Promise<OpenDoc[]> {
     });
   }
   return docs.filter((d) => Math.abs(d.remaining) >= 0.005);
+}
+
+// Qué liquidó cada cobro/pago de proveedor o cliente registrado en el periodo, por nº de transacción.
+// BC no publica «Cerrado por nº mov.»: se deduce de los movimientos del mismo tercero, de signo
+// contrario, que se cerraron el mismo día que el cobro/pago.
+export async function getAppliedByTxn(ctx: BcContext, from: string, to: string): Promise<Map<number, AppliedInfo[]>> {
+  const sel = 'Entry_No,Transaction_No,Posting_Date,Document_Type,Document_No,External_Document_No,Amount,Remaining_Amount,Open,Closed_at_Date';
+  // BC no admite «or» entre campos distintos: registrados en el periodo + cerrados en el periodo
+  const read = async (page: string, party: string) => {
+    const [posted, closed] = await Promise.all(
+      ['Posting_Date', 'Closed_at_Date'].map((f) =>
+        tryFetch(odataUrl(`${ctx.odataCompanyBase}/${page}`, { $filter: `${f} ge ${from} and ${f} le ${to}`, $select: `${sel},${party}` }), ctx.token)
+      )
+    );
+    if (!posted) return null;
+    const byEntry = new Map<number, any>();
+    for (const r of [...posted, ...(closed || [])]) byEntry.set(r.Entry_No, r);
+    return [...byEntry.values()];
+  };
+  const [ven, cus] = await Promise.all([read('Movs_proveedores_Excel', 'Vendor_No'), read('Movs_clientes_Excel', 'Customer_No')]);
+  const out = new Map<number, AppliedInfo[]>();
+  const add = (rows: any[] | null, partyType: 'Vendor' | 'Customer', key: string) => {
+    if (!rows) return;
+    const byParty = new Map<string, any[]>();
+    for (const r of rows) {
+      if (!byParty.has(r[key])) byParty.set(r[key], []);
+      byParty.get(r[key])!.push(r);
+    }
+    for (const r of rows) {
+      const posted = String(r.Posting_Date).slice(0, 10);
+      if (posted < from || posted > to) continue;
+      const amount = Number(r.Amount) || 0;
+      const remaining = Number(r.Remaining_Amount) || 0;
+      const settled = Math.abs(amount - remaining) >= 0.005;
+      // Día en que liquidó: el de cierre si está cerrado; si sigue abierto en parte, el de registro
+      const day = r.Open ? posted : String(r.Closed_at_Date).slice(0, 10);
+      const docs = settled
+        ? (byParty.get(r[key]) || [])
+            .filter((o) => o.Entry_No !== r.Entry_No && !o.Open && String(o.Closed_at_Date).slice(0, 10) === day && Math.sign(Number(o.Amount)) === -Math.sign(amount))
+            .map((o) => ({
+              documentType: o.Document_Type || '',
+              documentNo: o.Document_No || '',
+              externalDocNo: o.External_Document_No || undefined,
+              date: String(o.Posting_Date).slice(0, 10),
+              amount: Number(o.Amount) || 0,
+              shared: false,
+            }))
+        : [];
+      // Si los documentos suman más que el cobro/pago, se liquidaron junto con otros
+      const total = docs.reduce((s, d) => s + Math.abs(d.amount), 0);
+      if (total > Math.abs(amount - remaining) + 0.005) for (const d of docs) d.shared = true;
+      if (!out.has(r.Transaction_No)) out.set(r.Transaction_No, []);
+      out.get(r.Transaction_No)!.push({ partyType, partyNo: r[key], amount, remaining, docs });
+    }
+  };
+  add(ven, 'Vendor', 'Vendor_No');
+  add(cus, 'Customer', 'Customer_No');
+  return out;
 }
 
 export async function getParties(ctx: BcContext): Promise<{ parties: Party[]; glAccounts: GlAccountInfo[] }> {

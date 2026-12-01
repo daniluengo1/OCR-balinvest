@@ -727,6 +727,7 @@ function Row({ m, draft, options, openDocs, onPatch }: { m: AnalyzedMovement; dr
               {m.match.counter.name ? ` ${m.match.counter.name}` : ''}
             </span>
           )}
+          {m.match?.applied && <AppliedLine applied={m.match.applied} />}
         </td>
       </tr>
     );
@@ -822,7 +823,51 @@ function Row({ m, draft, options, openDocs, onPatch }: { m: AnalyzedMovement; dr
 
 // «Liquida»: facturas o abonos pendientes en BC del proveedor/cliente elegido, del mismo signo que el
 // movimiento. Solo aparece si hay alguno; nunca se preselecciona una liquidación parcial.
-const LIQUIDABLE = /invoice|credit|factura|abono/i;
+const LIQUIDABLE = /invoice|credit|payment|refund|factura|abono|pago|reembolso/i;
+
+const DOC_LABEL = (t: string) =>
+  /invoice|factura/i.test(t) ? 'Factura' : /credit|abono/i.test(t) ? 'Abono' : /refund|reembolso/i.test(t) ? 'Devolución' : /payment|pago/i.test(t) ? 'Pago' : t || 'Movimiento';
+
+// Contra qué liquidó en BC un movimiento ya registrado
+function AppliedLine({ applied }: { applied: NonNullable<NonNullable<AnalyzedMovement['match']>['applied']> }) {
+  const MAX = 8;
+  const batch = applied.some((a) => a.batch);
+  return (
+    <div className="mt-1.5 space-y-0.5">
+      {batch && (
+        <div className="text-[12px] text-gray-500">
+          En BC es una remesa registrada en un solo asiento con otros movimientos del banco ({applied.length} cobros/pagos):
+        </div>
+      )}
+      {applied.slice(0, MAX).map((a, i) => {
+        return (
+          <div key={i} className="text-[13px] text-gray-800">
+            <span className="font-semibold text-indigo-800">Liquida en BC:</span>{' '}
+            {applied.length > 1 && <span className="font-mono text-gray-500">{a.partyNo} · </span>}
+            {a.docs.length ? (
+              a.docs.map((d, j) => (
+                <span key={j}>
+                  {j > 0 && ' + '}
+                  {DOC_LABEL(d.documentType)} <span className="font-mono">{d.documentNo}</span>
+                  {d.externalDocNo ? ` (${d.externalDocNo})` : ''} del {fdate(d.date)} · {eur(Math.abs(d.amount))} €
+                </span>
+              ))
+            ) : Math.abs(a.remaining - a.amount) < 0.005 ? (
+              <span className="text-amber-700">nada, quedó a cuenta</span>
+            ) : (
+              <span className="text-gray-500">liquidado, sin documento identificado</span>
+            )}
+            {a.docs.some((d) => d.shared) && <span className="text-gray-500"> (junto con otros cobros/pagos)</span>}
+            {a.docs.length > 0 && Math.abs(a.remaining) >= 0.005 && (
+              <span className="text-amber-700"> · quedan {eur(Math.abs(a.remaining))} € a cuenta</span>
+            )}
+          </div>
+        );
+      })}
+      {applied.length > MAX && <div className="text-[12px] text-gray-500">… y {applied.length - MAX} más</div>}
+    </div>
+  );
+}
 
 function ApplyDoc({ m, draft, openDocs, onPatch }: { m: AnalyzedMovement; draft: Draft; openDocs: OpenDocLite[]; onPatch: (p: Partial<Draft>) => void }) {
   const same = (d: OpenDocLite) => Math.round(d.remaining * 100) === Math.round(m.amount * 100);
@@ -833,29 +878,41 @@ function ApplyDoc({ m, draft, openDocs, onPatch }: { m: AnalyzedMovement; draft:
   const key = (d: { documentType: string; documentNo: string }) => `${d.documentType}|${d.documentNo}`;
   const value = draft.appliesTo ? key(draft.appliesTo) : '';
   const chosen = docs.find((d) => key(d) === value);
-  const isInvoice = (d: OpenDocLite) => /invoice|factura/i.test(d.documentType);
+  // Si el importe no coincide, qué queda abierto y por cuánto
+  const rest = chosen ? Math.abs(chosen.remaining) - Math.abs(m.amount) : 0;
+  const docName = chosen ? `${DOC_LABEL(chosen.documentType).toLowerCase()} ${chosen.documentNo}` : '';
+  const movName = draft.type === 'Vendor' ? (m.amount < 0 ? 'pago' : 'cobro') : m.amount > 0 ? 'cobro' : 'pago';
   return (
-    <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-      <span className="text-gray-500">Liquida:</span>
+    <div className={`rounded-md border px-2 py-1.5 ${chosen ? (same(chosen) ? 'border-indigo-200 bg-indigo-50/60' : 'border-amber-300 bg-amber-50/70') : 'border-gray-200 bg-gray-50'}`}>
+     <div className="flex items-center gap-2 flex-wrap text-[13px]">
+      <span className="font-semibold text-gray-700">Liquida en BC:</span>
       <select
         value={value}
         onChange={(e) => {
           const d = docs.find((x) => key(x) === e.target.value);
           onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined });
         }}
-        className={`border rounded px-1 py-0.5 bg-white max-w-[300px] ${chosen ? (same(chosen) ? 'border-indigo-400 text-indigo-900' : 'border-amber-400 text-amber-900') : 'border-gray-300 text-gray-600'}`}
+        className={`border rounded-md px-2 py-1 bg-white text-[13px] flex-1 min-w-[260px] max-w-[560px] ${chosen ? (same(chosen) ? 'border-indigo-400 text-indigo-900 font-medium' : 'border-amber-400 text-amber-900 font-medium') : 'border-gray-300 text-gray-600'}`}
       >
         <option value="">Nada (queda a cuenta)</option>
         {docs.map((d) => (
           <option key={key(d)} value={key(d)}>
             {same(d) ? '✓ ' : ''}
-            {isInvoice(d) ? 'Fra.' : 'Abono'} {d.documentNo}
+            {DOC_LABEL(d.documentType)} {d.documentNo}
             {d.externalDocNo ? ` (${d.externalDocNo})` : ''} · {fdate(d.date)} · {eur(Math.abs(d.remaining))}
           </option>
         ))}
       </select>
-      {!chosen && docs.some(same) && <span className="text-indigo-700">hay una por el mismo importe</span>}
-      {chosen && !same(chosen) && <span className="text-amber-700">importe distinto: quedará liquidada en parte</span>}
+      {!chosen && docs.some(same) && <span className="text-indigo-700">hay uno por el mismo importe (✓)</span>}
+      {chosen && same(chosen) && <span className="text-indigo-700">mismo importe: se cierra del todo</span>}
+     </div>
+      {chosen && !same(chosen) && (
+        <div className="mt-1 text-[13px] text-amber-800">
+          {rest > 0
+            ? <>Quedarán <b>{eur(rest)} € pendientes</b> en {docName} ({eur(Math.abs(chosen.remaining))} − {eur(Math.abs(m.amount))}).</>
+            : <>Se cierra {docName} y de este {movName} quedarán <b>{eur(-rest)} € a cuenta</b> ({eur(Math.abs(m.amount))} − {eur(Math.abs(chosen.remaining))}).</>}
+        </div>
+      )}
     </div>
   );
 }
