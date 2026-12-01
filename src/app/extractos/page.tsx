@@ -63,12 +63,12 @@ type Draft = {
   error?: string;
 };
 
-type OpenDocLite = { partyType: 'Vendor' | 'Customer'; partyNo: string; documentType: string; documentNo: string; externalDocNo?: string; date: string; remaining: number };
+type OpenDocLite = { partyType: 'Vendor' | 'Customer'; partyNo: string; documentType: string; documentNo: string; externalDocNo?: string; date: string; remaining: number; applyDescription?: string };
 
 // Factura pendiente del proveedor/cliente por el mismo importe (solo si hay una): se propone liquidarla
 function exactDoc(docs: OpenDocLite[], type: string, no: string, amount: number) {
   const same = docs.filter((d) => d.partyType === type && d.partyNo === no && LIQUIDABLE.test(d.documentType) && Math.round(d.remaining * 100) === Math.round(amount * 100));
-  return same.length === 1 ? { documentType: same[0].documentType, documentNo: same[0].documentNo } : undefined;
+  return same.length === 1 ? same[0] : undefined;
 }
 
 type Filter = 'pendiente' | 'registrado' | 'en_diario' | 'todos';
@@ -777,7 +777,16 @@ function Row({ m, draft, options, openDocs, onPatch, feedback }: { m: AnalyzedMo
               type={draft.type}
               no={draft.no}
               options={options}
-              onChange={(type, no) => onPatch({ type, no, appliesTo: no ? exactDoc(openDocs, type, no, m.amount) : undefined, selected: Boolean(no) || draft.selected })}
+              onChange={(type, no) => {
+                const ex = no ? exactDoc(openDocs, type, no, m.amount) : undefined;
+                onPatch({
+                  type,
+                  no,
+                  appliesTo: ex ? { documentType: ex.documentType, documentNo: ex.documentNo } : undefined,
+                  ...(ex?.applyDescription ? { description: ex.applyDescription } : {}),
+                  selected: Boolean(no) || draft.selected,
+                });
+              }}
             />
             {(draft.type === 'Vendor' || draft.type === 'Customer') && draft.no && (
               <ApplyDoc m={m} draft={draft} openDocs={openDocs} onPatch={onPatch} />
@@ -909,7 +918,8 @@ function ApplyDoc({ m, draft, openDocs, onPatch }: { m: AnalyzedMovement; draft:
         value={value}
         onChange={(e) => {
           const d = docs.find((x) => key(x) === e.target.value);
-          onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined });
+          // Al elegir el documento, la descripción se escribe como en BC (p. ej. «PAG. FRA 1892 …»)
+          onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined, ...(d?.applyDescription ? { description: d.applyDescription } : {}) });
         }}
         className={`border rounded-md px-2 py-1 bg-white text-[13px] flex-1 min-w-[260px] max-w-[560px] ${chosen ? (same(chosen) ? 'border-indigo-400 text-indigo-900 font-medium' : 'border-amber-400 text-amber-900 font-medium') : 'border-gray-300 text-gray-600'}`}
       >

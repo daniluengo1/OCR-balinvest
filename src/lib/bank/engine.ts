@@ -36,6 +36,77 @@ export interface AppliedInfo {
   docs: { documentType: string; documentNo: string; externalDocNo?: string; date: string; amount: number; shared: boolean }[];
   // Remesa que en BC no se puede separar por movimiento del banco: es el asiento entero
   batch?: boolean;
+  description?: string; // descripción del cobro/pago en BC
+}
+
+// Cómo liquida en BC cada proveedor/cliente (aprendido de sus cobros/pagos desde el banco).
+// Clave «Vendor|P00030»; «Vendor|*» y «Customer|*» llevan la plantilla general de la empresa.
+export interface PartyProfile {
+  n: number; // cobros/pagos vistos
+  same: number; // liquidan un documento por el mismo importe
+  partial: number; // liquidan en parte un documento
+  multi: number; // liquidan varios documentos a la vez
+  aCuenta: number; // no liquidan nada (quedan a cuenta)
+  template?: string; // descripción, p. ej. «PAG. {ext}» ({ext} = nº doc. externo, {doc} = nº documento)
+  templateUses?: number;
+}
+
+export function buildProfiles(list: AppliedInfo[]): Record<string, PartyProfile> {
+  const out: Record<string, PartyProfile> = {};
+  const tpls = new Map<string, Map<string, number>>();
+  const singles = new Map<string, number>();
+  const bump = (key: string, tpl: string) => {
+    if (!tpls.has(key)) tpls.set(key, new Map());
+    const m = tpls.get(key)!;
+    m.set(tpl, (m.get(tpl) || 0) + 1);
+  };
+  for (const a of list) {
+    const key = `${a.partyType}|${a.partyNo}`;
+    const p = (out[key] ||= { n: 0, same: 0, partial: 0, multi: 0, aCuenta: 0 });
+    p.n++;
+    if (!a.docs.length) {
+      if (Math.abs(a.remaining - a.amount) < 0.005) p.aCuenta++;
+      continue;
+    }
+    if (a.docs.length > 1) {
+      p.multi++;
+      continue;
+    }
+    const d = a.docs[0];
+    if (Math.abs(d.amount + a.amount) < 0.005) p.same++;
+    else p.partial++;
+    // Plantilla de descripción: lo que va delante del nº de documento externo (o del nº de documento)
+    const typeKey = `${a.partyType}|*`;
+    singles.set(key, (singles.get(key) || 0) + 1);
+    singles.set(typeKey, (singles.get(typeKey) || 0) + 1);
+    const desc = (a.description || '').trim();
+    const up = desc.toUpperCase();
+    let tpl: string | undefined;
+    const ext = (d.externalDocNo || '').trim();
+    if (ext && up.endsWith(ext.toUpperCase()) && desc.length > ext.length) tpl = desc.slice(0, desc.length - ext.length) + '{ext}';
+    else if (d.documentNo && up.endsWith(d.documentNo.toUpperCase()) && desc.length > d.documentNo.length) tpl = desc.slice(0, desc.length - d.documentNo.length) + '{doc}';
+    if (tpl) {
+      bump(key, tpl);
+      bump(typeKey, tpl);
+    }
+  }
+  for (const [key, m] of tpls) {
+    const [tpl, uses] = [...m.entries()].sort((a, b) => b[1] - a[1])[0];
+    if (uses < 2 || uses / (singles.get(key) || 1) < 0.4) continue;
+    (out[key] ||= { n: 0, same: 0, partial: 0, multi: 0, aCuenta: 0 }).template = tpl;
+    out[key].templateUses = uses;
+  }
+  return out;
+}
+
+// Solo para facturas y abonos (la plantilla se aprende de ellos); para pagos/devoluciones, nada
+export function fillTemplate(tpl: string, d: { documentType: string; documentNo: string; externalDocNo?: string }): string | undefined {
+  if (!/invoice|credit/i.test(d.documentType)) return undefined;
+  return tpl.replace('{ext}', d.externalDocNo || d.documentNo).replace('{doc}', d.documentNo).slice(0, 100);
+}
+
+export function templateFor(profiles: Record<string, PartyProfile> | undefined, type: string, no: string) {
+  return profiles?.[`${type}|${no}`]?.template || profiles?.[`${type}|*`]?.template;
 }
 
 // Línea que ya está en el diario sin registrar
@@ -445,6 +516,8 @@ export interface LearnInput {
   rules: LearnedRule[];
   parties: Party[];
   openDocs: OpenDoc[];
+  // Cómo liquida en BC cada proveedor/cliente (de sus cobros/pagos ya registrados)
+  profiles?: Record<string, PartyProfile>;
   // Pares extracto ↔ BC encontrados en esta importación (el mejor ejemplo de cómo se registra)
   pairs: Array<{ movement: StatementMovement; entry: HistoryEntry }>;
   // Plan de cuentas de la empresa: nombres y reglas básicas cuando no hay histórico
@@ -660,7 +733,10 @@ export class Suggester {
         const docInText = d.externalDocNo && normText(m.description).includes(normText(d.externalDocNo));
         add({
           counter: { type: d.partyType, no: d.partyNo, name: d.partyName },
-          description: cleanBankText(`${sign < 0 ? 'PAG.FRA.' : 'COBR.FRA.'}${d.externalDocNo || d.documentNo} ${d.partyName}`),
+          description: (() => {
+            const tpl = templateFor(this.input.profiles, d.partyType, d.partyNo);
+            return (tpl && fillTemplate(tpl, d)) || cleanBankText(`${sign < 0 ? 'PAG.FRA.' : 'COBR.FRA.'}${d.externalDocNo || d.documentNo} ${d.partyName}`);
+          })(),
           score: named || docInText ? 0.97 : unique ? 0.6 : 0.4,
           confidence: 'media',
           reason: `Factura pendiente ${d.externalDocNo || d.documentNo} de ${d.partyName} por el mismo importe`,
@@ -691,12 +767,50 @@ export class Suggester {
     for (const s of list) {
       s.confidence = s.score >= 0.75 ? 'alta' : s.score >= 0.5 ? 'media' : 'baja';
       // Proveedor/cliente sugerido por otra vía: si tiene una factura pendiente por el mismo importe, se liquida
-      if (!s.appliesTo && (s.counter.type === 'Vendor' || s.counter.type === 'Customer')) {
-        const docs = this.input.openDocs.filter((d) => d.partyType === s.counter.type && d.partyNo === s.counter.no && cents(d.remaining) === cents(m.amount));
-        if (docs.length === 1) s.appliesTo = { documentType: docs[0].documentType, documentNo: docs[0].documentNo };
-      }
+      if (s.counter.type === 'Vendor' || s.counter.type === 'Customer') this.applyLearned(m, s);
     }
     return list.slice(0, 4);
+  }
+
+  // Qué documento liquida, según lo que hace en BC este proveedor/cliente, y descripción como en BC
+  private applyLearned(m: StatementMovement, s: Suggestion) {
+    const prof = this.input.profiles?.[`${s.counter.type}|${s.counter.no}`];
+    const who = s.counter.type === 'Vendor' ? 'este proveedor' : 'este cliente';
+    const docs = this.input.openDocs
+      .filter((d) => d.partyType === s.counter.type && d.partyNo === s.counter.no && Math.sign(d.remaining) === Math.sign(m.amount))
+      .sort((a, b) => a.date.localeCompare(b.date));
+    const note = (t: string) => {
+      if (!s.reason.includes(t)) s.reason = `${s.reason} · ${t}`;
+    };
+    const share = (k: number) => (prof && prof.n >= 3 ? k / prof.n : 0);
+    if (!s.appliesTo) {
+      const exact = docs.filter((d) => cents(d.remaining) === cents(m.amount));
+      const bigger = docs.filter((d) => /invoice|credit/i.test(d.documentType) && Math.abs(d.remaining) > Math.abs(m.amount) + 0.005);
+      const sub = docs.length >= 2 && docs.length <= 25 ? subsetSum(docs.map((d) => cents(d.remaining)), cents(m.amount), 2, 6) : null;
+      if (exact.length === 1) {
+        s.appliesTo = { documentType: exact[0].documentType, documentNo: exact[0].documentNo };
+      } else if (prof && share(prof.partial) >= 0.5 && bigger.length) {
+        s.appliesTo = { documentType: bigger[0].documentType, documentNo: bigger[0].documentNo };
+        note(`En BC ${who} se liquida en parte contra una factura abierta (${prof.partial} de ${prof.n} veces): se propone la más antigua`);
+      } else if (sub) {
+        const list = sub.map((i) => docs[i].externalDocNo || docs[i].documentNo).join(' + ');
+        note(
+          `Coincide con la suma de ${sub.length} documentos pendientes (${list})${prof?.multi ? `; en BC ${who} ya ha liquidado varios a la vez ${prof.multi} veces` : ''}: en BC hay que liquidarlos juntos`
+        );
+      } else if (prof && share(prof.aCuenta) >= 0.5) {
+        note(`En BC ${who} suele quedar a cuenta (${prof.aCuenta} de ${prof.n} veces)`);
+      } else if (prof && share(prof.same) >= 0.5) {
+        const amt = Math.abs(m.amount).toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        note(`En BC ${who} se liquida factura a factura (${prof.same} de ${prof.n} veces), pero no hay ninguna pendiente de ${amt} €: puede que falte registrar la factura`);
+      }
+    }
+    if (s.appliesTo) {
+      const d = docs.find((x) => x.documentType === s.appliesTo!.documentType && x.documentNo === s.appliesTo!.documentNo);
+      if (prof && prof.same >= 2 && d && cents(d.remaining) === cents(m.amount)) note(`En BC ${who} se liquida factura a factura (${prof.same} de ${prof.n} veces)`);
+      const tpl = templateFor(this.input.profiles, s.counter.type, s.counter.no);
+      const desc = tpl && d ? fillTemplate(tpl, d) : undefined;
+      if (desc) s.description = desc;
+    }
   }
 }
 

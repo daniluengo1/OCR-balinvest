@@ -310,7 +310,7 @@ export async function getOpenDocs(ctx: BcContext): Promise<OpenDoc[]> {
 // BC no publica «Cerrado por nº mov.»: se deduce de los movimientos del mismo tercero, de signo
 // contrario, que se cerraron el mismo día que el cobro/pago.
 export async function getAppliedByTxn(ctx: BcContext, from: string, to: string): Promise<Map<number, AppliedInfo[]>> {
-  const sel = 'Entry_No,Transaction_No,Posting_Date,Document_Type,Document_No,External_Document_No,Amount,Remaining_Amount,Open,Closed_at_Date';
+  const sel = 'Entry_No,Transaction_No,Posting_Date,Document_Type,Document_No,External_Document_No,Description,Amount,Remaining_Amount,Open,Closed_at_Date';
   // BC no admite «or» entre campos distintos: registrados en el periodo + cerrados en el periodo
   const read = async (page: string, party: string) => {
     const [posted, closed] = await Promise.all(
@@ -356,7 +356,7 @@ export async function getAppliedByTxn(ctx: BcContext, from: string, to: string):
       const total = docs.reduce((s, d) => s + Math.abs(d.amount), 0);
       if (total > Math.abs(amount - remaining) + 0.005) for (const d of docs) d.shared = true;
       if (!out.has(r.Transaction_No)) out.set(r.Transaction_No, []);
-      out.get(r.Transaction_No)!.push({ partyType, partyNo: r[key], amount, remaining, docs });
+      out.get(r.Transaction_No)!.push({ partyType, partyNo: r[key], amount, remaining, docs, description: r.Description || undefined });
     }
   };
   add(ven, 'Vendor', 'Vendor_No');

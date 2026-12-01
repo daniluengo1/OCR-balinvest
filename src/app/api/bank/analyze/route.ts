@@ -9,6 +9,10 @@ import {
   splitNote,
   subsetSum,
   learnRules,
+  buildProfiles,
+  fillTemplate,
+  templateFor,
+  type PartyProfile,
   type AnalyzedMovement,
   type AppliedInfo,
   type HistoryEntry,
@@ -48,11 +52,19 @@ export async function POST(req: NextRequest) {
     const historyFrom = shift(minDate, -HISTORY_MONTHS * 30);
     const learnData = (c: BcContext) =>
       cached(
-        `bank:learn:v2:${c.tenantId}:${c.companyName}:${historyFrom.slice(0, 7)}`,
+        `bank:learn:v3:${c.tenantId}:${c.companyName}:${historyFrom.slice(0, 7)}`,
         2 * HOUR,
         async () => {
-          const [{ entries }, { parties, glAccounts }] = await Promise.all([fetchBankEntries(c, { from: historyFrom }), getParties(c)]);
-          return { entries, parties, glAccounts, fetchedAt: new Date().toISOString() };
+          const today = new Date().toISOString().slice(0, 10);
+          const [{ entries }, { parties, glAccounts }, applied] = await Promise.all([
+            fetchBankEntries(c, { from: historyFrom }),
+            getParties(c),
+            getAppliedByTxn(c, historyFrom, today).catch(() => new Map<number, AppliedInfo[]>()),
+          ]);
+          // Cómo liquida cada proveedor/cliente lo que se registra desde el banco
+          const txns = new Set(entries.map((e) => e.transactionNo));
+          const profiles: Record<string, PartyProfile> = buildProfiles([...applied.entries()].filter(([t]) => txns.has(t)).flatMap(([, l]) => l));
+          return { entries, parties, glAccounts, profiles, fetchedAt: new Date().toISOString() };
         },
         refresh
       );
@@ -146,7 +158,8 @@ export async function POST(req: NextRequest) {
       // Si no cuadra al céntimo (p. ej. comisiones de la remesa), se muestra el asiento entero
       return sub ? sub.map((i) => list[i]) : list.map((a) => ({ ...a, batch: true }));
     };
-    const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs: liquidable, pairs, glAccounts: learn.glAccounts });
+    const profiles = learn.profiles || {};
+    const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs: liquidable, pairs, glAccounts: learn.glAccounts, profiles });
     const movements: AnalyzedMovement[] = parsed.movements.map((m) => {
       const match = matches.get(m.id);
       if (match) {
@@ -224,6 +237,7 @@ export async function POST(req: NextRequest) {
         rules: rules.length,
         rulesConfirmed: rules.filter((r) => r.confirmed).length,
         pairs: pairs.length,
+        appliedProfiles: Object.keys(profiles).filter((k) => !k.endsWith('|*')).length,
         openDocs: openDocs.length,
         vendors: learn.parties.filter((p) => p.type === 'Vendor').length,
         customers: learn.parties.filter((p) => p.type === 'Customer').length,
@@ -231,7 +245,10 @@ export async function POST(req: NextRequest) {
       movements,
       bcOnly,
       // Facturas pendientes (proveedores y clientes) para elegir cuál liquida cada línea
-      openDocs: liquidable.map((d) => ({ partyType: d.partyType, partyNo: d.partyNo, documentType: d.documentType, documentNo: d.documentNo, externalDocNo: d.externalDocNo, date: d.date, remaining: d.remaining })),
+      openDocs: liquidable.map((d) => {
+        const tpl = templateFor(profiles, d.partyType, d.partyNo);
+        return { partyType: d.partyType, partyNo: d.partyNo, documentType: d.documentType, documentNo: d.documentNo, externalDocNo: d.externalDocNo, date: d.date, remaining: d.remaining, applyDescription: (tpl && fillTemplate(tpl, d)) || undefined };
+      }),
       options: {
         glAccounts: learn.glAccounts,
         vendors: learn.parties.filter((p) => p.type === 'Vendor').map((p) => ({ no: p.no, name: p.name })),
