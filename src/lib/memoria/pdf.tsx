@@ -49,7 +49,8 @@ const san = (x: string) => x.replace(/[^\u0000-ÿ€’‘“”–—•…·]/
 // Sin "-0,00": los ceros negativos (-0) se muestran como 0.
 const num = (raw: number, kind: Col["kind"] = "money", v = Math.abs(raw) < 0.005 ? 0 : raw) =>
   kind === "int"
-    ? Math.round(v).toLocaleString("es-ES", { useGrouping: "always" })
+    ? // Enteros, salvo medias como la plantilla media (0,87 personas): hasta 2 decimales.
+      v.toLocaleString("es-ES", { maximumFractionDigits: 2, useGrouping: "always" })
     : kind === "pct"
       ? `${v.toLocaleString("es-ES", { maximumFractionDigits: 2 })} %`
       : v.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" });
@@ -79,7 +80,8 @@ function Header({ number, title, abbr }: { number: string; title: string; abbr: 
 function Check({ on }: { on: boolean }) {
   return (
     <View style={{ width: 7.5, height: 7.5, borderWidth: 0.7, borderColor: "#18181b", alignItems: "center", justifyContent: "center", marginHorizontal: 3 }}>
-      {on ? <Text style={{ fontFamily: "Helvetica-Bold", fontSize: 6.5, lineHeight: 1 }}>X</Text> : null}
+      {/* Marca dibujada: una «X» de texto dentro de la casilla no llega a pintarse en react-pdf. */}
+      {on ? <View style={{ width: 4.3, height: 4.3, backgroundColor: "#18181b" }} /> : null}
     </View>
   );
 }
@@ -231,6 +233,8 @@ function BlockPdf({ b, c }: { b: Block; c: Ctx }): ReactNode {
         </View>
       );
     case "table":
+      // Annex I de vinculadas: solo si se ha rellenado alguna fila.
+      if (b.id === "n15.annex" && rowsOf(b, c.saved).every((r) => r.key === b.totalRow)) return null;
       return <TablePdf t={b} c={c} />;
   }
 }

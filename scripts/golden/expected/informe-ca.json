@@ -10422,12 +10422,55 @@
     {
      "textarea": "n15.vinculades",
      "label": "Altres consideracions i informació respecte als saldos i transaccions amb parts vinculades, que es considerin rellevants per a la comprensió dels comptes anuals abreujats.",
-     "value": ""
+     "value": "El detall de les operacions amb parts vinculades es detalla en l’Annex I que forma part dels presents comptes anuals.\nAixí mateix, durant l’exercici anual acabat a 31 de desembre de 2025, la societat no ha meritat cap import en concepte de remuneracions i dietes als membres de l’òrgan d’administració de la societat.\nLa societat no ha satisfet primes o subscrit contractes d’assegurança de vida, ni aportacions a plans de pensions o similars."
     },
     {
      "textarea": "n15.posteriors",
      "label": "Fets posteriors a la data de tancament de l’exercici i que es considerin rellevants per a la comprensió dels comptes anuals abreujats.",
      "value": "Text manual n15.posteriors"
+    },
+    {
+     "table": "n15.annex",
+     "title": "Annex I. Operacions amb parts vinculades",
+     "cols": [
+      "rel|text|Relació",
+      "op|text|Tipus d’operació",
+      "imp|money|Import exercici 2025",
+      "saldo|money|Saldo a 31/12/2025"
+     ],
+     "rows": [
+      {
+       "key": "m1",
+       "label": "Fila afegida 1",
+       "values": {
+        "rel": "Text 1552",
+        "op": "Text 1553",
+        "imp": 83.93,
+        "saldo": -192.42
+       }
+      },
+      {
+       "key": "m2",
+       "label": "Fila afegida 2",
+       "values": {
+        "rel": "Text 1556",
+        "op": "Text 1557",
+        "imp": 517.89,
+        "saldo": 626.38
+       }
+      },
+      {
+       "key": "total",
+       "label": "Total",
+       "style": "total",
+       "values": {
+        "rel": "",
+        "op": "",
+        "imp": 601.82,
+        "saldo": 433.96
+       }
+      }
+     ]
     },
     {
      "fields": "Formulació",

@@ -11,7 +11,7 @@ import type { Ledger } from "./ledger";
 import { toBody } from "./sections";
 import type { Block, Cell, Col, MemoriaDoc, Note, Row, SectionsBlock, TableBlock } from "./types";
 
-export type CompanyInfoLite = { name: string; nrt: string; email: string; phone: string; address: string; address2: string; city: string; state?: string; registrationNo?: string; activity?: string };
+export type CompanyInfoLite = { name: string; nrt: string; email: string; phone: string; address: string; address2: string; city: string; state?: string; registrationNo?: string; activity?: string; contactPerson?: string };
 
 /** Valores de relleno de BC (solo X, ceros o guiones, p. ej. "XXXXXX" o "X-000000-X") se tratan como vacíos. */
 const clean = (v?: string) => (v && !/^[X0\s.-]*$/i.test(v.trim()) ? v.trim() : "");
@@ -204,7 +204,7 @@ function nota1(c: Ctx): Note {
           { id: "n1.nrt", label: "1.1.2. NRT", def: clean(i.nrt), src: "VAT Registration No." },
           { id: "n1.email", label: c.t("1.1.3. Adreça electrònica", "1.1.3. Correo electrónico"), def: clean(i.email), src: "E-Mail" },
           { id: "n1.tel", label: c.t("1.1.4. Tel. fix/mòbil", "1.1.4. Tel. fijo/móvil"), def: clean(i.phone), src: "Phone No." },
-          { id: "n1.contacte", label: c.t("1.1.5. Persona de contacte", "1.1.5. Persona de contacto") },
+          { id: "n1.contacte", label: c.t("1.1.5. Persona de contacte", "1.1.5. Persona de contacto"), def: clean(i.contactPerson), src: "Contact Person" },
           { id: "n1.objecte", label: c.t("1.1.6. Objecte social i descripció de l’activitat", "1.1.6. Objeto social y descripción de la actividad"), def: clean(i.activity), src: "Industrial Classification", wide: true, multiline: true },
         ],
       },
@@ -862,11 +862,33 @@ function nota15(c: Ctx): Note {
       {
         t: "textarea", id: "n15.vinculades", num: "15.2.",
         label: c.t("Altres consideracions i informació respecte als saldos i transaccions amb parts vinculades, que es considerin rellevants per a la comprensió dels comptes anuals abreujats.", "Otras consideraciones e información respecto a los saldos y transacciones con partes vinculadas que se consideren relevantes para la comprensión de las cuentas anuales abreviadas."),
+        // Texto genérico de la plantilla Memòria.docx (editable).
+        def: c.t(
+          "El detall de les operacions amb parts vinculades es detalla en l’Annex I que forma part dels presents comptes anuals.\nAixí mateix, durant l’exercici anual acabat a 31 de desembre de {N}, la societat no ha meritat cap import en concepte de remuneracions i dietes als membres de l’òrgan d’administració de la societat.\nLa societat no ha satisfet primes o subscrit contractes d’assegurança de vida, ni aportacions a plans de pensions o similars.",
+          "El detalle de las operaciones con partes vinculadas se recoge en el Anexo I, que forma parte de las presentes cuentas anuales.\nAsimismo, durante el ejercicio anual terminado el 31 de diciembre de {N}, la sociedad no ha devengado ningún importe en concepto de remuneraciones y dietas a los miembros del órgano de administración de la sociedad.\nLa sociedad no ha satisfecho primas ni suscrito contratos de seguro de vida, ni aportaciones a planes de pensiones o similares.",
+        ),
       },
       {
         t: "textarea", id: "n15.posteriors", num: "15.3.",
         label: c.t("Fets posteriors a la data de tancament de l’exercici i que es considerin rellevants per a la comprensió dels comptes anuals abreujats.", "Hechos posteriores a la fecha de cierre del ejercicio que se consideren relevantes para la comprensión de las cuentas anuales abreviadas."),
+        def: c.t(
+          "No s’ha produït cap fet posterior significatiu entre la data de tancament comptable a 31 de desembre de {N} i la data de formulació dels presents comptes anuals abreujats de la societat.",
+          "No se ha producido ningún hecho posterior significativo entre la fecha de cierre contable a 31 de diciembre de {N} y la fecha de formulación de las presentes cuentas anuales abreviadas de la sociedad.",
+        ),
       },
+      // Annex I: detalle de las operaciones con partes vinculadas (en el PDF solo sale si tiene filas).
+      manualTable(
+        "n15.annex",
+        c.t("Annex I. Operacions amb parts vinculades", "Anexo I. Operaciones con partes vinculadas"),
+        [
+          { key: "rel", label: c.t("Relació", "Relación"), kind: "text" },
+          { key: "op", label: c.t("Tipus d’operació", "Tipo de operación"), kind: "text" },
+          money("imp", c.t("Import exercici N", "Importe ejercicio N")),
+          money("saldo", `Saldo a 31/12/${c.N}`),
+        ],
+        [],
+        { addRows: true, total: true },
+      ),
       {
         t: "fields",
         title: c.t("Formulació", "Formulación"),

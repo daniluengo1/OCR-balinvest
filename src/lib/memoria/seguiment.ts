@@ -4,7 +4,8 @@
  * cuyo valor es la fecha en que se marcó. Esos campos no forman parte de la memoria.
  */
 
-export const SEG_STATUSES = ["generada", "validada", "enviada"] as const;
+/** Solo se marcan a mano desde el listado (nada se marca solo). */
+export const SEG_STATUSES = ["generada", "validada", "enviada", "presentada"] as const;
 export type SegStatus = (typeof SEG_STATUSES)[number];
 
 export const SEG_PREFIX = "__seg.";
@@ -21,6 +22,7 @@ export type SegRow = {
   generada?: string; // fecha (ISO) en que se marcó
   validada?: string;
   enviada?: string;
+  presentada?: string; // presentados en e-tràmits
 };
 
 /** Al marcar un estado se marcan también los anteriores; al desmarcarlo, también los siguientes. */

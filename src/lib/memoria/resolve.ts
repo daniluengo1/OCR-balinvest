@@ -16,13 +16,21 @@ export function tablesOf(doc: MemoriaDoc): Map<string, TableBlock> {
   return m;
 }
 
-/** Filas de una tabla incluyendo las añadidas a mano (antes de la fila de total). */
+/** Filas quitadas a mano de una tabla lista (`<tabla>.__hide`). */
+export const hiddenRows = (t: TableBlock, saved: SavedValues): string[] => {
+  const h = saved[`${t.id}.__hide`];
+  return t.addRows && Array.isArray(h) ? (h as string[]) : [];
+};
+
+/** Filas de una tabla incluyendo las añadidas a mano (antes de la fila de total) y sin las quitadas. */
 export function rowsOf(t: TableBlock, saved: SavedValues): Row[] {
   const added = saved[`${t.id}.__rows`];
-  if (!t.addRows || !Array.isArray(added) || !added.length) return t.rows;
+  const hide = hiddenRows(t, saved);
+  const visible = (rows: Row[]) => (hide.length ? rows.filter((r) => r.key === t.totalRow || !hide.includes(r.key)) : rows);
+  if (!t.addRows || !Array.isArray(added) || !added.length) return visible(t.rows);
   const extra: Row[] = (added as string[]).map((key) => ({ key, label: "", labelInput: true, manual: true }));
   const i = t.totalRow ? t.rows.findIndex((r) => r.key === t.totalRow) : -1;
-  return i < 0 ? [...t.rows, ...extra] : [...t.rows.slice(0, i), ...extra, ...t.rows.slice(i)];
+  return visible(i < 0 ? [...t.rows, ...extra] : [...t.rows.slice(0, i), ...extra, ...t.rows.slice(i)]);
 }
 
 /** ¿La celda es calculada (no editable)? */

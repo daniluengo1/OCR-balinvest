@@ -2,12 +2,11 @@ import { NEW_SLOT } from "@/lib/memoria/sin-bc";
 import { SEG_STATUSES, segChanges, segField, type SegRow, type SegStatus } from "@/lib/memoria/seguiment";
 import { loadAllValues, loadTrackingRows, loadValues, saveValue, saveValues } from "@/lib/memoria/store";
 import type { SavedValues } from "@/lib/memoria/types";
-import { markStatus } from "@/lib/memoria/seguiment-mark";
 import { excelKeyPrefix, getReportSource, getTrackingScope, type TrackingScope } from "./source";
 
 /*
  * Seguimiento de comptes anuals: todas las empresas de BC de la conexión activa y las empresas
- * sin BC importadas de Excel, con su estado (generada / validada / enviada) del ejercicio.
+ * sin BC importadas de Excel, con su estado (generada / validada / enviada / presentada), marcado a mano.
  * Igual en todas las apps; lo propio de cada una está en source.ts (getTrackingScope).
  */
 
@@ -80,10 +79,4 @@ export async function setSeguiment(year: number, key: string, status: SegStatus,
     else after[k] = v;
   }
   return { key, name: "", nrt: "", sinBc: key.startsWith("excel|"), current: false, ...statusOf(after) };
-}
-
-/** Marca automática de la empresa activa: al descargar PDF/XML (validada) o al enviar por correo (las tres). */
-export async function markActive(year: number, status: SegStatus): Promise<void> {
-  const src = await getReportSource().catch(() => null);
-  if (src) await markStatus(src.key, year, status);
 }

@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { countryCode, countryOptions } from "@/lib/countries";
 import { t as tr, type Lang, type TKey } from "@/lib/i18n";
 import { EXCEL_INFO, applyChanges, excelCompanyInfo, excelEntries, excelSlot, planExcelImport, removeChanges, type ExcelCell, type ExcelCompany } from "@/lib/memoria/excel-import";
-import { cellKey, fillText, findDefault, isComputed, makeResolver, rowsOf } from "@/lib/memoria/resolve";
+import { cellKey, fillText, findDefault, hiddenRows, isComputed, makeResolver, rowsOf } from "@/lib/memoria/resolve";
 import { parseBody, secKey, sectionStates, type SectionState } from "@/lib/memoria/sections";
 import type { Block, Col, FieldItem, MemoriaDoc, Row, SavedValues, SectionsBlock, TableBlock } from "@/lib/memoria/types";
 import { readXlsx, type XSheets } from "@/lib/memoria/xlsx-read";
@@ -47,7 +47,7 @@ const useEd = () => useContext(EditorCtx)!;
 // Sin "-0,00": los ceros negativos (-0) se muestran como 0.
 const fmt = (raw: number, kind: Col["kind"] = "money", v = Math.abs(raw) < 0.005 ? 0 : raw) =>
   kind === "int"
-    ? v.toLocaleString("es-ES", { maximumFractionDigits: 0, useGrouping: "always" })
+    ? v.toLocaleString("es-ES", { maximumFractionDigits: 2, useGrouping: "always" })
     : kind === "pct"
       ? `${v.toLocaleString("es-ES", { maximumFractionDigits: 2 })} %`
       : `${v.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" })} €`;
@@ -659,12 +659,17 @@ function TableView({ t: tb }: { t: TableBlock }) {
   const added = Array.isArray(saved[`${tb.id}.__rows`]) ? (saved[`${tb.id}.__rows`] as string[]) : [];
   const hasNotes = tb.rows.some((r) => r.note);
 
+  const hidden = hiddenRows(tb, saved);
   const addRow = () => set(`${tb.id}.__rows`, [...added, `x${Date.now().toString(36)}`]);
+  // Filas añadidas: se borran. Filas de la plantilla o de BC (tablas lista): se quitan de la lista
+  // (sin perder lo escrito) y se pueden recuperar con «Tornar a mostrar les files tretes».
   const removeRow = (key: string) => {
+    if (!added.includes(key)) return set(`${tb.id}.__hide`, [...hidden, key]);
     set(`${tb.id}.__rows`, added.filter((k) => k !== key));
     set(`${tb.id}.${key}.__label`, null);
     for (const c of tb.cols) set(cellKey(tb.id, key, c.key), null);
   };
+  const removable = (row: Row) => tb.addRows && row.key !== tb.totalRow && !row.sumOf && !row.formula && row.style !== "header";
 
   let check: string | null = null;
   if (tb.check) {
@@ -694,15 +699,22 @@ function TableView({ t: tb }: { t: TableBlock }) {
           </thead>
           <tbody>
             {rows.map((row) => (
-              <RowView key={row.key} tb={tb} row={row} hasNotes={hasNotes} onRemove={added.includes(row.key) ? () => removeRow(row.key) : undefined} />
+              <RowView key={row.key} tb={tb} row={row} hasNotes={hasNotes} onRemove={removable(row) ? () => removeRow(row.key) : undefined} />
             ))}
           </tbody>
         </table>
       </div>
       {tb.addRows && (
-        <button type="button" onClick={addRow} className="self-start text-xs font-medium text-indigo-600 hover:text-indigo-800">
-          {t("addRow")}
-        </button>
+        <div className="flex flex-wrap gap-4">
+          <button type="button" onClick={addRow} className="text-xs font-medium text-indigo-600 hover:text-indigo-800">
+            {t("addRow")}
+          </button>
+          {hidden.length > 0 && (
+            <button type="button" onClick={() => set(`${tb.id}.__hide`, null)} className="text-xs font-medium text-zinc-500 hover:text-indigo-700">
+              {tr(doc.lang as Lang, "restoreRows", { n: hidden.length })}
+            </button>
+          )}
+        </div>
       )}
       {check && <p className="font-sans text-xs font-medium text-red-700 dark:text-red-400">⚠ {check}</p>}
     </div>
@@ -717,7 +729,8 @@ function RowView({ tb, row, hasNotes, onRemove }: { tb: TableBlock; row: Row; ha
   return (
     <tr className={`border-b border-zinc-100 ${row.style === "total" ? "border-t border-t-zinc-300 bg-zinc-50/70" : row.style === "subtotal" ? "bg-zinc-50/40" : ""}`}>
       <td className={`py-1.5 pr-2 pl-2 text-zinc-800 ${strong ? "font-semibold" : row.style === "header2" ? "font-medium" : ""} ${row.style === "indent" ? "pl-5" : ""}`} title={row.src ? `${t("accounts")}: ${row.src}` : undefined}>
-        {row.labelInput ? (
+        {/* En las tablas lista (12.1.1, 14.3.1, 14.5.1…) el nombre de cualquier línea se puede cambiar. */}
+        {row.labelInput || onRemove ? (
           <input
             className="w-full min-w-40 rounded border border-zinc-300 bg-white px-1.5 py-0.5 dark:border-zinc-700 dark:bg-zinc-950"
             placeholder={t("description")}

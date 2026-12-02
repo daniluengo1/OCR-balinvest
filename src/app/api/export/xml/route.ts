@@ -1,6 +1,5 @@
 import { buildXmlEstat } from "@/lib/memoria/xml-estats";
 import { buildXml85b3 } from "@/lib/memoria/xml85b3";
-import { markActive } from "@/app/_informe/seguiment";
 import { fileName, loadReport } from "../load";
 
 export const maxDuration = 60;
@@ -25,7 +24,6 @@ export async function GET(req: Request) {
         ? buildXml85b3(doc, saved).xml
         : buildXmlEstat(part, doc, saved);
     const prefix = { b1: "805B1", b2: "805B2", b3: "805B3" }[part];
-    await markActive(year, "validada");
     return new Response(xml, {
       headers: {
         "Content-Type": "application/xml; charset=utf-8",

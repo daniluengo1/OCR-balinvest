@@ -25,6 +25,8 @@ export type CompanyInfo = {
   /** Solo disponibles con la página completa Company Information (OData), si hay permiso. */
   registrationNo?: string;
   activity?: string;
+  /** Persona de contacto (Company Information › Contact Person). */
+  contactPerson?: string;
 };
 
 export type LedgerData = {
@@ -140,7 +142,8 @@ export async function fetchFromBc(ctx: BcContext, year: number): Promise<LedgerD
       postalCode: ci.postalCode || full.Post_Code || "",
       state: ci.state || full.County || "",
       registrationNo: full.Registration_No || "",
-      activity: full.Industrial_Classification || "",
+      activity: [full.Industrial_Classification, full.CNAE_Description].filter(Boolean).join(" - "),
+      contactPerson: full.Contact_Person || "",
     },
     fetchedAt: new Date().toISOString(),
   };

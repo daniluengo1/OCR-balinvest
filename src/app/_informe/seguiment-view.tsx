@@ -7,9 +7,9 @@ import { SEG_STATUSES, type SegRow, type SegStatus } from "@/lib/memoria/seguime
 type SortKey = "name" | "nrt" | SegStatus;
 type Tri = "all" | "yes" | "no";
 
-const LABEL: Record<SegStatus, TKey> = { generada: "segGenerada", validada: "segValidada", enviada: "segEnviada" };
-// Cuándo se marca cada estado (se ve al pasar el ratón por la columna)
-const HINT: Record<SegStatus, TKey> = { generada: "segHintGenerada", validada: "segHintValidada", enviada: "segHintEnviada" };
+const LABEL: Record<SegStatus, TKey> = { generada: "segGenerada", validada: "segValidada", enviada: "segEnviada", presentada: "segPresentada" };
+// Qué significa cada estado (se ve al pasar el ratón por la columna)
+const HINT: Record<SegStatus, TKey> = { generada: "segHintGenerada", validada: "segHintValidada", enviada: "segHintEnviada", presentada: "segHintPresentada" };
 const fdate = (iso?: string) => (iso ? new Date(iso).toLocaleString("es-ES", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "");
 const norm = (s: string) => s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "");
 
@@ -22,7 +22,7 @@ export function SeguimentView({ year, lang }: { year: number; lang: Lang }) {
   const [loading, setLoading] = useState(false);
   const [q, setQ] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: 1 | -1 }>({ key: "name", dir: 1 });
-  const [filters, setFilters] = useState<Record<SegStatus, Tri>>({ generada: "all", validada: "all", enviada: "all" });
+  const [filters, setFilters] = useState<Record<SegStatus, Tri>>({ generada: "all", validada: "all", enviada: "all", presentada: "all" });
   const [busy, setBusy] = useState<string | null>(null);
 
   const load = useCallback(
@@ -60,7 +60,7 @@ export function SeguimentView({ year, lang }: { year: number; lang: Lang }) {
       });
       const j = await res.json();
       if (!res.ok || j.error) throw new Error(j.error || `HTTP ${res.status}`);
-      setRows((rs) => rs && rs.map((r) => (r.key === row.key ? { ...r, generada: j.row.generada, validada: j.row.validada, enviada: j.row.enviada } : r)));
+      setRows((rs) => rs && rs.map((r) => (r.key === row.key ? { ...r, ...Object.fromEntries(SEG_STATUSES.map((s) => [s, j.row[s]])) } : r)));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -132,7 +132,7 @@ export function SeguimentView({ year, lang }: { year: number; lang: Lang }) {
       {bcError && <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">{t("segBcError", { e: bcError })}</p>}
 
       <div className="overflow-x-auto rounded-xl border border-zinc-200 bg-white shadow-sm">
-        <table className="w-full min-w-[44rem] border-collapse text-sm">
+        <table className="w-full min-w-[50rem] border-collapse text-sm">
           <thead className="bg-zinc-50 text-[11px]">
             <tr className="border-b border-zinc-200">
               <th className="px-3 py-2 text-left">{header("name", t("segCompany"))}</th>
@@ -158,14 +158,14 @@ export function SeguimentView({ year, lang }: { year: number; lang: Lang }) {
           <tbody className="divide-y divide-zinc-100">
             {!rows && (
               <tr>
-                <td colSpan={5} className="px-3 py-8 text-center text-sm text-zinc-500">
+                <td colSpan={2 + SEG_STATUSES.length} className="px-3 py-8 text-center text-sm text-zinc-500">
                   {loading ? t("segLoading") : ""}
                 </td>
               </tr>
             )}
             {rows && shown.length === 0 && (
               <tr>
-                <td colSpan={5} className="px-3 py-8 text-center text-sm text-zinc-500">
+                <td colSpan={2 + SEG_STATUSES.length} className="px-3 py-8 text-center text-sm text-zinc-500">
                   {t("segNone")}
                 </td>
               </tr>

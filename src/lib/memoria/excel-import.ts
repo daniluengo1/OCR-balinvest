@@ -147,6 +147,11 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
     for (const row of rows) {
       let opened = false;
       for (const c of ["A", "B"]) {
+        // Una fila con importes a la derecha es una línea de datos aunque su texto empiece por un
+        // número («85.53 Activitats de les escoles…», código CNAE en 12.1.1), no un apartado.
+        const from = COLS.indexOf(c) + 1;
+        const own = typeof row[c] === "string" && Number(String(row[c]).trim().match(/^\d+/)?.[0]) === note;
+        if (!own && Object.entries(row).some(([k, v]) => k !== "r" && COLS.indexOf(k) >= from && typeof v === "number")) continue;
         const num = sectionOf(row[c], note);
         if (num) {
           sections.push({ num, labelCol: COLS.indexOf(c), rows: [] });
@@ -182,11 +187,20 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
   }
 
   /** Empareja las filas del Excel con las de una tabla y reparte sus importes por columnas. */
-  function importRows(t: TableBlock | undefined, xRows: XRow[], labelCol: number, firstCol: number, where: string, requireLabel = false) {
+  function importRows(t: TableBlock | undefined, rawRows: XRow[], labelCol: number, firstCol: number, where: string, requireLabel = false) {
     if (!t) return;
     const lab = colAt(labelCol);
+    const lastCol = firstCol + t.cols.length - 1;
+    // Un año en la columna del texto (14.4.1 Bases negatives: 2015, 2016…) es el nombre de la fila, no un importe.
+    const xRows = rawRows.map((r) => {
+      const v = r[lab];
+      return typeof v === "number" && Number.isInteger(v) && v >= 1990 && v <= 2100 && typeof r[colAt(firstCol)] === "number" ? { ...r, [lab]: String(v) } : r;
+    });
+    // Solo cuentan los importes de las columnas de la tabla: fuera hay comprobaciones sueltas
+    // (p. ej. una fila vacía con dos ceros en G y H no es una línea más de 14.3.1).
+    const inTable = (r: XRow) => Object.entries(r).some(([k, v]) => k !== "r" && typeof v === "number" && COLS.indexOf(k) >= labelCol && COLS.indexOf(k) <= lastCol);
     // En el Balanç y la PiG solo cuentan las filas con texto (fuera hay comprobaciones sueltas).
-    const nums = xRows.filter((r) => hasNumbers(r) && (!requireLabel || (typeof r[lab] === "string" && norm(r[lab]) !== "")));
+    const nums = xRows.filter((r) => inTable(r) && (!requireLabel || (typeof r[lab] === "string" && norm(r[lab]) !== "")));
     if (!nums.length) return;
     if (t.addRows) return importList(t, nums, labelCol, firstCol);
     const tRows = rowsOf(t, base);
@@ -271,8 +285,12 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
       const v = base[`${t.id}.${r.key}.__label`];
       return typeof v === "string" ? v : r.label;
     };
-    const existing = rowsOf(t, base).filter((r) => !isTotal(t, r));
-    let xls = nums.filter((xr) => !/^total/.test(norm(xr[lab])));
+    // También las filas quitadas a mano: el Excel manda y vuelve a decidir qué filas se ven.
+    const hideKey = `${t.id}.__hide`;
+    const existing = rowsOf(t, { ...base, [hideKey]: undefined }).filter((r) => !isTotal(t, r));
+    // Las líneas de plantilla vacías (sin texto y a cero) no son filas de la lista.
+    const blank = (xr: XRow) => norm(xr[lab]) === "" && Object.entries(xr).every(([k, v]) => k === "r" || k === lab || typeof v !== "number" || v === 0);
+    let xls = nums.filter((xr) => !/^total/.test(norm(xr[lab])) && !blank(xr));
     let totals = nums.filter((xr) => /^total/.test(norm(xr[lab])));
     if (!xls.length) {
       // Solo trae la fila «Total» (p. ej. 7.2.1, donde el título hace de fila): si la tabla tiene
@@ -318,6 +336,10 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
     }
     if (added.length !== before.length) plan.extra.push([rowsKey, added]);
     for (const [rk, label] of labels) plan.extra.push([`${t.id}.${rk}.__label`, label]);
+    // Filas de la app que el Excel no trae (p. ej. los grupos de BC en 12.1.1): se quitan de la lista.
+    const prevHide = Array.isArray(base[hideKey]) ? (base[hideKey] as string[]) : [];
+    const hide = free.map((r) => r.key);
+    if (hide.join() !== prevHide.join()) plan.extra.push([hideKey, hide.length ? hide : null]);
 
     const byCol = new Map<string, ExcelCell[]>();
     const push = (r: Row, c: Col, excel: number) => {
@@ -336,9 +358,12 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
       });
     }
     for (const r of free) for (const c of numCols) push(r, c, 0);
+    // Si el Excel cambia las filas (nombres o filas quitadas), sus ceros también cuentan: si no, una
+    // fila renombrada se quedaría con el importe de BC del grupo que había antes.
+    const reshaped = labels.size > 0 || hide.length > 0;
     for (const cells of byCol.values()) {
       const empty = cells.every((c) => c.excel === 0);
-      if (!empty || opts.zeros) plan.cells.push(...cells);
+      if (!empty || opts.zeros || reshaped) plan.cells.push(...cells);
       else plan.zeros.push(...cells.filter((c) => Math.abs(c.bc) >= 0.005));
     }
     // Fila «Total» del Excel: solo para comparar con el total que calcule la app.
@@ -390,6 +415,7 @@ export function applyChanges(saved: SavedValues, plan: ExcelPlan, info: string):
   for (const [k, v] of plan.extra) {
     out.set(k, v);
     if (k.endsWith(".__label")) extra.push(`label:${k.slice(0, -".__label".length)}`);
+    else if (k.endsWith(".__hide")) extra.push(`hide:${k.slice(0, -".__hide".length)}`);
     else if (k.endsWith(".__rows") && Array.isArray(v)) {
       const tid = k.slice(0, -".__rows".length);
       const prev = Array.isArray(saved[k]) ? (saved[k] as string[]) : [];
@@ -409,6 +435,7 @@ export function removeChanges(saved: SavedValues): [string, unknown][] {
   const rows = new Map<string, string[]>();
   for (const e of Array.isArray(saved[EXCEL_EXTRA]) ? (saved[EXCEL_EXTRA] as string[]) : []) {
     if (e.startsWith("label:")) out.push([`${e.slice(6)}.__label`, null]);
+    else if (e.startsWith("hide:")) out.push([`${e.slice(5)}.__hide`, null]);
     else if (e.startsWith("row:")) {
       const [, tid, rk] = e.split(":");
       const k = `${tid}.__rows`;

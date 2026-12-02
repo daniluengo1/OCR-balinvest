@@ -351,14 +351,20 @@ const LISTS: ListDef[] = [
 function nota4Text(doc: MemoriaDoc, saved: SavedValues): string {
   const n4 = doc.notes.find((n) => n.num === 4);
   if (!n4) return "";
+  // e-tràmits muestra el texto en un solo bloque: cada frase, título o línea de tabla acaba en punto
+  // y va seguida de un espacio, para que se lea separado aunque se pierdan los saltos de línea.
+  const end = (s: string) => {
+    const x = s.trim();
+    return !x ? "" : /[.:;!?]$/.test(x) ? x : `${x}.`;
+  };
   const parts: string[] = [];
   for (const b of expandBlocks(n4.blocks, saved)) {
-    if (b.t === "h" || b.t === "p") parts.push(b.text);
-    else if (b.t === "bullets") parts.push(b.items.map((x) => `- ${x}`).join("\n"));
-    else if (b.t === "numbered") parts.push(b.items.map((x, i) => `${i + 1}. ${x}`).join("\n"));
-    else if (b.t === "static") parts.push([b.head[1], ...b.rows.map((r) => `${r[0]}\t${r[1]}`)].join("\n"));
+    if (b.t === "h" || b.t === "p") parts.push(end(b.text));
+    else if (b.t === "bullets") parts.push(b.items.map((x) => `- ${end(x)}`).join(" \n"));
+    else if (b.t === "numbered") parts.push(b.items.map((x, i) => `${i + 1}) ${end(x)}`).join(" \n"));
+    else if (b.t === "static") parts.push([end(b.head[1]), ...b.rows.map((r) => end(`${r[0]}: ${r[1]}`))].join(" \n"));
   }
-  return parts.join("\n\n");
+  return parts.filter(Boolean).join(" \n\n");
 }
 
 /* -------------------------------- generador -------------------------------- */
