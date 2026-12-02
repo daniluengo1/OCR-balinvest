@@ -163,9 +163,16 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
   // empresa_activa guarda el nombre de la empresa de BC (no el id)
   const company = companies.find(c => c.name === selectedCompany || c.id === selectedCompany);
 
+  // Sin usuario (OCR-balinvest), el correo es obligatorio: es a donde se avisa cuando se resuelve.
+  const emailOk = loggedIn !== false || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(reporter.email.trim());
+
   const submit = async () => {
     if (!comment.trim()) {
       setError('Escribe qué ha detectado mal la app.');
+      return;
+    }
+    if (!emailOk) {
+      setError('Indica tu correo: te avisaremos cuando esté resuelto.');
       return;
     }
     if (tooBig) {
@@ -238,7 +245,7 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
           <div className="p-8 text-center space-y-3">
             <CheckCircle2 size={40} className="mx-auto text-emerald-600" />
             <p className="text-sm font-semibold text-gray-900">Gracias. Hemos recibido el feedback {isExtract ? 'de este extracto' : 'de esta factura'}.</p>
-            <p className="text-xs text-gray-500">Lo revisaremos para que la app la lea mejor la próxima vez.</p>
+            <p className="text-xs text-gray-500">Lo revisaremos para que la app la lea mejor la próxima vez{loggedIn === false && reporter.email ? ` y te avisaremos en ${reporter.email.trim()} cuando esté resuelto` : ' y te avisaremos cuando esté resuelto'}.</p>
             <button onClick={onClose} className="mt-2 bg-indigo-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-indigo-700">Cerrar</button>
           </div>
         ) : (
@@ -318,9 +325,11 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
                       className="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm" />
                   </div>
                   <div>
-                    <label htmlFor="ocr-fb-email" className="block text-xs font-semibold text-gray-600 mb-1">Correo para responderte <span className="font-normal text-gray-400">(opcional)</span></label>
-                    <input id="ocr-fb-email" type="email" value={reporter.email} onChange={e => setReporter(r => ({ ...r, email: e.target.value }))} maxLength={200}
-                      className="w-full border border-gray-300 rounded-lg px-3 py-1.5 text-sm" />
+                    <label htmlFor="ocr-fb-email" className="block text-xs font-semibold text-gray-600 mb-1">Tu correo <span className="font-normal text-gray-400">(te avisaremos cuando esté resuelto)</span></label>
+                    <input id="ocr-fb-email" type="email" required value={reporter.email} onChange={e => setReporter(r => ({ ...r, email: e.target.value }))} maxLength={200}
+                      placeholder="nombre@empresa.ad"
+                      className={`w-full border rounded-lg px-3 py-1.5 text-sm ${reporter.email && !emailOk ? 'border-red-400' : 'border-gray-300'}`} />
+                    <p className="text-[11px] text-gray-400 mt-1">Solo hace falta la primera vez: este navegador lo recuerda.</p>
                   </div>
                 </div>
               )}
@@ -337,7 +346,7 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
               <div className="flex items-center gap-2">
                 {error && <span className="text-xs text-red-700 max-w-[320px]">{error}</span>}
                 <button onClick={onClose} disabled={busy} className="text-sm font-semibold text-gray-600 px-3 py-2 rounded-lg hover:bg-gray-100">Cancelar</button>
-                <button onClick={submit} disabled={busy || tooBig || !comment.trim()}
+                <button onClick={submit} disabled={busy || tooBig || !comment.trim() || !emailOk}
                   className="inline-flex items-center gap-2 bg-indigo-600 text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-indigo-700 disabled:opacity-40">
                   {busy ? <RefreshCw size={14} className="animate-spin" /> : <Send size={14} />} Enviar a revisión
                 </button>

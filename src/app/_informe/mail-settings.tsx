@@ -29,7 +29,8 @@ const toForm = (v: View | null): Form =>
     ? { ...empty, provider: v.provider, fromAddress: v.fromAddress, fromName: v.fromName ?? "", replyTo: v.replyTo ?? "", bcc: v.bcc ?? "", tenantId: v.tenantId ?? "", clientId: v.clientId ?? "", smtpHost: v.smtpHost ?? "", smtpPort: String(v.smtpPort ?? 587), smtpUser: v.smtpUser ?? "" }
     : empty;
 
-export function MailSettingsCard({ lang, className = "max-w-2xl" }: { lang: Lang; className?: string }) {
+/** endpoint/title/desc: para usar la misma tarjeta con otra configuración (p. ej. los avisos de feedback). */
+export function MailSettingsCard({ lang, className = "max-w-2xl", endpoint = "/api/mail-config", title, desc }: { lang: Lang; className?: string; endpoint?: string; title?: string; desc?: string }) {
   const t = (k: TKey, vars?: Record<string, string | number>) => tr(lang, k, vars);
   const [loaded, setLoaded] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -47,20 +48,20 @@ export function MailSettingsCard({ lang, className = "max-w-2xl" }: { lang: Lang
   };
 
   useEffect(() => {
-    fetch("/api/mail-config")
+    fetch(endpoint)
       .then(async (r) => {
         if (r.status === 403) return setDenied(true);
         apply(await r.json());
       })
       .catch(() => setMsg({ ok: false, text: "Error" }))
       .finally(() => setLoaded(true));
-  }, []);
+  }, [endpoint]);
 
   async function call(action: "save" | "test" | "delete") {
     setBusy(true);
     setMsg(null);
     try {
-      const r = await fetch("/api/mail-config", {
+      const r = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, settings: { ...f, smtpPort: Number(f.smtpPort) }, to: testTo }),
@@ -88,8 +89,8 @@ export function MailSettingsCard({ lang, className = "max-w-2xl" }: { lang: Lang
   return (
     <section className={`flex w-full flex-col gap-4 rounded-xl border border-zinc-200 bg-white p-5 shadow-sm ${className}`}>
       <div>
-        <h2 className="text-base font-semibold text-zinc-900">{t("mcTitle")}</h2>
-        <p className="mt-0.5 text-sm text-zinc-500">{t("mcDesc")}</p>
+        <h2 className="text-base font-semibold text-zinc-900">{title ?? t("mcTitle")}</h2>
+        <p className="mt-0.5 text-sm text-zinc-500">{desc ?? t("mcDesc")}</p>
       </div>
       {!loaded ? (
         <p className="text-sm text-zinc-400">…</p>
