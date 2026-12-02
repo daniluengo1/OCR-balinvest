@@ -11,7 +11,7 @@ import type { Ledger } from "./ledger";
 import { toBody } from "./sections";
 import type { Block, Cell, Col, MemoriaDoc, Note, Row, SectionsBlock, TableBlock } from "./types";
 
-export type CompanyInfoLite = { name: string; nrt: string; email: string; phone: string; address: string; address2: string; city: string; state?: string; registrationNo?: string; activity?: string; contactPerson?: string };
+export type CompanyInfoLite = { name: string; nrt: string; email: string; phone: string; address: string; address2: string; city: string; state?: string; registrationNo?: string; activity?: string; contactPerson?: string; fullError?: string };
 
 /** Valores de relleno de BC (solo X, ceros o guiones, p. ej. "XXXXXX" o "X-000000-X") se tratan como vacíos. */
 const clean = (v?: string) => (v && !/^[X0\s.-]*$/i.test(v.trim()) ? v.trim() : "");
@@ -192,10 +192,22 @@ function nota1(c: Ctx): Note {
   const i = c.info;
   const adr = splitAddress(i.address);
   const adrSrc = c.t("Address (separat en carrer, número, pis i porta)", "Address (separado en calle, número, piso y puerta)");
+  // BC no deja leer la ficha completa (normalmente 403 por permisos): se avisa en pantalla (no sale en el PDF).
+  const noAccess = i.fullError ? c.t(" · BC no permet llegir aquest camp (vegeu l’avís de la nota 1)", " · BC no permite leer este campo (ver el aviso de la nota 1)") : "";
+  const noAccessWarn: Block[] = i.fullError
+    ? [{
+        t: "p", style: "muted",
+        text: c.t(
+          `⚠ Business Central no deixa llegir la fitxa completa de l’empresa (Company Information), així que la persona de contacte (1.1.5), l’objecte social (1.1.6) i el número de registre (1.1.8) no es poden omplir des de BC. Si és un error de permisos, cal donar a l’aplicació de la plataforma (Aplicacions de Microsoft Entra a BC) permís de lectura sobre la taula indicada. Resposta de BC: ${i.fullError.slice(0, 220)}`,
+          `⚠ Business Central no deja leer la ficha completa de la empresa (Company Information), así que la persona de contacto (1.1.5), el objeto social (1.1.6) y el número de registro (1.1.8) no se pueden rellenar desde BC. Si es un error de permisos, hay que dar a la aplicación de la plataforma (Aplicaciones de Microsoft Entra en BC) permiso de lectura sobre la tabla indicada. Respuesta de BC: ${i.fullError.slice(0, 220)}`,
+        ),
+      }]
+    : [];
   return {
     num: 1,
     title: c.t("Dades de l’obligat tributari", "Datos del obligado tributario"),
     blocks: [
+      ...noAccessWarn,
       { t: "h", text: c.t("1.1. Empresa dipositària dels comptes", "1.1. Empresa depositaria de las cuentas") },
       {
         t: "fields",
@@ -204,8 +216,8 @@ function nota1(c: Ctx): Note {
           { id: "n1.nrt", label: "1.1.2. NRT", def: clean(i.nrt), src: "VAT Registration No." },
           { id: "n1.email", label: c.t("1.1.3. Adreça electrònica", "1.1.3. Correo electrónico"), def: clean(i.email), src: "E-Mail" },
           { id: "n1.tel", label: c.t("1.1.4. Tel. fix/mòbil", "1.1.4. Tel. fijo/móvil"), def: clean(i.phone), src: "Phone No." },
-          { id: "n1.contacte", label: c.t("1.1.5. Persona de contacte", "1.1.5. Persona de contacto"), def: clean(i.contactPerson), src: "Contact Person" },
-          { id: "n1.objecte", label: c.t("1.1.6. Objecte social i descripció de l’activitat", "1.1.6. Objeto social y descripción de la actividad"), def: clean(i.activity), src: "Industrial Classification", wide: true, multiline: true },
+          { id: "n1.contacte", label: c.t("1.1.5. Persona de contacte", "1.1.5. Persona de contacto"), def: clean(i.contactPerson), src: `Contact Person${noAccess}` },
+          { id: "n1.objecte", label: c.t("1.1.6. Objecte social i descripció de l’activitat", "1.1.6. Objeto social y descripción de la actividad"), def: clean(i.activity), src: `Industrial Classification + CNAE Description${noAccess}`, wide: true, multiline: true },
         ],
       },
       {
@@ -222,7 +234,7 @@ function nota1(c: Ctx): Note {
           { id: "n1.complement", label: c.t("Complement adreça", "Complemento dirección"), def: clean(i.address2), src: "Address 2", wide: true },
         ],
       },
-      { t: "fields", title: c.t("1.1.8. Dades registrals", "1.1.8. Datos registrales"), items: [{ id: "n1.registre", label: c.t("Número de registre", "Número de registro"), def: clean(i.registrationNo), src: "Registration No." }, { id: "n1.dataregistre", label: c.t("Data de registre", "Fecha de registro") }] },
+      { t: "fields", title: c.t("1.1.8. Dades registrals", "1.1.8. Datos registrales"), items: [{ id: "n1.registre", label: c.t("Número de registre", "Número de registro"), def: clean(i.registrationNo), src: `Registration No.${noAccess}` }, { id: "n1.dataregistre", label: c.t("Data de registre", "Fecha de registro") }] },
       manualTable("n1.comercos", c.t("1.1.9. Comerços · Número", "1.1.9. Comercios · Número"), [{ key: "den", label: c.t("Denominació", "Denominación"), kind: "text" }, { key: "act", label: c.t("Activitat", "Actividad"), kind: "text" }], [], { addRows: true }),
       { t: "h", text: c.t("1.2. Exercici comptable (dia / mes / any)", "1.2. Ejercicio contable (día / mes / año)") },
       { t: "p", text: c.t("Data inici de l’exercici: 01 / 01 / {N}      Data fi de l’exercici: 31 / 12 / {N}", "Fecha inicio del ejercicio: 01 / 01 / {N}      Fecha fin del ejercicio: 31 / 12 / {N}") },

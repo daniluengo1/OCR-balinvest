@@ -27,6 +27,8 @@ export type CompanyInfo = {
   activity?: string;
   /** Persona de contacto (Company Information › Contact Person). */
   contactPerson?: string;
+  /** Error de BC al leer la ficha completa (p. ej. 403 por permisos): esos campos no se han podido leer. */
+  fullError?: string;
 };
 
 export type LedgerData = {
@@ -115,12 +117,16 @@ export async function fetchFromBc(ctx: BcContext, year: number): Promise<LedgerD
   const ci = info[0] ?? {};
   // Página completa Company Information (más campos). Hoy da 403 por el permiso de la tabla
   // 7218698 de la extensión de nóminas; si se habilita, se aprovechan sus datos.
+  let fullError = "";
   const full = await getAll<Record<string, string>>(
     ctx.token,
     `${odataBase}/${company}/CompanyInformation`,
   )
     .then((r) => r[0] ?? {})
-    .catch(() => ({}) as Record<string, string>);
+    .catch((e: unknown) => {
+      fullError = e instanceof Error ? e.message : String(e);
+      return {} as Record<string, string>;
+    });
 
   return {
     entries: gl.map((e) => ({
@@ -144,6 +150,7 @@ export async function fetchFromBc(ctx: BcContext, year: number): Promise<LedgerD
       registrationNo: full.Registration_No || "",
       activity: [full.Industrial_Classification, full.CNAE_Description].filter(Boolean).join(" - "),
       contactPerson: full.Contact_Person || "",
+      fullError: fullError || undefined,
     },
     fetchedAt: new Date().toISOString(),
   };
