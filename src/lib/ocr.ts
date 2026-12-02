@@ -462,12 +462,21 @@ export async function pdfText(
  * (el texto normal a veces pega celdas: «30-11-2026475727C»). Se guarda asociado al texto normal y
  * solo lo usan las comprobaciones de guessHeader/totals cuando lo leído es sospechoso.
  */
+// Clave sin espacios ni separadores: propose() aplana el texto (flat) y processPdf puede anteponer
+// el OCR de la cabecera, así que se busca el texto original contenido en el que llega.
+const layoutKey = (s: string) => s.replace(/\[PAGE\s*\d+\]/gi, '').replace(/-{2,}/g, '').replace(/[\s*|]/g, '');
 const LAYOUTS = new Map<string, string>();
 function rememberLayout(t: string, layout: string) {
-  LAYOUTS.set(t, layout);
+  LAYOUTS.set(layoutKey(t), layout);
   if (LAYOUTS.size > 30) LAYOUTS.delete(LAYOUTS.keys().next().value!);
 }
-const layoutOf = (t: string) => LAYOUTS.get(t) ?? t;
+const layoutOf = (t: string) => {
+  const k = layoutKey(t);
+  const hit = LAYOUTS.get(k);
+  if (hit) return hit;
+  for (const [key, layout] of [...LAYOUTS].reverse()) if (key.length > 40 && k.includes(key)) return layout;
+  return t;
+};
 /** Solo para scripts de prueba. */
 export const __layoutForTest = layoutOf;
 

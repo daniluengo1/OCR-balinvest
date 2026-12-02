@@ -1,7 +1,8 @@
 /*
  * Prueba de lectura de facturas con los casos del feedback (OcrFeedback). Los PDF no están en el
  * repo (son documentos de clientes): se pasan en una carpeta como 1.pdf … 5.pdf.
- *   npx tsx scripts/ocr-feedback.mts <carpeta>
+ *   npx tsx scripts/ocr-feedback.mts <carpeta>          (lectura del PDF)
+ *   npx tsx scripts/ocr-feedback.mts <carpeta> --bc     (además, como la app con BC: ver abajo)
  */
 import fs from "node:fs";
 const { pdfText, guessHeader, totals } = await import("../src/lib/ocr");
@@ -23,3 +24,23 @@ for (const c of CASES) {
   console.log(`${bad.length ? "FALLA" : "OK   "} ${c.who.padEnd(16)} ${JSON.stringify(got)}${bad.length ? `  ← ${bad.join(", ")}` : ""}`);
 }
 console.log(fails ? `\n${fails} caso(s) fallan.` : "\nTodos bien.");
+
+/*
+ * Prueba completa como la app (processPdf: proveedor de BC, líneas e IGI), solo lectura de BC.
+ * Necesita BC_TENANT_ID, BC_CLIENT_ID, BC_CLIENT_SECRET y BC_ENVIRONMENT en el entorno:
+ *   npx tsx scripts/ocr-feedback.mts <carpeta> --bc
+ */
+if (process.argv.includes("--bc")) {
+  const { getBcContext } = await import("../src/lib/bcClient");
+  const { processPdf } = await import("../src/lib/ocr");
+  const COMPANIES: Record<string, string> = { "1.pdf": "MORFA, SL", "2.pdf": "ST GEORGES, SA", "3.pdf": "HEREUS VILA AMIGO", "4.pdf": "HEREUS VILA AMIGO", "5.pdf": "MARIA CARME REBES D'ARENY PLANDOLIT" };
+  for (const c of CASES) {
+    const ctx = await getBcContext(COMPANIES[c.f]);
+    const r = (await processPdf(ctx, c.f, new Uint8Array(fs.readFileSync(`${process.argv[2]}/${c.f}`)))) as { vendor?: { number: string; name: string }; suggestion?: { invoiceNo?: string; invoiceDate?: string; net?: number; vat?: number; total?: number; lines?: { number?: string; unitCost?: number; taxCode?: string; vatAmount?: number }[] } };
+    const s = r.suggestion ?? {};
+    const ok = s.invoiceNo === c.no && s.invoiceDate === c.date && Math.abs((s.total ?? 0) - c.total) < 0.005;
+    if (!ok) fails++;
+    console.log(`${ok ? "OK   " : "FALLA"} [BC] ${c.who.padEnd(16)} proveedor ${r.vendor ? r.vendor.name : "—"} · ${s.invoiceNo} · ${s.invoiceDate} · ${s.net} + ${s.vat} = ${s.total} · líneas ${(s.lines ?? []).map((l) => `${l.unitCost} ${l.taxCode}`).join(" | ")}`);
+  }
+  console.log(fails ? `\n${fails} caso(s) fallan.` : "\nTodos bien (con BC).");
+}
