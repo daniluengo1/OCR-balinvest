@@ -418,8 +418,10 @@ export async function pdfText(
   warningsCollector?: string[]
 ): Promise<string> {
   let t = '';
+  let layout = '';
   try {
     const proxy = await getDocumentProxy(data.slice());
+    layout = await layoutText(proxy).catch(() => '');
     const { text: pagesText } = await extractText(proxy, { mergePages: false });
     if (Array.isArray(pagesText) && pagesText.length > 1) {
       const firstPage = String(pagesText[0] || '').replace(/[ \t]+/g, ' ').trim();
@@ -451,7 +453,57 @@ export async function pdfText(
   t = t.replace(/(\d+\.\d{2})(?=\d{1,3}\.\d{2})/g, '$1 ');
   // Separar fechas pegadas a códigos o números previos (ej. 630226/06/2026 -> 6302 26/06/2026)
   t = t.replace(/(\d{2,6})((?:0[1-9]|[12]\d|3[01])\/(?:0[1-9]|1[0-2])\/(?:202\d))\b/g, '$1 $2');
+  if (layout) rememberLayout(t, layout);
   return t;
+}
+
+/*
+ * Texto «por posición»: cada fila visual del PDF en una línea y las celdas separadas por espacios
+ * (el texto normal a veces pega celdas: «30-11-2026475727C»). Se guarda asociado al texto normal y
+ * solo lo usan las comprobaciones de guessHeader/totals cuando lo leído es sospechoso.
+ */
+const LAYOUTS = new Map<string, string>();
+function rememberLayout(t: string, layout: string) {
+  LAYOUTS.set(t, layout);
+  if (LAYOUTS.size > 30) LAYOUTS.delete(LAYOUTS.keys().next().value!);
+}
+const layoutOf = (t: string) => LAYOUTS.get(t) ?? t;
+/** Solo para scripts de prueba. */
+export const __layoutForTest = layoutOf;
+
+async function layoutText(proxy: Awaited<ReturnType<typeof getDocumentProxy>>): Promise<string> {
+  const out: string[] = [];
+  for (let p = 1; p <= Math.min(proxy.numPages, 3); p++) {
+    const page = await proxy.getPage(p);
+    const content = await page.getTextContent();
+    type It = { str: string; x: number; y: number; w: number; h: number };
+    const items: It[] = [];
+    for (const raw of content.items as { str?: string; transform?: number[]; width?: number; height?: number }[]) {
+      if (!raw.str || !raw.transform || !raw.str.trim()) continue;
+      items.push({ str: raw.str, x: raw.transform[4], y: raw.transform[5], w: raw.width ?? 0, h: Math.abs(raw.height ?? raw.transform[3] ?? 8) || 8 });
+    }
+    // Agrupar por fila (misma altura, con tolerancia) y ordenar por x.
+    items.sort((a, b) => b.y - a.y || a.x - b.x);
+    const rows: It[][] = [];
+    for (const it of items) {
+      const row = rows.find(r => Math.abs(r[0].y - it.y) <= Math.max(2, Math.min(r[0].h, it.h) * 0.4));
+      // Negrita «falsa»: el mismo texto pintado dos veces casi en el mismo sitio.
+      if (row?.some(o => o.str === it.str && Math.abs(o.x - it.x) < 2)) continue;
+      if (row) row.push(it);
+      else rows.push([it]);
+    }
+    for (const row of rows.sort((a, b) => b[0].y - a[0].y)) {
+      row.sort((a, b) => a.x - b.x);
+      let line = '';
+      let end = -Infinity;
+      for (const it of row) {
+        line += line && it.x - end > Math.max(1.5, it.h * 0.25) ? ' ' + it.str : it.str;
+        end = it.x + it.w;
+      }
+      out.push(line.replace(/\s+/g, ' ').trim());
+    }
+  }
+  return out.join('\n');
 }
 
 
@@ -767,6 +819,7 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
     .replace(/(?:en\s+compliment\s+de\s+la\s+llei|de\s+conformidad\s+con\s+la\s+ley|protecci[óo]n\s+de\s+datos|protecci[óo]\s+de\s+dades|reglament\s+europeu|reglamento\s+general|drets\s+digitals|derechos\s+digitales|rgpd|gdpr|lopd)[\s\S]*?(?=(?:inscrita\s+al\s+registre|inscrita\s+en\s+el\s+registro|banco|iban|total|$))/giu, ' ');
 
   const words = new Set(norm(vendorSearchText).split(/[^a-z0-9]+/));
+  const textSquashed = squash(text);
   const lcy = companyCurrency(ctx.companyName);
   const out: VendorCandidate[] = [];
 
@@ -791,7 +844,10 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
                    (vNoEs.length >= 7 && (ids.includes(`vat:${vNoEs}`) || ids.includes(`nrt:${vNoEs}`))) ||
                    (vNoAd.length >= 7 && (ids.includes(`vat:${vNoAd}`) || ids.includes(`nrt:${vNoAd}`) || ids.includes(`vat:AD${vNoAd}`))) ||
                    (vNoEs.length >= 8 && ids.includes(`vat:ES${vNoEs}`));
-    if (vatHit) {
+    // El NRT del proveedor puede quedar descartado por estar cerca de la palabra «Client» en la
+    // cabecera (p. ej. PROTECVALL: «Client … NRT A-706867U»): si aparece tal cual en la factura, cuenta.
+    const vatInText = !vatHit && vNoAd.length >= 8 && /[A-Z]/.test(vNoAd) && /\d{6}/.test(vNoAd) && textSquashed.includes(vNoAd);
+    if (vatHit || vatInText) {
       score += 4;
       reasons.push(isAndorraNrt ? `NRT ${v.vat}` : `NIF/CIF ${v.vat}`);
     }
@@ -1412,7 +1468,7 @@ function cleanInvoiceCandidate(raw: string): string {
   return s;
 }
 
-export function guessHeader(t: string, filename?: string) {
+function guessHeaderBase(t: string, filename?: string) {
   let invoiceNo = '';
   let tableInvDate = '';
   let tableDueDate = '';
@@ -2034,7 +2090,7 @@ function amounts(t: string): number[] {
 const RATES = [0.21, 0.10, 0.045, 0.04, 0.095, 0.025, 0.01, 0.19, 0.07, 0.20, 0.22, 0.081, 0.077, 0.05, 0.16];
 export const r2 = (v: number) => Math.round(v * 100) / 100;
 
-export function totals(t: string) {
+function totalsBase(t: string) {
   const isDomesticAndorra = /andorra|principado|principat|\bAD\d{3}\b/i.test(t) && !/ES[0-9A-Z]{8,9}|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]/i.test(t);
   const isReverseCharge = !isDomesticAndorra && /odwrotna\s+op[łl]ata|omv[äa]nd\s+betalningsskyldighet|reverse\s+charge|inversi[óo]n\s+del\s+sujeto\s+pasivo|inversi[óo]\s+del\s+subjecte\s+passiu|autoliquidation|steuerschuldnerschaft|verlegging|inversione\s+contabile|p[řr]enesen[íi]\s+da[nň]ov[eé]\s+povinnosti|art(?:[.]|\s+)(?:44|196)|2006\/112/iu.test(t);
   const isTaxFree = isReverseCharge || (!isDomesticAndorra && /tax ?free|steuerfrei|exento|exempt|no\s+sujeto|no\s+subjecte|exempci[óo]|exon[eé]r[eé]|esente\s+da\s+iva|vrijgesteld|zwolnion[ey]|osvobozeno/iu.test(t));
@@ -2405,6 +2461,145 @@ export function totals(t: string) {
   }
 
   return { net, vat, total, taxable: null, free: null, isReverseCharge: false, taxBreakdown: taxBreakdown.length > 0 ? taxBreakdown : undefined };
+}
+
+/* ------------------------------------------------------------------------------------------------
+ * Comprobaciones sobre lo leído (feedback 2026-12: PROTECVALL, DISAND, TERMAL, PINTURES MILLÀS, HEKKIO).
+ * Solo actúan cuando el resultado de las reglas anteriores es sospechoso, para no cambiar las
+ * facturas que ya se leen bien. Pruebas: scripts/ocr-feedback.mts (PDF en el feedback de OCRbecentis).
+ * ---------------------------------------------------------------------------------------------- */
+
+const SAFE_RATES = [0, 1, 2.5, 4.5, 9.5, 4, 5, 10, 21];
+const near2 = (a: number, b: number, tol = 0.011) => Math.abs(a - b) <= tol;
+/** Importes con dos decimales del texto («1.234,56», «54,82», «111.65»). */
+function moneyTokens(t: string): number[] {
+  const out: number[] = [];
+  for (const m of t.matchAll(/(?<![\d.,])(\d{1,3}(?:[.\s]\d{3})+,\d{2}|\d{1,3}(?:,\d{3})+\.\d{2}|\d+[.,]\d{2})(?![\d])/g)) {
+    const v = parseAmount(m[1]);
+    if (v != null && v > 0) out.push(Math.abs(v));
+  }
+  return out;
+}
+/** ¿Aparece el importe tal cual (con dos decimales) en la factura? */
+const amountInText = (t: string, v: number | null | undefined) => v != null && moneyTokens(t).some(x => near2(x, Math.abs(v), 0.001));
+
+/**
+ * Busca en la factura un cuadro de impuestos que cuadre por aritmética:
+ *  - por líneas «cantidad precio dto % total» (varios tipos de IGI), o
+ *  - un trío base · % · cuota con base × % = cuota, y base + cuota = total presente en el texto.
+ */
+function verifiedTotals(t: string): { net: number; vat: number; total: number; taxBreakdown: TaxBreakdownItem[] } | null {
+  const money = moneyTokens(t);
+  const has = (v: number) => money.some(x => near2(x, v, 0.015));
+
+  // 1) Líneas con su % de impuesto: «1,00 201,09 0,00 4.50 % 210,14»
+  const byRate = new Map<number, number>();
+  for (const m of t.matchAll(/(\d+[.,]\d{2})\s+(\d+[.,]\d{2})\s+(\d+[.,]\d{2})\s+(\d{1,2}(?:[.,]\d{1,2})?)\s*%\s+(\d+[.,]\d{2})/g)) {
+    const [q, p, d, r, tot] = [m[1], m[2], m[3], m[4], m[5]].map(s => parseAmount(s) ?? NaN);
+    if (![q, p, d, r, tot].every(Number.isFinite) || !SAFE_RATES.includes(r)) continue;
+    const base = r2(q * p * (1 - d / 100));
+    if (!near2(r2(base * (1 + r / 100)), tot, 0.02)) continue;
+    byRate.set(r, r2((byRate.get(r) ?? 0) + base));
+  }
+  if (byRate.size) {
+    const taxBreakdown = [...byRate].map(([rate, base]) => ({ rate, base, vat: r2((base * rate) / 100) }));
+    const net = r2(taxBreakdown.reduce((a, x) => a + x.base, 0));
+    const vat = r2(taxBreakdown.reduce((a, x) => a + x.vat, 0));
+    const total = r2(net + vat);
+    if (has(total) && (has(net) || has(vat))) return { net, vat, total, taxBreakdown };
+  }
+
+  // 2) Trío base · % · cuota en una misma línea (el % puede ir sin símbolo: «2,14 4,5 0,10»;
+  //    se prueban todas las combinaciones cercanas, p. ej. «97,00 97,00 4,50 4,37»).
+  let best: { net: number; vat: number; total: number; rate: number } | null = null;
+  for (const line of t.split(/\r?\n/)) {
+    const nums = [...line.matchAll(/(?<![\d.,])(\d{1,3}(?:\.\d{3})+,\d{2}|\d+[.,]\d{1,2})(?![\d])/g)].map(m => parseAmount(m[1])).filter((x): x is number => x != null && x >= 0);
+    for (let i = 0; i < nums.length; i++)
+      for (let j = i + 1; j <= i + 2 && j < nums.length; j++)
+        for (let k = j + 1; k <= j + 2 && k < nums.length; k++) {
+          const [base, rate, vat] = [nums[i], nums[j], nums[k]];
+          if (base <= 0 || rate === 0 || !SAFE_RATES.includes(rate)) continue;
+          if (!near2(r2((base * rate) / 100), vat)) continue;
+          const total = r2(base + vat);
+          if (!has(total)) continue;
+          if (!best || total > best.total) best = { net: base, vat, total, rate };
+        }
+  }
+  if (best) return { net: best.net, vat: best.vat, total: best.total, taxBreakdown: [{ rate: best.rate, base: best.net, vat: best.vat }] };
+  return null;
+}
+
+export function totals(t: string) {
+  const res = totalsBase(t);
+  const { net, vat, total } = res;
+  if (res.isReverseCharge) return res;
+  const consistent = net != null && vat != null && total != null && near2(net + vat, total, 0.02) && Math.abs(vat) <= Math.abs(net);
+  const literal = amountInText(t, total) && amountInText(t, net) && (vat === 0 || amountInText(t, vat));
+  if (consistent && literal) return res;
+  const v = verifiedTotals(layoutOf(t));
+  if (!v) return res;
+  // Si lo leído ya cuadra, solo se cambia por un cuadro verificado con el mismo total o mayor
+  // (nunca por el subtotal de uno de los tipos de una factura con varios).
+  if (consistent && total != null && v.total < Math.abs(total) - 0.01) return res;
+  return { ...res, net: v.net, vat: v.vat, total: v.total, taxable: v.net, free: 0, isReverseCharge: false, taxBreakdown: v.taxBreakdown.length > 1 ? v.taxBreakdown : res.taxBreakdown };
+}
+
+/** Número y fecha de una tabla de cabecera: fila de etiquetas («Número Data Client…») y debajo, la de valores. */
+function headerTable(t: string): { invoiceNo: string; invoiceDate: string } | null {
+  const lines = t.split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim());
+  const DATE_TOKEN = /^\d{1,2}[-\/.]\s?\d{1,2}[-\/.]\s?\d{2,4}$/;
+  for (let i = 0; i < lines.length; i++) {
+    const vals = lines[i].replace(/(\d{1,2})-\s(\d{1,2})-\s(\d{2,4})/g, '$1-$2-$3').split(' ');
+    const di = vals.findIndex(v => DATE_TOKEN.test(v) && parseDate(v));
+    if (di < 0) continue;
+    // Etiquetas en la línea anterior (o repartidas entre la anterior y la siguiente)
+    const prev = lines[i - 1] ?? '';
+    const labels = `${prev} ${lines[i + 1] ?? ''}`;
+    const numLabel = /\b(?:n[úùu]m(?:ero)?\.?|factura)\b/i;
+    if (!/\b(?:data|fecha|date)\b/i.test(labels) || !numLabel.test(labels)) continue;
+    if (/albar|venciment|vencimiento|vto/i.test(prev)) continue;
+    // ¿El número va antes que la fecha en las etiquetas? («Número Data …» → «C 475727 30-11-2026 …»)
+    const pd = prev.search(/\b(?:data|fecha|date)\b/i);
+    const pn = prev.search(/\bn[úùu]m(?:ero)?\b/i);
+    let no = '';
+    if (pn >= 0 && pd >= 0 && pn < pd) no = vals.slice(Math.max(0, di - 2), di).join(' ');
+    else no = vals[di + 1] ?? '';
+    const c = cleanInvoiceCandidate(no);
+    if (!c || /^\d{1,2}$/.test(c)) continue;
+    return { invoiceNo: c, invoiceDate: parseDate(vals[di]) };
+  }
+  // Etiqueta y valor en la misma línea: «FACTURA FR-3529» … «Data Factura 30-11-26»
+  const fNo = t.match(/^\s*FACTURA\s+(?:N[º°o.]\s*)?([A-Z]{1,4}[-\/]?\d{2,}[A-Z0-9\-\/]*)\b/m);
+  const fDate = t.match(/\bData\s+(?:de\s+)?(?:la\s+)?Factura\s*:?\s*(\d{1,2}[-\/.]\d{1,2}[-\/.]\d{2,4})\b/i);
+  if (fNo && fDate && parseDate(fDate[1])) {
+    const c = cleanInvoiceCandidate(fNo[1]);
+    if (c) return { invoiceNo: c, invoiceDate: parseDate(fDate[1]) };
+  }
+  // «FR-3529» y en la línea siguiente la fecha, con la etiqueta FACTURA cerca (cabecera en columna)
+  for (let i = 0; i < lines.length - 1; i++) {
+    if (!/^[A-Z]{1,4}[-\/]\d{3,8}$/.test(lines[i]) || !DATE_TOKEN.test(lines[i + 1]) || !parseDate(lines[i + 1])) continue;
+    if (/\bFACTURA\b/.test(lines.slice(i, i + 10).join(' '))) return { invoiceNo: lines[i], invoiceDate: parseDate(lines[i + 1]) };
+  }
+  return null;
+}
+
+/** El número leído no parece el de la factura: vacío, un año, empieza por «-», es el del albarán o no aparece en el texto. */
+function suspiciousInvoiceNo(no: string, t: string): boolean {
+  if (!no) return true;
+  if (/^(?:19|20)\d{2}$/.test(no) || /^[-–]/.test(no)) return true;
+  const esc = no.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  if (new RegExp(`albar[àáa]n?\\.?\\s*(?:n[º°o]\\.?\\s*:?\\s*)?${esc}`, 'i').test(t)) return true;
+  // Como palabra suelta en el texto (no pegado a otras cifras: «31786322.266» = cliente 31786 + nº 322.266).
+  const word = new RegExp(`(?<![A-Za-z0-9]|\\d[.,])${esc}(?![A-Za-z0-9]|[.,]\\d)`);
+  return !word.test(layoutOf(t)) && !word.test(t);
+}
+
+export function guessHeader(t: string, filename?: string) {
+  const res = guessHeaderBase(t, filename);
+  if (!suspiciousInvoiceNo(res.invoiceNo, t)) return res;
+  const h = headerTable(layoutOf(t)) ?? headerTable(t);
+  if (!h) return res;
+  return { ...res, invoiceNo: h.invoiceNo, invoiceDate: h.invoiceDate || res.invoiceDate };
 }
 
 export function propose(

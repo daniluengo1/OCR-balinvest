@@ -1,0 +1,25 @@
+/*
+ * Prueba de lectura de facturas con los casos del feedback (OcrFeedback). Los PDF no están en el
+ * repo (son documentos de clientes): se pasan en una carpeta como 1.pdf … 5.pdf.
+ *   npx tsx scripts/ocr-feedback.mts <carpeta>
+ */
+import fs from "node:fs";
+const { pdfText, guessHeader, totals } = await import("../src/lib/ocr");
+const CASES = [
+  { f: "1.pdf", who: "PROTECVALL", no: "C 475727", date: "2026-11-30", net: 54.82, vat: 2.47, total: 57.29 },
+  { f: "2.pdf", who: "DISAND", no: "322.266", date: "2026-11-15", net: 110.54, vat: 1.11, total: 111.65 },
+  { f: "3.pdf", who: "TERMAL", no: "20260439", date: "2026-11-30", net: 97, vat: 4.37, total: 101.37 },
+  { f: "4.pdf", who: "PINTURES MILLAS", no: "FR-3529", date: "2026-11-30", net: 2.14, vat: 0.1, total: 2.24 },
+  { f: "5.pdf", who: "HEKKIO", no: "HK-0123-26", date: "2026-11-23", net: 216.59, vat: 9.41, total: 226, lines: 2 },
+];
+let fails = 0;
+for (const c of CASES) {
+  const t = await pdfText(new Uint8Array(fs.readFileSync(`${process.argv[2]}/${c.f}`)));
+  const h = guessHeader(t, c.f);
+  const tt = totals(t);
+  const got = { no: h.invoiceNo, date: h.invoiceDate, net: tt.net, vat: tt.vat, total: tt.total, lines: tt.taxBreakdown?.length ?? 1 };
+  const bad = (Object.keys(got) as (keyof typeof got)[]).filter((k) => k in c && (c as Record<string, unknown>)[k] !== got[k] && !(typeof got[k] === "number" && Math.abs((got[k] as number) - ((c as unknown as Record<string, number>)[k])) < 0.005));
+  if (bad.length) fails++;
+  console.log(`${bad.length ? "FALLA" : "OK   "} ${c.who.padEnd(16)} ${JSON.stringify(got)}${bad.length ? `  ← ${bad.join(", ")}` : ""}`);
+}
+console.log(fails ? `\n${fails} caso(s) fallan.` : "\nTodos bien.");
