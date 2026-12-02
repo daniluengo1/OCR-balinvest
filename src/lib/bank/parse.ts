@@ -34,15 +34,22 @@ const norm = (s: unknown) =>
 
 function headerRole(raw: unknown): Role | null {
   const h = norm(raw).replace(/[:.]$/, '');
-  if (!h || h.length > 40) return null;
+  if (!h || h.length > 65) return null;
   if (/valor|valeur|value/.test(h)) return 'valueDate';
-  if (/^(data|fecha|date|datum|f\.)\b/.test(h) || /booking date|buchungstag/.test(h)) return 'date';
-  if (/saldo|balance|solde/.test(h)) return 'balance';
-  if (/^(moneda|divisa|currency|devise|waehrung)$/.test(h)) return 'currency';
+  if (
+    /^(data|fecha|date|datum)\b/.test(h) ||
+    /^f\.\s*(?:op|oper|contab|mov|emision|fecha)?/.test(h) ||
+    /^f\s+(?:op|oper|contab|mov)\b/.test(h) ||
+    /\b(?:fecha|data)\b/.test(h) ||
+    /booking date|buchungstag/.test(h)
+  ) return 'date';
+  if (/saldo|balance|solde|\bdisponible\b/.test(h)) return 'balance';
+  if (/^(moneda|divisa|currency|devise|waehrung)\b/.test(h)) return 'currency';
+  if (/(debit|debe|carrec|cargo|salida).*(credit|haber|abonament|abono|entrada|ingreso)|(credit|haber|abonament|abono|entrada|ingreso).*(debit|debe|carrec|cargo|salida)/.test(h)) return 'amount';
   if (/^(debit|debe|carrec|cargo|cargos|sortida|salida|debito)s?\b/.test(h)) return 'debit';
   if (/^(credit|haber|abonament|abono|abonos|entrada|ingres|ingreso|credito)s?\b/.test(h)) return 'credit';
-  if (/^(import|importe|amount|montant|betrag|quantitat|cantidad)\b/.test(h)) return 'amount';
-  if (/concept|detall|detalle|descrip|operacio|transacci|libelle|observ|beneficiar|ordenant|remitent|verwendungszweck|^text|^referenc/.test(h)) return 'desc';
+  if (/\b(import|importe|amount|montant|betrag|quantitat|cantidad)\b|^imp\./.test(h)) return 'amount';
+  if (/concept|detall|detalle|descrip|operacio|transacci|libelle|observ|beneficiar|ordenant|remitent|verwendungszweck|movimient|moviment|mas datos|comentari|^text|^referenc/.test(h)) return 'desc';
   if (/^(compte|cuenta|account|iban|auftragskonto)\b/.test(h)) return 'account';
   return null;
 }
@@ -131,23 +138,91 @@ interface RawMovement {
 function rowsToMovements(rows: unknown[][]): { movements: RawMovement[]; iban?: string; currency?: string } {
   let headerIdx = -1;
   let roles: Array<Role | null> = [];
-  for (let r = 0; r < Math.min(rows.length, 40); r++) {
-    const rr = (rows[r] || []).map(headerRole);
+  const maxScan = Math.min(rows.length, 80);
+
+  const isHeaderMatch = (rr: Array<Role | null>) => {
     const has = (x: Role) => rr.includes(x);
-    if (has('date') && (has('amount') || (has('debit') && has('credit')))) {
+    return (has('date') || has('valueDate')) && (has('amount') || (has('debit') && has('credit')));
+  };
+
+  for (let r = 0; r < maxScan; r++) {
+    const rr = (rows[r] || []).map(headerRole);
+    if (isHeaderMatch(rr)) {
       headerIdx = r;
       roles = rr;
       break;
     }
   }
+
+  // Fallback 1: Cabecera dividida en 2 filas contiguas (p. ej. "Fecha" arriba y "Operación / Valor" abajo)
   if (headerIdx === -1) {
-    throw new Error('No se encuentra la fila de cabecera (fecha e importe) en el fichero.');
+    for (let r = 0; r < maxScan - 1; r++) {
+      const rowA = rows[r] || [];
+      const rowB = rows[r + 1] || [];
+      const len = Math.max(rowA.length, rowB.length);
+      const combined: Array<Role | null> = [];
+      for (let c = 0; c < len; c++) {
+        const a = String(rowA[c] ?? '').trim();
+        const b = String(rowB[c] ?? '').trim();
+        combined.push(headerRole(b) || headerRole(`${a} ${b}`.trim()) || headerRole(a));
+      }
+      if (isHeaderMatch(combined)) {
+        headerIdx = r + 1;
+        roles = combined;
+        break;
+      }
+    }
+  }
+
+  // Fallback 2: Detección heurística por contenido (cuando el banco usa nombres de columna atípicos o sin cabecera estándar)
+  if (headerIdx === -1) {
+    for (let r = 0; r < Math.min(rows.length, 80); r++) {
+      const row = rows[r] || [];
+      const dateCols: number[] = [];
+      const numCols: number[] = [];
+      const textCols: number[] = [];
+      for (let c = 0; c < row.length; c++) {
+        const val = row[c];
+        if (val == null || String(val).trim() === '') continue;
+        if (parseDate(val)) {
+          dateCols.push(c);
+        } else if (parseAmount(val) != null && !/^[A-Z]{2}\d{2}/i.test(String(val).trim())) {
+          numCols.push(c);
+        } else if (String(val).trim().length >= 3 && !/^[A-Z]{3}$/.test(String(val).trim())) {
+          textCols.push(c);
+        }
+      }
+      if (dateCols.length >= 1 && numCols.length >= 1) {
+        headerIdx = r - 1;
+        roles = new Array(row.length).fill(null);
+        roles[dateCols[0]] = 'date';
+        if (dateCols.length >= 2) roles[dateCols[1]] = 'valueDate';
+        roles[numCols[0]] = 'amount';
+        if (numCols.length >= 2) roles[numCols[numCols.length - 1]] = 'balance';
+        for (const tc of textCols) roles[tc] = 'desc';
+        break;
+      }
+    }
+  }
+
+  if (headerIdx === -1 && roles.length === 0) {
+    const sampleHeaders = rows
+      .slice(0, 10)
+      .map((r) => (r || []).map((c) => String(c ?? '').trim()).filter(Boolean).slice(0, 8).join(' | '))
+      .filter(Boolean)
+      .slice(0, 3)
+      .join(' // ');
+    throw new Error(
+      `No se encuentra la fila de cabecera (fecha e importe) en el fichero.${sampleHeaders ? ` Primeras filas detectadas: [${sampleHeaders}]` : ''}`
+    );
   }
 
   const idx = (x: Role) => roles.indexOf(x);
   const descCols = roles.map((x, i) => (x === 'desc' ? i : -1)).filter((i) => i >= 0);
-  const dateCol = idx('date');
-  const valueCol = idx('valueDate');
+  const rawDateCol = idx('date');
+  const rawValueCol = idx('valueDate');
+  const dateCol = rawDateCol >= 0 ? rawDateCol : rawValueCol;
+  const valueCol = rawDateCol >= 0 ? rawValueCol : -1;
   const amountCol = idx('amount');
   const debitCol = idx('debit');
   const creditCol = idx('credit');
@@ -273,6 +348,28 @@ function parseNorma43(text: string): { movements: RawMovement[]; iban?: string; 
   return { movements: movements.map((m) => ({ ...m, description: m.description || 'Moviment bancari' })) };
 }
 
+// Recalcula el rango real !ref de una hoja Excel cuando el generador bancario (p. ej. BBVA) escribe un <dimension> truncado
+function ensureFullSheetRange(ws: XLSX.WorkSheet) {
+  let minR = Infinity;
+  let maxR = -1;
+  let minC = Infinity;
+  let maxC = -1;
+  for (const key of Object.keys(ws)) {
+    if (key[0] === '!') continue;
+    const cell = XLSX.utils.decode_cell(key);
+    if (cell.r < minR) minR = cell.r;
+    if (cell.r > maxR) maxR = cell.r;
+    if (cell.c < minC) minC = cell.c;
+    if (cell.c > maxC) maxC = cell.c;
+  }
+  if (maxR >= 0 && maxC >= 0) {
+    ws['!ref'] = XLSX.utils.encode_range({
+      s: { r: minR, c: minC },
+      e: { r: maxR, c: maxC },
+    });
+  }
+}
+
 function parseOne(buf: Buffer, filename: string) {
   const lower = filename.toLowerCase();
   if (/\.(n43|c43|aeb|q43)$/.test(lower)) return parseNorma43(buf.toString('latin1'));
@@ -286,7 +383,9 @@ function parseOne(buf: Buffer, filename: string) {
   const wb = XLSX.read(buf, { type: 'buffer', raw: false, cellDates: false });
   let lastError: Error | null = null;
   for (const name of wb.SheetNames) {
-    const rows = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[name], { header: 1, defval: '', raw: true });
+    const ws = wb.Sheets[name];
+    ensureFullSheetRange(ws);
+    const rows = XLSX.utils.sheet_to_json<unknown[]>(ws, { header: 1, defval: '', raw: true });
     try {
       const res = rowsToMovements(rows);
       if (res.movements.length) return res;
