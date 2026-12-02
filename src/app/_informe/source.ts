@@ -47,9 +47,13 @@ export async function excelKeyFor(slot: string): Promise<string> {
   return `${await excelKeyPrefix()}${slot}`;
 }
 
-/** Prefijo de las claves de las empresas sin BC visibles (aquí todas: la app no separa clientes). */
+/**
+ * Prefijo de las claves de las empresas sin BC: «excel|<proyecto>~<empresa>». Los 6 proyectos de
+ * Vercel comparten la base de datos (MEMORIA_DATABASE_URL), así que cada uno ve solo las suyas.
+ */
 export async function excelKeyPrefix(): Promise<string> {
-  return "excel|";
+  const project = (process.env.VERCEL_PROJECT_PRODUCTION_URL || "local").replace(/\.vercel\.app$/, "").replace(/[^a-z0-9-]/gi, "");
+  return `excel|${project}~`;
 }
 
 /** Seguimiento: empresas de BC de la conexión activa y cómo leer el NRT de cada una. */

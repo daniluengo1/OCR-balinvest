@@ -1,6 +1,7 @@
 import { gunzipSync, gzipSync } from "node:zlib";
 import prisma from "@/lib/prisma";
 import { getBcContext, type BcContext } from "@/lib/bcClient";
+import { memoriaDb } from "@/lib/memoria/memoria-db";
 import type { AccountInfo, GlEntry } from "@/lib/memoria/ledger";
 
 /*
@@ -206,6 +207,23 @@ export async function getLedger(
   year: number,
   refresh = false,
 ): Promise<LedgerData> {
+  // Con MEMORIA_DATABASE_URL, caché común en PostgreSQL (si no, cada servidor de Vercel tendría la suya).
+  const db = memoriaDb();
+  if (db) {
+    await db.ready;
+    if (!refresh) {
+      const rows = (await db.sql`select data from ledger_cache where company_key = ${companyKey} and fiscal_year = ${year}`) as { data: string }[];
+      if (rows[0]) return unpack(rows[0].data);
+    }
+    const fresh = await fetchFromBc(ctx, year);
+    await db.sql`
+      insert into ledger_cache (company_key, fiscal_year, data, entries, fetched_at)
+      values (${companyKey}, ${year}, ${pack(fresh)}, ${fresh.entries.length}, ${fresh.fetchedAt})
+      on conflict (company_key, fiscal_year)
+      do update set data = excluded.data, entries = excluded.entries, fetched_at = excluded.fetched_at`;
+    return fresh;
+  }
+
   const mKey = `${companyKey}::${year}`;
   if (!refresh) {
     try {

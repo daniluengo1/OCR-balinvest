@@ -1,8 +1,13 @@
 import prisma from "@/lib/prisma";
+import { memoriaDb } from "./memoria-db";
 import { isSegField } from "./seguiment";
 import type { SavedValues } from "./types";
 
-/* Valores introducidos a mano en la memoria (tabla memoria_values). */
+/*
+ * Valores introducidos a mano en la memoria (tabla memoria_values).
+ * Con MEMORIA_DATABASE_URL (Vercel) se guardan en PostgreSQL (Neon), común a todos los servidores,
+ * y un error al guardar llega al editor. Sin ella (en local), Prisma/SQLite con copia en memoria.
+ */
 
 export const companyKey = (conn: {
   tenantId: string;
@@ -50,6 +55,15 @@ export async function loadTrackingRows(year: number): Promise<Map<string, SavedV
     if (!out.has(key)) out.set(key, {});
     out.get(key)![field] = value;
   };
+  const db = memoriaDb();
+  if (db) {
+    await db.ready;
+    const rows = (await db.sql`
+      select company_key, field_key, value from memoria_values
+      where fiscal_year = ${year} and (left(field_key, 6) = '__seg.' or field_key in ('n1.nom', 'n1.nrt'))`) as { company_key: string; field_key: string; value: unknown }[];
+    for (const r of rows) put(r.company_key, r.field_key, r.value);
+    return out;
+  }
   const wanted = (field: string) => isSegField(field) || field === "n1.nom" || field === "n1.nrt";
   for (const [k, v] of memFallback) {
     const [key, y, field] = k.split("::");
@@ -70,6 +84,12 @@ export async function loadTrackingRows(year: number): Promise<Map<string, SavedV
 
 /** Valores de una empresa incluidos los de seguimiento. */
 export async function loadAllValues(key: string, year: number): Promise<SavedValues> {
+  const db = memoriaDb();
+  if (db) {
+    await db.ready;
+    const rows = (await db.sql`select field_key, value from memoria_values where company_key = ${key} and fiscal_year = ${year}`) as { field_key: string; value: unknown }[];
+    return Object.fromEntries(rows.map((r) => [r.field_key, r.value]));
+  }
   const out: SavedValues = {};
   const prefix = `${key}::${year}::`;
   for (const [k, v] of memFallback) {
@@ -90,12 +110,22 @@ export async function loadAllValues(key: string, year: number): Promise<SavedVal
   return out;
 }
 
-export async function saveValue(
-  key: string,
-  year: number,
-  field: string,
-  value: unknown,
-): Promise<void> {
+export async function saveValue(key: string, year: number, field: string, value: unknown): Promise<void> {
+  const db = memoriaDb();
+  if (db) {
+    // Sin capturar el error: si no se puede guardar, el editor lo muestra en lugar de «guardado».
+    await db.ready;
+    if (value === null || value === undefined) {
+      await db.sql`delete from memoria_values where company_key = ${key} and fiscal_year = ${year} and field_key = ${field}`;
+      return;
+    }
+    await db.sql`
+      insert into memoria_values (company_key, fiscal_year, field_key, value, updated_at)
+      values (${key}, ${year}, ${field}, ${JSON.stringify(value)}::jsonb, now())
+      on conflict (company_key, fiscal_year, field_key)
+      do update set value = excluded.value, updated_at = now()`;
+    return;
+  }
   const mKey = `${key}::${year}::${field}`;
   if (value === null || value === undefined) {
     memFallback.delete(mKey);
@@ -114,23 +144,9 @@ export async function saveValue(
   try {
     await ensureTable();
     await prisma.memoriaValue.upsert({
-      where: {
-        companyKey_fiscalYear_fieldKey: {
-          companyKey: key,
-          fiscalYear: year,
-          fieldKey: field,
-        },
-      },
-      create: {
-        companyKey: key,
-        fiscalYear: year,
-        fieldKey: field,
-        value: serialized,
-      },
-      update: {
-        value: serialized,
-        updatedAt: new Date(),
-      },
+      where: { companyKey_fiscalYear_fieldKey: { companyKey: key, fiscalYear: year, fieldKey: field } },
+      create: { companyKey: key, fiscalYear: year, fieldKey: field, value: serialized },
+      update: { value: serialized, updatedAt: new Date() },
     });
   } catch (err) {
     console.warn("[memoria/store] saveValue fallback:", (err as Error).message);
@@ -138,25 +154,31 @@ export async function saveValue(
 }
 
 /** Guarda varios valores de golpe (p. ej. una importación de Excel). null = borrar. */
-export async function saveValues(
-  key: string,
-  year: number,
-  entries: [string, unknown][],
-): Promise<void> {
+export async function saveValues(key: string, year: number, entries: [string, unknown][]): Promise<void> {
   if (!entries.length) return;
+  const del = entries.filter(([, v]) => v === null || v === undefined).map(([k]) => k);
+  const put = entries.filter(([, v]) => v !== null && v !== undefined);
+  const db = memoriaDb();
+  if (db) {
+    await db.ready;
+    if (del.length) await db.sql`delete from memoria_values where company_key = ${key} and fiscal_year = ${year} and field_key = any(${del})`;
+    if (put.length)
+      await db.sql`
+        insert into memoria_values (company_key, fiscal_year, field_key, value, updated_at)
+        select ${key}, ${year}, k, v::jsonb, now() from unnest(${put.map(([k]) => k)}::text[], ${put.map(([, v]) => JSON.stringify(v))}::text[]) as t(k, v)
+        on conflict (company_key, fiscal_year, field_key)
+        do update set value = excluded.value, updated_at = now()`;
+    return;
+  }
   for (const [field, value] of entries) {
     const mKey = `${key}::${year}::${field}`;
     if (value === null || value === undefined) memFallback.delete(mKey);
     else memFallback.set(mKey, value);
   }
-  const del = entries.filter(([, v]) => v === null || v === undefined).map(([k]) => k);
-  const put = entries.filter(([, v]) => v !== null && v !== undefined);
   try {
     await ensureTable();
     await prisma.$transaction([
-      ...(del.length
-        ? [prisma.memoriaValue.deleteMany({ where: { companyKey: key, fiscalYear: year, fieldKey: { in: del } } })]
-        : []),
+      ...(del.length ? [prisma.memoriaValue.deleteMany({ where: { companyKey: key, fiscalYear: year, fieldKey: { in: del } } })] : []),
       ...put.map(([field, value]) =>
         prisma.memoriaValue.upsert({
           where: { companyKey_fiscalYear_fieldKey: { companyKey: key, fiscalYear: year, fieldKey: field } },
