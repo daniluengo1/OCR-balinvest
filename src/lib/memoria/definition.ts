@@ -254,8 +254,13 @@ function nota2(c: Ctx): Note {
           "Els comptes anuals adjunts es presenten d’acord amb els principis i normes comptables amb l’objectiu de mostrar la imatge fidel del patrimoni, de la situació financera, i dels resultats de les seves operacions corresponents a l’exercici econòmic.",
           "Las cuentas anuales adjuntas se presentan de acuerdo con los principios y normas contables con el objetivo de mostrar la imagen fiel del patrimonio, de la situación financiera y de los resultados de sus operaciones correspondientes al ejercicio económico.",
         ),
+        // Texto genérico de la plantilla Memòria.docx (editable).
         detail: {
           id: "n2.imatge.obs", label: OBS(c),
+          def: c.t(
+            "La societat ha formulat els presents comptes anuals abreujats seguint l’aplicació dels principis comptables obligatoris previstos a la Llei 30/2007, del 20 de desembre de la comptabilitat dels empresaris, modificada per la Llei 8/2010, del 22 d’abril i per la Llei 26/2011, del 29 de desembre, i per la Llei 37/2022 del 16 de desembre i pel Decret 479/2025 del 23 de desembre, pel qual s’aprova la modificació del Pla general de comptabilitat, i els indicats en la nota 4 dels presents comptes anuals.",
+            "La sociedad ha formulado las presentes cuentas anuales abreviadas siguiendo la aplicación de los principios contables obligatorios previstos en la Ley 30/2007, de 20 de diciembre, de la contabilidad de los empresarios, modificada por la Ley 8/2010, de 22 de abril, por la Ley 26/2011, de 29 de diciembre, y por la Ley 37/2022, de 16 de diciembre, y por el Decreto 479/2025, de 23 de diciembre, por el que se aprueba la modificación del Plan general de contabilidad, y los indicados en la nota 4 de las presentes cuentas anuales.",
+          ),
         },
       },
       { t: "yesno", id: "n2.funcionament", num: "2.1.2.", label: c.t("L’empresa és considerada com empresa en funcionament.", "La empresa es considerada como empresa en funcionamiento."), detail: { id: "n2.funcionament.obs", label: c.t("Hipòtesis alternatives sobre les que s’han elaborat els comptes:", "Hipótesis alternativas sobre las que se han elaborado las cuentas:") } },
