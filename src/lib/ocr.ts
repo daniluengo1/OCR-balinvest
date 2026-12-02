@@ -888,7 +888,21 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
     }
     const nw = nameWords(v.name);
     // Cada palabra debe ser una palabra exacta en el documento (buscamos en vendorSearchText y en text general)
-    const hit = nw.filter(w => w.length >= 3 && !STOP.has(w) && (words.has(w) || new RegExp(`\\b${w}\\b`, 'i').test(vendorSearchText) || new RegExp(`\\b${w}\\b`, 'i').test(text)));
+    let hit = nw.filter(w => w.length >= 3 && !STOP.has(w) && (words.has(w) || new RegExp(`\\b${w}\\b`, 'i').test(vendorSearchText) || new RegExp(`\\b${w}\\b`, 'i').test(text)));
+    // Un nombre que solo sale en líneas de banco («Banc: Crèdit Andorrà», IBAN…) es el banco del
+    // proveedor, no el proveedor.
+    const textLines = text.split(/\r?\n/).map(l => norm(l));
+    const BANK_LINE = /\b(?:banc|banco|bank|iban|swift|bic|entitat|entidad|compte|cuenta)\b/;
+    if (hit.length && hit.every(w => textLines.filter(l => new RegExp(`\\b${w}\\b`).test(l)).every(l => BANK_LINE.test(l)))) {
+      hit = [];
+      reasons.push('nombre solo en datos bancarios');
+    }
+    // Nombre del proveedor junto a un NRT de la factura («HEKKIO, SL - NRT L-706185-U»): aunque la
+    // ficha de BC no tenga NRT, es una señal fuerte de que es el emisor.
+    if (!vatHit && hit.length && hit.some(w => w.length >= 4 && new RegExp(`\\b${w}\\b[^\\n]{0,40}?(?:n\\.?r\\.?t|nif|cif)\\.?\\s*:?\\s*[a-z]?[ -]?\\d{6,8}`, 'i').test(norm(text)))) {
+      score += 2;
+      reasons.push('nombre junto al NRT de la factura');
+    }
     if (hit.length) {
       const full = norm(v.name.replace(/\([^)]*\)/g, ' ')).replace(/[^a-z0-9]+/g, ' ').trim();
       const hasFullName = full.split(' ').length > 1 && (new RegExp(`\\b${full.replace(/\s+/g, '\\s+')}\\b`, 'i').test(vendorSearchText) || new RegExp(`\\b${full.replace(/\s+/g, '\\s+')}\\b`, 'i').test(text));
@@ -3787,7 +3801,7 @@ export async function processPdf(
   // Solo auto-asignar vendor si el candidato tiene alta certeza (NIF/CIF, dominio web, regla aprendida o nombre completo)
   const best = candidates[0];
   const hasStrongMatch = Boolean(best && (
-    best.reasons.some(r => r.startsWith('NIF/CIF') || r.startsWith('NRT') || r.startsWith('reconocido por') || r.startsWith('dominio web')) ||
+    best.reasons.some(r => r.startsWith('NIF/CIF') || r.startsWith('NRT') || r.startsWith('reconocido por') || r.startsWith('dominio web') || r === 'nombre junto al NRT de la factura') ||
     (best.score >= 3.5 && best.reasons.some(r => r.startsWith('nombre completo')))
   ));
   const vendor = vendorNo ? await vendorByNumber(ctx, vendorNo) : (hasStrongMatch ? best : null);

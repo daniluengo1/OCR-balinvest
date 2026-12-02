@@ -7,11 +7,11 @@
 import fs from "node:fs";
 const { pdfText, guessHeader, totals } = await import("../src/lib/ocr");
 const CASES = [
-  { f: "1.pdf", who: "PROTECVALL", no: "C 475727", date: "2026-11-30", net: 54.82, vat: 2.47, total: 57.29 },
-  { f: "2.pdf", who: "DISAND", no: "322.266", date: "2026-11-15", net: 110.54, vat: 1.11, total: 111.65 },
-  { f: "3.pdf", who: "TERMAL", no: "20260439", date: "2026-11-30", net: 97, vat: 4.37, total: 101.37 },
-  { f: "4.pdf", who: "PINTURES MILLAS", no: "FR-3529", date: "2026-11-30", net: 2.14, vat: 0.1, total: 2.24 },
-  { f: "5.pdf", who: "HEKKIO", no: "HK-0123-26", date: "2026-11-23", net: 216.59, vat: 9.41, total: 226, lines: 2 },
+  { f: "1.pdf", vendor: "PROTECVALL", who: "PROTECVALL", no: "C 475727", date: "2026-11-30", net: 54.82, vat: 2.47, total: 57.29 },
+  { f: "2.pdf", vendor: "DISAND, SA", who: "DISAND", no: "322.266", date: "2026-11-15", net: 110.54, vat: 1.11, total: 111.65 },
+  { f: "3.pdf", vendor: "TERMAL INSTAL·LACIONS", who: "TERMAL", no: "20260439", date: "2026-11-30", net: 97, vat: 4.37, total: 101.37 },
+  { f: "4.pdf", vendor: "PINTURES MILLAS", who: "PINTURES MILLAS", no: "FR-3529", date: "2026-11-30", net: 2.14, vat: 0.1, total: 2.24 },
+  { f: "5.pdf", vendor: "HEKKIO", who: "HEKKIO", no: "HK-0123-26", date: "2026-11-23", net: 216.59, vat: 9.41, total: 226, lines: 2 },
 ];
 let fails = 0;
 for (const c of CASES) {
@@ -38,7 +38,7 @@ if (process.argv.includes("--bc")) {
     const ctx = await getBcContext(COMPANIES[c.f]);
     const r = (await processPdf(ctx, c.f, new Uint8Array(fs.readFileSync(`${process.argv[2]}/${c.f}`)))) as { vendor?: { number: string; name: string }; suggestion?: { invoiceNo?: string; invoiceDate?: string; net?: number; vat?: number; total?: number; lines?: { number?: string; unitCost?: number; taxCode?: string; vatAmount?: number }[] } };
     const s = r.suggestion ?? {};
-    const ok = s.invoiceNo === c.no && s.invoiceDate === c.date && Math.abs((s.total ?? 0) - c.total) < 0.005;
+    const ok = r.vendor?.name === c.vendor && s.invoiceNo === c.no && s.invoiceDate === c.date && Math.abs((s.total ?? 0) - c.total) < 0.005;
     if (!ok) fails++;
     console.log(`${ok ? "OK   " : "FALLA"} [BC] ${c.who.padEnd(16)} proveedor ${r.vendor ? r.vendor.name : "—"} · ${s.invoiceNo} · ${s.invoiceDate} · ${s.net} + ${s.vat} = ${s.total} · líneas ${(s.lines ?? []).map((l) => `${l.unitCost} ${l.taxCode}`).join(" | ")}`);
   }
