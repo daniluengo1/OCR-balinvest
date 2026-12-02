@@ -5,11 +5,13 @@ import {
   AlertTriangle,
   BookCheck,
   Brain,
+  CheckCheck,
   CheckCircle2,
   FileSpreadsheet,
   Landmark,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Send,
   Upload,
   XCircle,
@@ -21,7 +23,7 @@ import type { AnalyzedMovement, Suggestion } from '@/lib/bank/engine';
 import OcrFeedbackButton from '@/components/OcrFeedbackButton';
 
 type BankAccount = { number: string; name: string; iban: string; currencyCode: string; entries?: number; lastDate?: string };
-type Journal = { id: string; code: string; name: string; balAccountType?: string; balAccountNumber?: string };
+type Journal = { id: string; code: string; name: string; kind?: 'general' | 'payment'; templateName?: string; balAccountType?: string; balAccountNumber?: string };
 
 type Analysis = {
   company: string;
@@ -31,7 +33,7 @@ type Analysis = {
   files: Array<{ name: string; rows: number; error?: string }>;
   duplicatesRemoved: number;
   warnings: string[];
-  counts: { total: number; registrado: number; en_diario: number; pendiente: number };
+  counts: { total: number; registrado: number; en_diario: number; pendiente: number; cerrado?: number };
   learning: {
     historyCount: number;
     withCounter: number;
@@ -59,7 +61,7 @@ type Draft = {
   description: string;
   documentNo: string;
   appliesTo?: { documentType: string; documentNo: string };
-  sent?: { lineNumber?: number; warning?: string };
+  sent?: { lineNumber?: number; documentType?: string; appliedDocType?: string; appliedDocNo?: string; warning?: string };
   error?: string;
 };
 
@@ -71,7 +73,7 @@ function exactDoc(docs: OpenDocLite[], type: string, no: string, amount: number)
   return same.length === 1 ? same[0] : undefined;
 }
 
-type Filter = 'pendiente' | 'registrado' | 'en_diario' | 'todos';
+type Filter = 'pendiente' | 'registrado' | 'en_diario' | 'cerrado' | 'todos';
 
 const eur = (n: number) => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fdate = (d?: string) => (d ? d.split('-').reverse().join('/') : '');
@@ -132,17 +134,23 @@ export default function ExtractosPage() {
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [filter, setFilter] = useState<Filter>('pendiente');
   const [sending, setSending] = useState(false);
+  const [closing, setClosing] = useState(false);
   const [sendMsg, setSendMsg] = useState('');
   const [dragOver, setDragOver] = useState(false);
 
   const noBc = !selectedCompany || selectedCompany === SIN_BC;
+  const selectedJournal = useMemo(() => journals.find((j) => j.id === journalId), [journals, journalId]);
+  const generalJournals = useMemo(() => journals.filter((j) => j.kind !== 'payment'), [journals]);
+  const paymentJournals = useMemo(() => journals.filter((j) => j.kind === 'payment'), [journals]);
 
-  // Sección (batch) del banco elegido: la que tiene ese banco de contrapartida o se llama como él
+  // Sección (batch) del banco elegido: prioriza la del diario general con ese banco (o la del diario de pagos si no hay)
   const bankBatch = useMemo(
     () =>
-      journals.find((j) => j.balAccountType === 'Bank Account' && j.balAccountNumber === bankNo) ||
-      journals.find((j) => j.code.toUpperCase() === bankNo.toUpperCase()),
-    [journals, bankNo]
+      generalJournals.find((j) => j.balAccountType === 'Bank Account' && j.balAccountNumber === bankNo) ||
+      generalJournals.find((j) => j.code.toUpperCase() === bankNo.toUpperCase()) ||
+      paymentJournals.find((j) => j.balAccountType === 'Bank Account' && j.balAccountNumber === bankNo) ||
+      paymentJournals.find((j) => j.code.toUpperCase() === bankNo.toUpperCase()),
+    [generalJournals, paymentJournals, bankNo]
   );
   useEffect(() => {
     if (bankBatch) setJournalId(bankBatch.id);
@@ -210,6 +218,9 @@ export default function ExtractosPage() {
       fd.append('company', selectedCompany);
       fd.append('bankNo', bankNo);
       fd.append('journalId', journalId);
+      if (selectedJournal?.kind) fd.append('journalKind', selectedJournal.kind);
+      if (selectedJournal?.templateName) fd.append('journalTemplateName', selectedJournal.templateName);
+      if (selectedJournal?.code) fd.append('journalBatchCode', selectedJournal.code);
       if (learnFrom) fd.append('learnFrom', learnFrom);
       if (refresh) fd.append('refresh', 'true');
       for (const f of list) fd.append('files', f);
@@ -317,7 +328,8 @@ export default function ExtractosPage() {
   const send = async () => {
     if (!data || !toSend.length || missing.length) return;
     const journal = journals.find((j) => j.id === journalId);
-    if (!confirm(`Se crearán ${toSend.length} línea(s) en el diario ${journal?.code || ''} de ${data.company}, sin registrar. ¿Continuar?`)) return;
+    const journalLabel = journal?.kind === 'payment' ? `Diario de pagos (${journal.code})` : `diario ${journal?.code || ''}`;
+    if (!confirm(`Se crearán ${toSend.length} línea(s) en el ${journalLabel} de ${data.company}, sin registrar. ¿Continuar?`)) return;
     setSending(true);
     setSendMsg('');
     try {
@@ -337,28 +349,123 @@ export default function ExtractosPage() {
       const res = await fetch('/api/bank/send', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ company: selectedCompany, bankNo, journalId, lines }),
+        body: JSON.stringify({
+          company: selectedCompany,
+          bankNo,
+          journalId,
+          journalMeta: journal ? { kind: journal.kind, templateName: journal.templateName, batchCode: journal.code } : undefined,
+          lines,
+        }),
       });
       const j = await res.json();
       if (!res.ok || j.error) throw new Error(j.error || 'Error enviando');
       setDrafts((prev) => {
         const next = { ...prev };
-        for (const r of j.results as Array<{ movementId: string; ok: boolean; lineNumber?: number; error?: string; warning?: string }>) {
+        for (const r of j.results as Array<{
+          movementId: string;
+          ok: boolean;
+          lineNumber?: number;
+          documentType?: string;
+          appliedDocType?: string;
+          appliedDocNo?: string;
+          error?: string;
+          warning?: string;
+        }>) {
           next[r.movementId] = r.ok
-            ? { ...next[r.movementId], sent: { lineNumber: r.lineNumber, warning: r.warning }, error: undefined, selected: false }
+            ? {
+                ...next[r.movementId],
+                sent: {
+                  lineNumber: r.lineNumber,
+                  documentType: r.documentType,
+                  appliedDocType: r.appliedDocType,
+                  appliedDocNo: r.appliedDocNo,
+                  warning: r.warning,
+                },
+                error: undefined,
+                selected: false,
+              }
             : { ...next[r.movementId], error: r.error };
         }
         return next;
       });
+      const warnCount = (j.results as Array<{ warning?: string }>).filter((r) => r.warning).length;
       setSendMsg(
         j.failed
           ? `${j.ok} línea(s) creadas y ${j.failed} con error (revisa las marcadas en rojo).`
-          : `${j.ok} línea(s) creadas en el diario ${journal?.code || ''}. Revísalas y regístralas en Business Central.`
+          : warnCount
+            ? `${j.ok} línea(s) creadas en el ${journalLabel}, pero ${warnCount} tienen aviso de liquidación (revisa las marcas en ámbar).`
+            : `${j.ok} línea(s) creadas en el ${journalLabel}. Revísalas y regístralas en Business Central.`
       );
     } catch (e: any) {
       setSendMsg(e.message);
     } finally {
       setSending(false);
+    }
+  };
+
+  // Marca una o varias líneas como cuadradas/cerradas (salen de «Por registrar» sin enviarse a BC) o las reabre
+  const closeMovements = async (list: AnalyzedMovement[], action: 'close' | 'reopen') => {
+    if (!data || !list.length || closing) return;
+    setClosing(true);
+    setSendMsg('');
+    try {
+      const res = await fetch('/api/bank/close', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          company: selectedCompany,
+          bankNo,
+          action,
+          movements: list.map((m) => ({ id: m.id, date: m.date, amount: m.amount, description: m.description })),
+        }),
+      });
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error || 'No se pudo actualizar el estado de la línea');
+      const ids = new Set(list.map((m) => m.id));
+      const closedAt = j.closedAt || new Date().toISOString();
+      setData((prev) => {
+        if (!prev) return prev;
+        const movements = prev.movements.map((m) => {
+          if (!ids.has(m.id)) return m;
+          if (action === 'close') {
+            return { ...m, status: 'cerrado' as const, closed: { closedAt, note: 'Cuadrada manualmente' } };
+          }
+          const { closed: _c, ...rest } = m;
+          return { ...rest, status: 'pendiente' as const };
+        });
+        const count = (s: string) => movements.filter((m) => m.status === s).length;
+        return {
+          ...prev,
+          movements,
+          counts: {
+            total: movements.length,
+            registrado: count('registrado'),
+            en_diario: count('en_diario'),
+            pendiente: count('pendiente'),
+            cerrado: count('cerrado'),
+          },
+        };
+      });
+      setDrafts((prev) => {
+        const next = { ...prev };
+        for (const m of list) {
+          if (action === 'close') {
+            if (next[m.id]) next[m.id] = { ...next[m.id], selected: false };
+          } else if (!next[m.id]) {
+            next[m.id] = draftFrom(m, bankNo, data.options);
+          }
+        }
+        return next;
+      });
+      setSendMsg(
+        action === 'close'
+          ? `${list.length} línea(s) marcada(s) como cuadradas y retiradas de pendientes. Puedes verlas o reabrirlas en «Cerradas».`
+          : `${list.length} línea(s) devuelta(s) a pendientes.`
+      );
+    } catch (e: any) {
+      setError(e.message || 'No se pudo actualizar el estado de la línea');
+    } finally {
+      setClosing(false);
     }
   };
 
@@ -400,15 +507,36 @@ export default function ExtractosPage() {
               </select>
             </label>
             {journals.length > 0 && (
-              <label className="text-xs text-gray-600 flex items-center gap-2" title="Sección (batch) del General Journal donde se crean las líneas">
+              <label className="text-xs text-gray-600 flex items-center gap-2" title="Sección (batch) del Diario general o Diario de pagos donde se crean las líneas">
                 Sección (batch)
-                <select value={journalId} onChange={(e) => setJournalId(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1 text-xs bg-white max-w-[260px]">
-                  {journals.map((j) => (
-                    <option key={j.id} value={j.id}>
-                      {j.code} · {j.name}
-                      {j.balAccountNumber ? ` · Bal. ${j.balAccountNumber}` : ''}
-                    </option>
-                  ))}
+                <select value={journalId} onChange={(e) => setJournalId(e.target.value)} className="border border-gray-300 rounded-md px-2 py-1 text-xs bg-white max-w-[290px]">
+                  {paymentJournals.length > 0 ? (
+                    <>
+                      <optgroup label="Diario general">
+                        {generalJournals.map((j) => (
+                          <option key={j.id} value={j.id}>
+                            {j.code} · {j.name}
+                            {j.balAccountNumber ? ` · Bal. ${j.balAccountNumber}` : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                      <optgroup label="Diario de pagos">
+                        {paymentJournals.map((j) => (
+                          <option key={j.id} value={j.id}>
+                            {j.code} · {j.name}
+                            {j.balAccountNumber ? ` · Bal. ${j.balAccountNumber}` : ''}
+                          </option>
+                        ))}
+                      </optgroup>
+                    </>
+                  ) : (
+                    journals.map((j) => (
+                      <option key={j.id} value={j.id}>
+                        {j.code} · {j.name}
+                        {j.balAccountNumber ? ` · Bal. ${j.balAccountNumber}` : ''}
+                      </option>
+                    ))
+                  )}
                 </select>
               </label>
             )}
@@ -538,7 +666,12 @@ export default function ExtractosPage() {
         <>
           <section className="grid gap-3 grid-cols-2 md:grid-cols-4">
             <Tile label="Movimientos en el extracto" value={data.counts.total} sub={`${fdate(data.period.from)} – ${fdate(data.period.to)}`} />
-            <Tile label="Ya registrados en BC" value={data.counts.registrado} tone="emerald" sub="se ignoran" />
+            <Tile
+              label="Ya registrados en BC"
+              value={data.counts.registrado}
+              tone="emerald"
+              sub={(data.counts.cerrado || 0) > 0 ? `se ignoran · +${data.counts.cerrado} cerradas` : 'se ignoran'}
+            />
             <Tile label="Ya en el diario" value={data.counts.en_diario} tone="sky" sub="pendientes de registrar en BC" />
             <Tile
               label="Por registrar"
@@ -588,6 +721,7 @@ export default function ExtractosPage() {
                   ['pendiente', `Por registrar (${data.counts.pendiente})`],
                   ['registrado', `Ya en BC (${data.counts.registrado})`],
                   ['en_diario', `En el diario (${data.counts.en_diario})`],
+                  ...((data.counts.cerrado || 0) > 0 || filter === 'cerrado' ? ([['cerrado', `Cerradas (${data.counts.cerrado || 0})`]] as Array<[Filter, string]>) : []),
                   ['todos', `Todos (${data.counts.total})`],
                 ] as Array<[Filter, string]>
               ).map(([k, label]) => (
@@ -602,16 +736,28 @@ export default function ExtractosPage() {
                   {label}
                 </button>
               ))}
-              <div className="ml-auto flex items-center gap-3">
+              <div className="ml-auto flex items-center gap-2 flex-wrap">
                 {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida o nº de documento</span>}
+                {toSend.length > 0 && (
+                  <button
+                    type="button"
+                    disabled={closing || sending}
+                    onClick={() => closeMovements(toSend, 'close')}
+                    title="Marcar las líneas seleccionadas como cuadradas/cerradas y sacarlas de pendientes sin enviarlas a BC"
+                    className="inline-flex items-center gap-1.5 border border-gray-300 bg-white hover:bg-gray-50 disabled:opacity-50 text-gray-700 text-xs font-semibold px-3 py-2 rounded-lg"
+                  >
+                    {closing ? <Loader2 size={14} className="animate-spin" /> : <CheckCheck size={14} />}
+                    Cerrar seleccionadas ({toSend.length})
+                  </button>
+                )}
                 <button
                   type="button"
-                  disabled={!toSend.length || missing.length > 0 || sending || !journalId}
+                  disabled={!toSend.length || missing.length > 0 || sending || closing || !journalId}
                   onClick={send}
                   className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white text-sm font-semibold px-4 py-2 rounded-lg"
                 >
                   {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-                  Enviar {toSend.length || ''} al General Journal
+                  Enviar {toSend.length || ''} al {selectedJournal?.kind === 'payment' ? 'Diario de pagos' : 'Diario general'}
                 </button>
               </div>
             </div>
@@ -648,7 +794,18 @@ export default function ExtractosPage() {
                 </thead>
                 <tbody className="divide-y divide-gray-100">
                   {shown.map((m) => (
-                    <Row key={m.id} m={m} draft={drafts[m.id]} options={data.options} openDocs={data.openDocs || []} onPatch={(p) => patch(m.id, p)} feedback={feedbackButton(m)} />
+                    <Row
+                      key={m.id}
+                      m={m}
+                      draft={drafts[m.id]}
+                      options={data.options}
+                      openDocs={data.openDocs || []}
+                      onPatch={(p) => patch(m.id, p)}
+                      onClose={() => closeMovements([m], 'close')}
+                      onReopen={() => closeMovements([m], 'reopen')}
+                      closing={closing}
+                      feedback={feedbackButton(m)}
+                    />
                   ))}
                   {shown.length === 0 && (
                     <tr>
@@ -696,7 +853,27 @@ function Tile({ label, value, sub, tone }: { label: string; value: number; sub?:
   );
 }
 
-function Row({ m, draft, options, openDocs, onPatch, feedback }: { m: AnalyzedMovement; draft?: Draft; options: PickerOptions; openDocs: OpenDocLite[]; onPatch: (p: Partial<Draft>) => void; feedback?: React.ReactNode }) {
+function Row({
+  m,
+  draft,
+  options,
+  openDocs,
+  onPatch,
+  onClose,
+  onReopen,
+  closing,
+  feedback,
+}: {
+  m: AnalyzedMovement;
+  draft?: Draft;
+  options: PickerOptions;
+  openDocs: OpenDocLite[];
+  onPatch: (p: Partial<Draft>) => void;
+  onClose: () => void;
+  onReopen: () => void;
+  closing?: boolean;
+  feedback?: React.ReactNode;
+}) {
   const amount = (
     <td className={`px-2 py-2 text-right font-mono whitespace-nowrap align-top ${m.amount < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{eur(m.amount)}</td>
   );
@@ -711,6 +888,41 @@ function Row({ m, draft, options, openDocs, onPatch, feedback }: { m: AnalyzedMo
       <div className="text-xs text-gray-800 break-words">{m.description}</div>
     </td>
   );
+
+  if (m.status === 'cerrado') {
+    return (
+      <tr className="bg-slate-50/70">
+        <td className="px-3 py-2 align-top">
+          <CheckCheck size={15} className="text-slate-500" />
+        </td>
+        {dateCell}
+        {text}
+        {amount}
+        <td className="px-2 py-2 align-top text-xs text-gray-600" colSpan={2}>
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <span className="inline-block text-[10px] font-semibold px-1.5 py-0.5 rounded border mr-1.5 bg-slate-100 text-slate-700 border-slate-300">
+                Cerrada / cuadrada
+              </span>
+              <span className="text-gray-500">
+                {m.closed?.note || 'Cuadrada manualmente'}
+                {m.closed?.closedAt ? ` · ${fdate(m.closed.closedAt.slice(0, 10))}` : ''}
+              </span>
+            </div>
+            <button
+              type="button"
+              disabled={closing}
+              onClick={onReopen}
+              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded border border-gray-300 bg-white hover:bg-indigo-50 hover:border-indigo-300 text-gray-700 disabled:opacity-50"
+            >
+              <RotateCcw size={12} /> Devolver a pendientes
+            </button>
+          </div>
+          {feedback && <div className="mt-1.5">{feedback}</div>}
+        </td>
+      </tr>
+    );
+  }
 
   if (m.status !== 'pendiente') {
     const inBc = m.status === 'registrado';
@@ -767,9 +979,22 @@ function Row({ m, draft, options, openDocs, onPatch, feedback }: { m: AnalyzedMo
       {amount}
       <td className="px-2 py-2 align-top">
         {draft.sent ? (
-          <div className="text-xs text-emerald-800">
-            Enviado al diario{draft.sent.lineNumber ? ` (línea ${draft.sent.lineNumber})` : ''} · {TYPE_LABEL[draft.type]} {draft.no}
-            {draft.sent.warning && <div className="text-amber-700 mt-0.5">{draft.sent.warning}</div>}
+          <div className="text-xs text-emerald-800 space-y-1">
+            <div>
+              Enviado al diario{draft.sent.lineNumber ? ` (línea ${draft.sent.lineNumber})` : ''} · {TYPE_LABEL[draft.type]} {draft.no}
+              {draft.sent.documentType && <span className="ml-1.5 text-[11px] text-emerald-700">({DOC_LABEL(draft.sent.documentType)})</span>}
+            </div>
+            {draft.sent.appliedDocNo && (
+              <div className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                ✓ Liq. por nº documento: <span className="font-mono">{draft.sent.appliedDocNo}</span>
+              </div>
+            )}
+            {draft.sent.warning && (
+              <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 flex items-start gap-1.5">
+                <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+                <span>{draft.sent.warning}</span>
+              </div>
+            )}
           </div>
         ) : (
           <div className="space-y-1">
@@ -843,7 +1068,20 @@ function Row({ m, draft, options, openDocs, onPatch, feedback }: { m: AnalyzedMo
             />
           </div>
         )}
-        {feedback && <div className={draft.sent ? '' : 'mt-1.5'}>{feedback}</div>}
+        <div className={`flex items-center gap-1.5 flex-wrap ${draft.sent ? '' : 'mt-1.5'}`}>
+          {!draft.sent && (
+            <button
+              type="button"
+              disabled={closing}
+              onClick={onClose}
+              title="Marcar esta línea como cuadrada/cerrada y sacarla de pendientes (no se envía a BC)"
+              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-700 disabled:opacity-50"
+            >
+              <CheckCheck size={12} /> Cuadrada
+            </button>
+          )}
+          {feedback}
+        </div>
       </td>
     </tr>
   );

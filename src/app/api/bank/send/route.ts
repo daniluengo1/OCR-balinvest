@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBcContext } from '@/lib/bcClient';
 import { readSetting, writeSetting } from '@/lib/cache';
 import { logAction } from '@/lib/logger';
-import { createJournalLine, type JournalLineToCreate } from '@/lib/bank/bc';
+import { createJournalLine, type JournalLineToCreate, type JournalMeta } from '@/lib/bank/bc';
 import { learnRules, type LearnedRule } from '@/lib/bank/engine';
 
 export const runtime = 'nodejs';
@@ -11,10 +11,16 @@ export const maxDuration = 120;
 
 type Line = JournalLineToCreate & { movementId: string; bankText: string };
 
-// Crea en el General Journal las líneas elegidas (sin registrarlas) y aprende de lo elegido
+// Crea en el diario (General Journal o Diario de pagos) las líneas elegidas (sin registrarlas) y aprende de lo elegido
 export async function POST(req: NextRequest) {
   try {
-    const { company, bankNo, journalId, lines } = (await req.json()) as { company?: string; bankNo: string; journalId: string; lines: Line[] };
+    const { company, bankNo, journalId, journalMeta, lines } = (await req.json()) as {
+      company?: string;
+      bankNo: string;
+      journalId: string;
+      journalMeta?: JournalMeta;
+      lines: Line[];
+    };
     if (!bankNo || !journalId) return NextResponse.json({ error: 'Falta la cuenta bancaria o el diario.' }, { status: 400 });
     if (!Array.isArray(lines) || !lines.length) return NextResponse.json({ error: 'No hay líneas para enviar.' }, { status: 400 });
     for (const l of lines) {
@@ -23,11 +29,28 @@ export async function POST(req: NextRequest) {
     }
 
     const ctx = await getBcContext(company);
-    const results: Array<{ movementId: string; ok: boolean; lineNumber?: number; error?: string; warning?: string }> = [];
+    const results: Array<{
+      movementId: string;
+      ok: boolean;
+      lineNumber?: number;
+      documentType?: string;
+      appliedDocType?: string;
+      appliedDocNo?: string;
+      error?: string;
+      warning?: string;
+    }> = [];
     for (const l of lines) {
       try {
-        const r = await createJournalLine(ctx, journalId, bankNo, l);
-        results.push({ movementId: l.movementId, ok: true, lineNumber: r.lineNumber, warning: r.appliedWarning });
+        const r = await createJournalLine(ctx, journalId, bankNo, l, journalMeta);
+        results.push({
+          movementId: l.movementId,
+          ok: true,
+          lineNumber: r.lineNumber,
+          documentType: r.documentType,
+          appliedDocType: r.appliedDocType,
+          appliedDocNo: r.appliedDocNo,
+          warning: r.appliedWarning,
+        });
       } catch (e: any) {
         results.push({ movementId: l.movementId, ok: false, error: e?.message || String(e) });
       }
@@ -44,13 +67,14 @@ export async function POST(req: NextRequest) {
           sent.map((l) => ({ bankNo, text: l.bankText, amount: l.bankAmount, counter: { type: l.counter.type, no: l.counter.no }, description: l.description, confirmed: true, date: l.date }))
         )
       );
-      await logAction('Extractos bancarios', `${sent.length} línea(s) del banco ${bankNo} enviadas al General Journal`, ctx.companyName);
+      const journalLabel = journalMeta?.kind === 'payment' ? 'Diario de pagos' : 'General Journal';
+      await logAction('Extractos bancarios', `${sent.length} línea(s) del banco ${bankNo} enviadas al ${journalLabel}`, ctx.companyName);
     }
 
     const ok = results.filter((r) => r.ok).length;
     return NextResponse.json({ ok, failed: results.length - ok, results });
   } catch (e: any) {
     console.error('[bank/send]', e);
-    return NextResponse.json({ error: e?.message || 'Error enviando al General Journal' }, { status: 500 });
+    return NextResponse.json({ error: e?.message || 'Error enviando al diario' }, { status: 500 });
   }
 }

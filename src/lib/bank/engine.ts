@@ -159,10 +159,23 @@ export interface Suggestion {
   appliesTo?: { documentType: string; documentNo: string };
 }
 
-export type MovementStatus = 'registrado' | 'en_diario' | 'pendiente';
+export type MovementStatus = 'registrado' | 'en_diario' | 'pendiente' | 'cerrado';
+
+export interface ClosedMovement {
+  id: string;
+  date: string;
+  amount: number;
+  description: string;
+  closedAt: string;
+  note?: string;
+}
 
 export interface AnalyzedMovement extends StatementMovement {
   status: MovementStatus;
+  closed?: {
+    closedAt: string;
+    note?: string;
+  };
   match?: {
     entryNo?: number;
     entryNos?: number[]; // si en BC está repartido en varios movimientos (o varios del banco en uno)

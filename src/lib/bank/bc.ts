@@ -16,6 +16,8 @@ export interface JournalInfo {
   id: string;
   code: string;
   name: string;
+  kind?: 'general' | 'payment';
+  templateName?: string;
   // Contrapartida por defecto de la sección (Bal. Account): la sección «del banco» tiene el banco
   balAccountType?: string;
   balAccountNumber?: string;
@@ -77,24 +79,51 @@ export async function withBankUsage(ctx: BcContext, banks: BankAccountInfo[]): P
   return [...banks].sort((a, b) => Number((b.entries ?? 1) > 0) - Number((a.entries ?? 1) > 0) || a.number.localeCompare(b.number));
 }
 
-// Secciones (batches) del diario general. La API v2 no trae su contrapartida; la página de
-// workflow de BC sí (mismo id), así se sabe cuál es la sección de cada banco.
+// Secciones (batches) del diario general y del diario de pagos. La API v2 no trae la contrapartida
+// de los diarios generales; la página de workflow de BC sí (mismo id), así se sabe cuál es la sección de cada banco.
 export async function getJournals(ctx: BcContext): Promise<JournalInfo[]> {
-  const [rows, wf] = await Promise.all([
+  const [rows, payRows, wf] = await Promise.all([
     bcFetchAll(`${ctx.apiBase}/journals`, ctx.token),
-    tryFetch(odataUrl(`${ctx.odataCompanyBase}/workflowGenJournalBatches`, { $select: 'id,balAccountType,balAccountNumber' }), ctx.token),
+    tryFetch(`${ctx.apiBase}/vendorPaymentJournals`, ctx.token),
+    tryFetch(`${ctx.odataCompanyBase}/workflowGenJournalBatches`, ctx.token),
   ]);
   const bal = new Map<string, any>((wf || []).map((b: any) => [String(b.id).toLowerCase(), b]));
-  return rows.map((j: any) => {
-    const b = bal.get(String(j.id).toLowerCase());
-    return {
+  const out: JournalInfo[] = [];
+  const seen = new Set<string>();
+
+  for (const j of rows) {
+    const idKey = String(j.id).toLowerCase();
+    seen.add(idKey);
+    const b = bal.get(idKey);
+    out.push({
       id: j.id,
       code: j.code,
       name: j.displayName || j.code,
+      kind: 'general',
+      templateName: b?.journalTemplateName || undefined,
       balAccountType: b?.balAccountNumber ? enumName(b.balAccountType) : undefined,
       balAccountNumber: b?.balAccountNumber || undefined,
-    };
-  });
+    });
+  }
+
+  for (const j of payRows || []) {
+    const idKey = String(j.id).toLowerCase();
+    if (seen.has(idKey)) continue;
+    seen.add(idKey);
+    const b = bal.get(idKey);
+    const balNo = b?.balAccountNumber || j.balancingAccountNumber || undefined;
+    out.push({
+      id: j.id,
+      code: j.code,
+      name: j.displayName || j.code,
+      kind: 'payment',
+      templateName: b?.journalTemplateName || undefined,
+      balAccountType: b?.balAccountNumber ? enumName(b.balAccountType) : balNo ? 'Bank Account' : undefined,
+      balAccountNumber: balNo,
+    });
+  }
+
+  return out;
 }
 
 /** Sección del diario general para un banco (código = nº del banco, contrapartida = el banco). */
@@ -238,25 +267,64 @@ function counterFromTxn(rows: any[], bank: any, bankGl: Set<string>, banksInTxn:
   return { splitCount: list.length };
 }
 
+export interface JournalMeta {
+  kind?: 'general' | 'payment';
+  templateName?: string;
+  batchCode?: string;
+}
+
 // Líneas del diario sin registrar que mueven el banco elegido
-export async function getJournalBankLines(ctx: BcContext, journalId: string, bankNo: string): Promise<JournalLineInfo[]> {
-  const rows = (await tryFetch(`${ctx.apiBase}/journals(${journalId})/journalLines`, ctx.token)) || [];
+export async function getJournalBankLines(ctx: BcContext, journalId: string, bankNo: string, meta?: JournalMeta): Promise<JournalLineInfo[]> {
+  let rows: any[] = [];
+  if (meta?.kind === 'payment') {
+    if (meta.templateName && meta.batchCode) {
+      rows =
+        (await tryFetch(
+          odataUrl(`${ctx.odataCompanyBase}/workflowGenJournalLines`, {
+            $filter: `journalTemplateName eq ${q(meta.templateName)} and journalBatchName eq ${q(meta.batchCode)}`,
+          }),
+          ctx.token
+        )) || [];
+    }
+    if (!rows.length) {
+      const vp = (await tryFetch(`${ctx.apiBase}/vendorPaymentJournals(${journalId})/vendorPayments`, ctx.token)) || [];
+      return vp.map((l: any) => ({
+        id: l.id,
+        date: String(l.postingDate || '').slice(0, 10),
+        documentNo: l.documentNumber || '',
+        description: l.description || '',
+        bankAmount: -(Number(l.amount) || 0),
+        counter: l.vendorNumber ? { type: 'Vendor' as CounterType, no: l.vendorNumber } : undefined,
+      }));
+    }
+  } else {
+    rows = (await tryFetch(`${ctx.apiBase}/journals(${journalId})/journalLines`, ctx.token)) || [];
+  }
   const out: JournalLineInfo[] = [];
   for (const l of rows) {
     const amount = Number(l.amount) || 0;
     const accType = enumName(l.accountType);
-    const balType = enumName(l.balanceAccountType);
+    const accNo = l.accountNumber || l.accountNo || '';
+    const balType = enumName(l.balanceAccountType ?? l.balAccountType ?? l.balancingAccountType);
+    const balNo = l.balancingAccountNumber || l.balAccountNumber || l.balAccountNo || '';
     let bankAmount: number | null = null;
     let counter: Counterpart | undefined;
-    if (accType === 'Bank Account' && l.accountNumber === bankNo) {
+    if (accType === 'Bank Account' && accNo === bankNo) {
       bankAmount = amount;
-      if (l.balancingAccountNumber) counter = { type: balType as CounterType, no: l.balancingAccountNumber };
-    } else if (balType === 'Bank Account' && l.balancingAccountNumber === bankNo) {
+      if (balNo) counter = { type: balType as CounterType, no: balNo };
+    } else if (balType === 'Bank Account' && balNo === bankNo) {
       bankAmount = -amount;
-      counter = { type: accType as CounterType, no: l.accountNumber };
+      counter = { type: accType as CounterType, no: accNo };
     }
     if (bankAmount == null) continue;
-    out.push({ id: l.id, date: l.postingDate, documentNo: l.documentNumber || '', description: l.description || '', bankAmount, counter });
+    out.push({
+      id: l.id,
+      date: String(l.postingDate || '').slice(0, 10),
+      documentNo: l.documentNumber || l.documentNo || '',
+      description: l.description || '',
+      bankAmount,
+      counter,
+    });
   }
   return out;
 }
@@ -274,10 +342,15 @@ export async function getOpenDocs(ctx: BcContext): Promise<OpenDoc[]> {
       }), ctx.token)) ||
       [])(),
     (async () =>
+      (await tryFetch(odataUrl(`${ctx.odataCompanyBase}/Movs_clientes_Excel`, {
+        $filter: 'Open eq true',
+        $select: 'Customer_No,Customer_Name,Document_Type,Document_No,External_Document_No,Posting_Date,Remaining_Amount',
+      }), ctx.token)) ||
       (await tryFetch(odataUrl(`${ctx.odataCompanyBase}/Cust_LedgerEntries`, {
         $filter: 'Open eq true',
         $select: 'Customer_No,Customer_Name,Document_Type,Document_No,Posting_Date,Remaining_Amount',
-      }), ctx.token)) || [])(),
+      }), ctx.token)) ||
+      [])(),
   ]);
   const docs: OpenDoc[] = [];
   for (const v of ven) {
@@ -285,7 +358,7 @@ export async function getOpenDocs(ctx: BcContext): Promise<OpenDoc[]> {
       partyType: 'Vendor',
       partyNo: v.Vendor_No,
       partyName: v.Vendor_Name || v.Vendor_No,
-      documentType: v.Document_Type,
+      documentType: enumName(v.Document_Type),
       documentNo: v.Document_No,
       externalDocNo: v.External_Document_No || undefined,
       date: String(v.Posting_Date).slice(0, 10),
@@ -297,8 +370,9 @@ export async function getOpenDocs(ctx: BcContext): Promise<OpenDoc[]> {
       partyType: 'Customer',
       partyNo: c.Customer_No,
       partyName: c.Customer_Name || c.Customer_No,
-      documentType: c.Document_Type,
+      documentType: enumName(c.Document_Type),
       documentNo: c.Document_No,
+      externalDocNo: c.External_Document_No || undefined,
       date: String(c.Posting_Date).slice(0, 10),
       remaining: Number(c.Remaining_Amount) || 0,
     });
@@ -344,7 +418,7 @@ export async function getAppliedByTxn(ctx: BcContext, from: string, to: string):
         ? (byParty.get(r[key]) || [])
             .filter((o) => o.Entry_No !== r.Entry_No && !o.Open && String(o.Closed_at_Date).slice(0, 10) === day && Math.sign(Number(o.Amount)) === -Math.sign(amount))
             .map((o) => ({
-              documentType: o.Document_Type || '',
+              documentType: enumName(o.Document_Type || ''),
               documentNo: o.Document_No || '',
               externalDocNo: o.External_Document_No || undefined,
               date: String(o.Posting_Date).slice(0, 10),
@@ -394,29 +468,194 @@ export interface JournalLineToCreate {
   appliesTo?: { documentType: string; documentNo: string };
 }
 
+function normalizeDocType(raw?: string): string {
+  const s = enumName(raw).trim();
+  if (/^invoice$|^factura$/i.test(s)) return 'Invoice';
+  if (/credit|abono/i.test(s)) return 'Credit Memo';
+  if (/payment|pago/i.test(s)) return 'Payment';
+  if (/refund|reembolso|devoluci/i.test(s)) return 'Refund';
+  return s;
+}
+
+// Tipo de documento contable en BC para movimientos de proveedor/cliente desde banco
+function journalDocTypeFor(counterType: CounterType, bankAmount: number): 'Payment' | 'Refund' | undefined {
+  if (counterType === 'Vendor') return bankAmount < 0 ? 'Payment' : 'Refund';
+  if (counterType === 'Customer') return bankAmount > 0 ? 'Payment' : 'Refund';
+  return undefined;
+}
+
+export interface CreatedJournalLineResult {
+  id: string;
+  lineNumber: number;
+  documentType?: string;
+  appliedDocType?: string;
+  appliedDocNo?: string;
+  appliedWarning?: string;
+}
+
 // Crea la línea con la contrapartida en «Cuenta» y el banco como «Contrapartida» (no se registra)
-export async function createJournalLine(ctx: BcContext, journalId: string, bankNo: string, line: JournalLineToCreate) {
-  const created = await bcRequest('POST', `${ctx.apiBase}/journals(${journalId})/journalLines`, ctx.token, {
-    accountType: line.counter.type,
-    accountNumber: line.counter.no,
-    postingDate: line.date,
-    documentNumber: line.documentNo.slice(0, 20),
-    description: line.description.slice(0, 100),
-    amount: Math.round(-line.bankAmount * 100) / 100,
-    balanceAccountType: 'Bank Account',
-    balancingAccountNumber: bankNo,
-  });
-  let appliedWarning: string | undefined;
-  if (line.appliesTo && created?.id) {
-    // La API v2 no tiene «Liq. por nº documento»; se rellena por la página de workflow, que sí lo expone
-    try {
-      await bcRequest('PATCH', `${ctx.odataCompanyBase}/workflowGenJournalLines(${created.id})`, ctx.token, {
-        appliesToDocType: line.appliesTo.documentType,
-        appliesToDocNumber: line.appliesTo.documentNo,
+export async function createJournalLine(
+  ctx: BcContext,
+  journalId: string,
+  bankNo: string,
+  line: JournalLineToCreate,
+  meta?: JournalMeta
+): Promise<CreatedJournalLineResult> {
+  const expectedAmount = Math.round(-line.bankAmount * 100) / 100;
+  const docNo = line.documentNo.slice(0, 20);
+  const desc = line.description.slice(0, 100);
+  const targetDocType = journalDocTypeFor(line.counter.type, line.bankAmount);
+  const appliesDocType = line.appliesTo ? normalizeDocType(line.appliesTo.documentType) : undefined;
+  const appliesDocNo = line.appliesTo?.documentNo?.trim() || undefined;
+
+  let created: any;
+  let createdViaVendorPayment = false;
+  let createdViaWorkflow = false;
+
+  if (meta?.kind === 'payment') {
+    // Diario de pagos: si es pago a proveedor podemos usar API v2 vendorPayments (nativo de Diario de pagos)
+    if (line.counter.type === 'Vendor' && line.bankAmount < 0) {
+      try {
+        created = await bcRequest('POST', `${ctx.apiBase}/vendorPaymentJournals(${journalId})/vendorPayments`, ctx.token, {
+          vendorNumber: line.counter.no,
+          postingDate: line.date,
+          documentNumber: docNo,
+          description: desc,
+          amount: expectedAmount,
+          ...(appliesDocNo && appliesDocType === 'Invoice' ? { appliesToInvoiceNumber: appliesDocNo } : {}),
+        });
+        createdViaVendorPayment = true;
+      } catch (e: any) {
+        console.warn('[bank] vendorPayments fallback a workflowGenJournalLines:', e?.message?.slice(0, 180));
+      }
+    }
+    if (!created) {
+      if (!meta.templateName || !meta.batchCode) {
+        throw new Error('No se pudo determinar la plantilla/sección del diario de pagos en BC.');
+      }
+      created = await bcRequest('POST', `${ctx.odataCompanyBase}/workflowGenJournalLines`, ctx.token, {
+        journalTemplateName: meta.templateName,
+        journalBatchName: meta.batchCode,
+        accountType: line.counter.type,
+        accountNumber: line.counter.no,
+        postingDate: line.date,
+        ...(targetDocType ? { documentType: targetDocType } : {}),
+        documentNumber: docNo,
+        description: desc,
+        amount: expectedAmount,
+        balAccountType: 'Bank Account',
+        balAccountNumber: bankNo,
+        ...(appliesDocNo && appliesDocType ? { appliesToDocType: appliesDocType, appliesToDocNumber: appliesDocNo } : {}),
       });
-    } catch (e: any) {
-      appliedWarning = `Línea creada, pero no se pudo liquidar con ${line.appliesTo.documentNo}: ${e?.message || e}`;
+      createdViaWorkflow = true;
+    }
+  } else {
+    created = await bcRequest('POST', `${ctx.apiBase}/journals(${journalId})/journalLines`, ctx.token, {
+      accountType: line.counter.type,
+      accountNumber: line.counter.no,
+      postingDate: line.date,
+      documentNumber: docNo,
+      description: desc,
+      amount: expectedAmount,
+      balanceAccountType: 'Bank Account',
+      balancingAccountNumber: bankNo,
+    });
+  }
+
+  let appliedWarning: string | undefined;
+  let savedDocType: string | undefined = createdViaVendorPayment ? 'Payment' : enumName(created?.documentType || '') || undefined;
+  let savedAppliesType: string | undefined = created?.appliesToDocType
+    ? enumName(created.appliesToDocType)
+    : createdViaVendorPayment && created?.appliesToInvoiceNumber
+      ? 'Invoice'
+      : undefined;
+  let savedAppliesNo: string | undefined = String(created?.appliesToDocNumber || created?.appliesToDocNo || created?.appliesToInvoiceNumber || '').trim() || undefined;
+
+  if (created?.id) {
+    const wfUrl = `${ctx.odataCompanyBase}/workflowGenJournalLines(${created.id})`;
+
+    // 1. Si se creó por vendorPayments, asegurar que el banco de contrapartida es el del extracto
+    if (createdViaVendorPayment) {
+      try {
+        await bcRequest('PATCH', wfUrl, ctx.token, {
+          balAccountType: 'Bank Account',
+          balAccountNumber: bankNo,
+        });
+      } catch (e: any) {
+        console.warn('[bank] aviso ajustando banco en vendorPayment:', e?.message?.slice(0, 160));
+      }
+    }
+
+    // 2. Establecer Tipo documento (Payment / Refund) en movimientos de proveedor/cliente
+    //    (la API v2 journalLines no lo expone y lo deja vacío; en BC ayuda a clasificar y liquidar bien)
+    if (targetDocType && !createdViaVendorPayment && !createdViaWorkflow) {
+      try {
+        const patchedType = await bcRequest('PATCH', wfUrl, ctx.token, { documentType: targetDocType });
+        if (patchedType?.documentType) savedDocType = enumName(patchedType.documentType);
+        else savedDocType = targetDocType;
+      } catch (e: any) {
+        // No bloqueante: si alguna extensión/regla de BC impide cambiar documentType, seguimos con la liquidación
+        console.warn('[bank] no se pudo fijar documentType:', e?.message?.slice(0, 160));
+      }
+    }
+
+    // 3. Rellenar y VERIFICAR «Liq. por tipo documento» y «Liq. por nº documento»
+    if (appliesDocNo && appliesDocType && savedAppliesNo !== appliesDocNo) {
+      try {
+        let patched = await bcRequest('PATCH', wfUrl, ctx.token, {
+          appliesToDocType: appliesDocType,
+          appliesToDocNumber: appliesDocNo,
+        });
+        if (!patched) {
+          patched = await bcRequest('GET', wfUrl, ctx.token).catch(() => null);
+        }
+        let gotNo = String(patched?.appliesToDocNumber ?? patched?.appliesToDocNo ?? '').trim();
+        let gotType = patched?.appliesToDocType ? enumName(patched.appliesToDocType) : undefined;
+
+        // Si el esquema expone appliesToDocNo en lugar de appliesToDocNumber, reintentar
+        if (gotNo !== appliesDocNo && patched && 'appliesToDocNo' in patched && !('appliesToDocNumber' in patched)) {
+          patched = await bcRequest('PATCH', wfUrl, ctx.token, {
+            appliesToDocType: appliesDocType,
+            appliesToDocNo: appliesDocNo,
+          });
+          gotNo = String(patched?.appliesToDocNo ?? '').trim();
+          gotType = patched?.appliesToDocType ? enumName(patched.appliesToDocType) : gotType;
+        }
+
+        // En BC, OnValidate("Applies-to Doc. No.") puede sobrescribir Amount (p. ej. pagos parciales) o Description
+        const restore: Record<string, any> = {};
+        if (patched?.amount != null && Math.abs(Number(patched.amount) - expectedAmount) > 0.005) {
+          restore.amount = expectedAmount;
+        }
+        if (desc && patched && 'description' in patched && !String(patched.description || '').trim()) {
+          restore.description = desc;
+        }
+        if (Object.keys(restore).length) {
+          const restored = await bcRequest('PATCH', wfUrl, ctx.token, restore).catch(() => null);
+          if (restored?.appliesToDocNumber || restored?.appliesToDocNo) {
+            gotNo = String(restored.appliesToDocNumber ?? restored.appliesToDocNo ?? gotNo).trim();
+          }
+        }
+
+        if (gotNo === appliesDocNo) {
+          savedAppliesNo = gotNo;
+          savedAppliesType = gotType || appliesDocType;
+          if (patched?.documentType) savedDocType = enumName(patched.documentType);
+        } else {
+          appliedWarning = `Línea creada, pero BC no guardó «Liq. por nº documento» (${appliesDocNo})${gotNo ? ` (devolvió "${gotNo}")` : ''}. Revísala en BC antes de registrar.`;
+        }
+      } catch (e: any) {
+        appliedWarning = `Línea creada, pero no se pudo liquidar con ${appliesDocNo}: ${e?.message || e}`;
+      }
     }
   }
-  return { id: created?.id as string, lineNumber: created?.lineNumber as number, appliedWarning };
+
+  return {
+    id: created?.id as string,
+    lineNumber: (created?.lineNumber ?? created?.lineNo) as number,
+    documentType: savedDocType,
+    appliedDocType: savedAppliesType,
+    appliedDocNo: savedAppliesNo,
+    appliedWarning,
+  };
 }

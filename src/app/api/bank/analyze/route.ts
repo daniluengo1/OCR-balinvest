@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBcContext, type BcContext } from '@/lib/bcClient';
 import { cached, HOUR, readSetting, writeSetting } from '@/lib/cache';
 import { parseStatements } from '@/lib/bank/parse';
-import { fetchBankEntries, getAppliedByTxn, getBankAccounts, getJournalBankLines, getOpenDocs, getParties } from '@/lib/bank/bc';
+import { fetchBankEntries, getAppliedByTxn, getBankAccounts, getJournalBankLines, getOpenDocs, getParties, type JournalMeta } from '@/lib/bank/bc';
 import {
   matchRegistered,
   Suggester,
@@ -15,6 +15,7 @@ import {
   type PartyProfile,
   type AnalyzedMovement,
   type AppliedInfo,
+  type ClosedMovement,
   type HistoryEntry,
   type LearnedRule,
 } from '@/lib/bank/engine';
@@ -32,6 +33,10 @@ export async function POST(req: NextRequest) {
     const company = (form.get('company') as string) || undefined;
     const bankNo = String(form.get('bankNo') || '');
     const journalId = String(form.get('journalId') || '');
+    const journalKind = (String(form.get('journalKind') || '') || undefined) as JournalMeta['kind'];
+    const journalTemplateName = String(form.get('journalTemplateName') || '') || undefined;
+    const journalBatchCode = String(form.get('journalBatchCode') || '') || undefined;
+    const journalMeta: JournalMeta | undefined = journalKind ? { kind: journalKind, templateName: journalTemplateName, batchCode: journalBatchCode } : undefined;
     const refresh = form.get('refresh') === 'true';
     const learnFrom = String(form.get('learnFrom') || '') || undefined;
     const files = form.getAll('files').filter((f): f is File => typeof f === 'object' && f !== null && 'arrayBuffer' in f);
@@ -72,16 +77,18 @@ export async function POST(req: NextRequest) {
     const lfCtx = learnFrom && learnFrom !== company ? await getBcContext(learnFrom).catch(() => null) : null;
     // getBcContext cae en otra empresa si no encuentra el nombre: solo se usa si es exactamente la pedida
     const learnFromCtx = lfCtx && lfCtx.companyName.toLowerCase() === learnFrom!.toLowerCase() ? lfCtx : null;
-    const [learn, fresh, journal, openDocs, banks, rules, other, appliedByTxn] = await Promise.all([
+    const [learn, fresh, journal, openDocs, banks, rules, other, appliedByTxn, closedList] = await Promise.all([
       learnData(ctx),
       fetchBankEntries(ctx, { from: shift(minDate, -31), to: shift(maxDate, 45), bankNo }),
-      journalId ? getJournalBankLines(ctx, journalId, bankNo) : Promise.resolve([]),
+      journalId ? getJournalBankLines(ctx, journalId, bankNo, journalMeta) : Promise.resolve([]),
       getOpenDocs(ctx),
       getBankAccounts(ctx),
       readSetting<LearnedRule[]>(`bank_rules:${ctx.tenantId}:${ctx.companyName}`, []),
       learnFromCtx && learnFromCtx.companyId !== ctx.companyId ? learnData(learnFromCtx) : Promise.resolve(null),
       getAppliedByTxn(ctx, shift(minDate, -31), shift(maxDate, 45)).catch(() => new Map<number, AppliedInfo[]>()),
+      readSetting<ClosedMovement[]>(`bank_closed:${ctx.tenantId}:${ctx.companyName}:${bankNo}`, []),
     ]);
+    const closedById = new Map<string, ClosedMovement>(closedList.map((c) => [c.id, c]));
 
     const bank = banks.find((b) => b.number === bankNo);
     if (!bank) return NextResponse.json({ error: `La cuenta bancaria ${bankNo} no existe en ${ctx.companyName}.` }, { status: 400 });
@@ -115,7 +122,7 @@ export async function POST(req: NextRequest) {
 
     // Pendientes que se anulan entre sí (p. ej. un recibo y su devolución): se emparejan de uno en
     // uno (el primero con el siguiente de importe opuesto en 10 días)
-    const pendingList = parsed.movements.filter((m) => !matches.has(m.id));
+    const pendingList = parsed.movements.filter((m) => !matches.has(m.id) && !closedById.has(m.id));
     const offsetOf = new Map<string, (typeof pendingList)[number]>();
     for (const m of pendingList) {
       if (offsetOf.has(m.id)) continue;
@@ -141,7 +148,7 @@ export async function POST(req: NextRequest) {
     // 4. Sugerencias para lo pendiente
     // Se liquidan facturas, abonos, pagos y reembolsos (una devolución liquida el pago que devuelve);
     // no los movimientos sin tipo de documento
-    const liquidable = openDocs.filter((d) => /invoice|credit|payment|refund/i.test(d.documentType));
+    const liquidable = openDocs.filter((d) => /invoice|credit|payment|refund|factura|abono|pago|reembolso/i.test(d.documentType));
     // Qué liquidó en BC cada movimiento ya registrado
     const entryOf = new Map(fresh.entries.map((e) => [e.entryNo, e]));
     const cents = (n: number) => Math.round(n * 100);
@@ -167,7 +174,11 @@ export async function POST(req: NextRequest) {
         const applied = kind === 'registrado' ? appliedFor(rest.entryNos || (rest.entryNo ? [rest.entryNo] : [])) : undefined;
         return { ...m, status: kind, match: { ...rest, applied, counter: rest.counter && { ...rest.counter, name: suggester.nameOf(rest.counter) } } };
       }
+      const closed = closedById.get(m.id);
       const [suggestion, ...alternatives] = suggester.suggest(m);
+      if (closed) {
+        return { ...m, status: 'cerrado', closed: { closedAt: closed.closedAt, note: closed.note }, suggestion, alternatives };
+      }
       return { ...m, status: 'pendiente', suggestion, alternatives, note: offsetNote(m) || splitNote(m, history), offsetWith: offsetOf.get(m.id)?.id };
     });
     // Las dos de una pareja que se anula van a la misma cuenta (la del primer movimiento, el
@@ -226,7 +237,7 @@ export async function POST(req: NextRequest) {
       files: parsed.files,
       duplicatesRemoved: parsed.duplicatesRemoved,
       warnings,
-      counts: { total: movements.length, registrado: count('registrado'), en_diario: count('en_diario'), pendiente: count('pendiente') },
+      counts: { total: movements.length, registrado: count('registrado'), en_diario: count('en_diario'), pendiente: count('pendiente'), cerrado: count('cerrado') },
       learning: {
         historyCount: history.length - foreignUsed,
         learnFrom: learnFromCtx && other ? learnFromCtx.companyName : undefined,
