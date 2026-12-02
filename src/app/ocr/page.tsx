@@ -4,7 +4,7 @@ import { VendorCombobox, type BcVendor } from '@/components/VendorCombobox';
 
 import { Fragment, useState, useEffect } from 'react';
 import Link from 'next/link';
-import { AlertCircle, AlertTriangle, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Sparkles, Tag, Trash2, TrendingUp, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Sparkles, Tag, Trash2, TrendingUp, Upload, X } from 'lucide-react';
 import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
@@ -16,11 +16,12 @@ import { trimRawText } from '@/lib/feedback/shared';
 import type { VendorCandidate } from '@/lib/ocr';
 import type { BcItem } from '@/app/api/items/route';
 import type { BcDimensionsResponse } from '@/lib/bcDimensions';
+import type { BcDeferralsResponse } from '@/lib/bcDeferrals';
 import { useCompany } from '@/contexts/CompanyContext';
 import { ACCEPT, droppedFiles, expandFiles, isPdf, pickInvoice } from './emailFiles';
 
 export type TaxGroup = { code: string; name: string; rate: number };
-type Line = { lineType: string; number: string; description: string; description2: string; quantity: number; unitCost: number; taxCode: string; vatAmount?: number; shortcutDimension1Code?: string; shortcutDimension2Code?: string };
+type Line = { lineType: string; number: string; description: string; description2: string; quantity: number; unitCost: number; taxCode: string; vatAmount?: number; shortcutDimension1Code?: string; shortcutDimension2Code?: string; deferralCode?: string };
 type Candidate = { number: string; name: string; currency: string; score: number; reasons: string[]; invoices: number };
 type HistoryInvoice = { number: string; vendorInvoiceNumber: string; invoiceDate: string; postingDate: string; currency: string; net: number; total: number; postingDescription: string; shortcutDimension1Code?: string; shortcutDimension2Code?: string; lines: Line[] };
 type Suggestion = {
@@ -57,7 +58,7 @@ type Doc = {
   };
 };
 // Valores editables de cada factura antes de crearla (importes como texto, formato es-ES)
-type FormLine = Omit<Line, 'quantity' | 'unitCost' | 'vatAmount'> & { quantity: string; unitCost: string; vatAmount: string; shortcutDimension1Code?: string; shortcutDimension2Code?: string };
+type FormLine = Omit<Line, 'quantity' | 'unitCost' | 'vatAmount'> & { quantity: string; unitCost: string; vatAmount: string; shortcutDimension1Code?: string; shortcutDimension2Code?: string; deferralCode?: string };
 type Form = {
   documentType: 'invoice' | 'credit_note';
   invoiceNo: string;
@@ -75,7 +76,7 @@ const toNum = (s: string) => parseFloat(String(s).replace(/\./g, '').replace(','
 const toText = (v: number) => String(v).replace('.', ',');
 const input = 'border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white';
 const LINE_TYPES = ['Item', 'Account', 'Resource', 'Fixed Asset', 'Charge', 'Comment'];
-const blank: FormLine = { lineType: 'Account', number: '', description: '', description2: '', quantity: '1', unitCost: '0', taxCode: 'IVA21', vatAmount: '0', shortcutDimension1Code: '', shortcutDimension2Code: '' };
+const blank: FormLine = { lineType: 'Account', number: '', description: '', description2: '', quantity: '1', unitCost: '0', taxCode: 'IVA21', vatAmount: '0', shortcutDimension1Code: '', shortcutDimension2Code: '', deferralCode: '' };
 
 // Adjunto (no se lee): va a su factura (target = nombre del PDF de la factura) al enviarla a BC
 type Attachment = { file: File; target: string; done?: string; error?: string };
@@ -143,6 +144,7 @@ const toForm = (s: Suggestion | null, accountsMap?: Map<string, string>, itemsMa
       vatAmount: s?.isReverseCharge ? '0,00' : (l.vatAmount != null ? toText(l.vatAmount) : '0,00'),
       shortcutDimension1Code: l.shortcutDimension1Code || '',
       shortcutDimension2Code: l.shortcutDimension2Code || '',
+      deferralCode: l.deferralCode || '',
     };
   }),
 });
@@ -217,6 +219,8 @@ export default function OcrPage() {
   const [loadingItems, setLoadingItems] = useState<boolean>(false);
   const [dimensionsData, setDimensionsData] = useState<BcDimensionsResponse | null>(null);
   const [loadingDimensions, setLoadingDimensions] = useState<boolean>(false);
+  const [deferralsData, setDeferralsData] = useState<BcDeferralsResponse | null>(null);
+  const [loadingDeferrals, setLoadingDeferrals] = useState<boolean>(false);
   const [taxGroups, setTaxGroups] = useState<TaxGroup[]>([
     { code: 'IVA21', name: 'IVA 21%', rate: 21 },
     { code: 'IVA10', name: 'IVA 10%', rate: 10 },
@@ -235,6 +239,7 @@ export default function OcrPage() {
     let active = true;
     setCompanyVendors([]);
     setDimensionsData(null);
+    setDeferralsData(null);
     setLoadingAccounts(true);
     fetch(`/api/accounts?company=${encodeURIComponent(selectedCompany)}`)
       .then(r => r.json())
@@ -272,6 +277,19 @@ export default function OcrPage() {
       .catch(err => console.warn('Error cargando dimensiones:', err))
       .finally(() => {
         if (active) setLoadingDimensions(false);
+      });
+
+    setLoadingDeferrals(true);
+    fetch(`/api/deferrals?company=${encodeURIComponent(selectedCompany)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (active && data && Array.isArray(data.templates)) {
+          setDeferralsData(data);
+        }
+      })
+      .catch(err => console.warn('Error cargando códigos de fraccionamiento:', err))
+      .finally(() => {
+        if (active) setLoadingDeferrals(false);
       });
 
     fetch(`/api/tax-groups?company=${encodeURIComponent(selectedCompany)}`)
@@ -617,7 +635,12 @@ export default function OcrPage() {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || `Error al crear ${docLabel}`);
       const docNo = json.no || json.number || json.id || '';
-      setNotice(`✅ ${isCredit ? 'Abono' : 'Factura'} ${f.invoiceNo} creada con éxito en BC (Nº ${docNo}).`);
+      const createWarnings: string[] = Array.isArray(json.warnings) ? json.warnings.filter(Boolean) : [];
+      setNotice(
+        createWarnings.length > 0
+          ? `✅ ${isCredit ? 'Abono' : 'Factura'} ${f.invoiceNo} creada en BC (Nº ${docNo}). ⚠️ ${createWarnings.join(' · ')}`
+          : `✅ ${isCredit ? 'Abono' : 'Factura'} ${f.invoiceNo} creada con éxito en BC (Nº ${docNo}).`
+      );
       try {
         await uploadAttachments(d.file, json.id);
       } catch (attErr) {
@@ -796,6 +819,7 @@ export default function OcrPage() {
           <DocCard key={d.file} d={d} f={forms[d.file]} fileObj={files.find(x => x.name === d.file)} attachments={attachments.filter(a => a.target === d.file)}
             accounts={accounts} loadingAccounts={loadingAccounts} items={items} loadingItems={loadingItems} taxGroups={taxGroups}
             companyVendors={companyVendors} fiscalSetup={fiscalSetup} dimensionsData={dimensionsData} loadingDimensions={loadingDimensions}
+            deferralsData={deferralsData} loadingDeferrals={loadingDeferrals}
             onRefreshVendors={refreshCompanyVendors} isRefreshingVendors={isRefreshingVendors}
             onAttachNow={() => status[d.file]?.created && uploadAttachments(d.file, status[d.file].created!.id)} st={status[d.file] || {}} selected={selected.has(d.file)}
             onToggle={() => toggle(d.file)} onRemove={() => remove(d.file)} onVendor={v => changeVendor(d, v)}
@@ -859,7 +883,7 @@ export default function OcrPage() {
   );
 }
 
-function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine, dimensionsData, loadingDimensions, geminiConfigured, onOpenGeminiModal, onReprocess }: {
+function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine, dimensionsData, loadingDimensions, deferralsData, loadingDeferrals, geminiConfigured, onOpenGeminiModal, onReprocess }: {
   d: Doc; f?: Form; fileObj?: File; attachments: Attachment[]; accounts: BcAccount[]; loadingAccounts?: boolean; items: BcItem[]; loadingItems?: boolean; taxGroups: TaxGroup[];
   companyVendors?: BcVendor[]; fiscalSetup?: any;
   onRefreshVendors?: () => Promise<void> | void; isRefreshingVendors?: boolean;
@@ -868,6 +892,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   setField: (k: Exclude<keyof Form, 'lines'>, v: string) => void; setLine: (i: number, k: keyof FormLine, v: string) => void;
   addLine: (l?: Line) => void; removeLine: (i: number) => void;
   dimensionsData?: BcDimensionsResponse | null; loadingDimensions?: boolean;
+  deferralsData?: BcDeferralsResponse | null; loadingDeferrals?: boolean;
   geminiConfigured?: boolean; onOpenGeminiModal?: () => void; onReprocess?: () => void;
 }) {
   const { selectedCompany, setSelectedCompany, companies, tenantId, environment } = useCompany() as any;
@@ -908,6 +933,17 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   for (const hCode of historyDim2Values) {
     if (!allDim2Options.some(o => o.code.toUpperCase() === hCode.toUpperCase())) {
       allDim2Options.push({ code: hCode, name: `${hCode} (histórico)`, dimensionCode: dim2Code });
+    }
+  }
+
+  // Códigos de fraccionamiento (periodificación) de la empresa activa + histórico del proveedor
+  const allDeferralOptions = [...(deferralsData?.templates || [])];
+  const historyDeferralCodes = Array.from(new Set(
+    (d.history || []).flatMap(h => (h.lines || []).map(l => l.deferralCode)).filter(Boolean)
+  )) as string[];
+  for (const hCode of historyDeferralCodes) {
+    if (!allDeferralOptions.some(o => o.code.toUpperCase() === hCode.toUpperCase())) {
+      allDeferralOptions.push({ code: hCode, description: 'histórico', source: 'history' });
     }
   }
   const [showPreview, setShowPreview] = useState(false);
@@ -1338,6 +1374,12 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                   )}
                   <th className="p-2 text-right w-16">Cantidad</th>
                   <th className="p-2 text-right w-24">Coste unit. ({s?.currency || d.currency || d.vendor?.currency || 'EUR'})</th>
+                  <th className="p-2 text-left min-w-[140px]" title="Código de fraccionamiento (periodificación en Business Central)">
+                    <div className="flex items-center gap-1">
+                      <CalendarClock size={12} className="text-violet-600 shrink-0" />
+                      <span className="truncate">Fraccionamiento</span>
+                    </div>
+                  </th>
                   <th className="p-2 text-right w-20">Neto línea</th>
                   <th className="p-2 text-left w-32">
                     Grupo {taxLabel}
@@ -1457,6 +1499,39 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                     )}
                     <td className="p-1.5"><input value={l.quantity} onChange={e => { setLine(i, 'quantity', e.target.value); updateVat(i, e.target.value, l.unitCost, l.taxCode); }} disabled={l.lineType === 'Comment'} className={`${input} w-16 text-right tabular-nums text-xs py-1`} /></td>
                     <td className="p-1.5"><input value={l.unitCost} onChange={e => { setLine(i, 'unitCost', e.target.value); updateVat(i, l.quantity, e.target.value, l.taxCode); }} disabled={l.lineType === 'Comment'} className={`${input} w-20 text-right tabular-nums text-xs py-1`} /></td>
+                    <td className="p-1.5">
+                      {l.lineType === 'Comment' ? (
+                        <span className="text-gray-400 text-xs px-2">—</span>
+                      ) : allDeferralOptions.length > 0 ? (
+                        <select
+                          value={l.deferralCode || ''}
+                          onChange={e => setLine(i, 'deferralCode', e.target.value)}
+                          className={`${input} w-full min-w-[130px] max-w-[175px] text-xs py-1 ${l.deferralCode ? 'bg-violet-50/70 border-violet-300 text-violet-900 font-semibold' : 'text-gray-600'}`}
+                          title={l.deferralCode ? `Código de fraccionamiento: ${l.deferralCode}` : 'Seleccionar código de fraccionamiento de esta empresa'}
+                        >
+                          <option value="">— Sin fracc. —</option>
+                          {l.deferralCode && !allDeferralOptions.some(o => o.code === l.deferralCode) && (
+                            <option value={l.deferralCode}>{l.deferralCode}</option>
+                          )}
+                          {allDeferralOptions.map(opt => (
+                            <option key={opt.code} value={opt.code}>
+                              {opt.code}
+                              {opt.description && opt.description !== opt.code ? ` · ${opt.description}` : ''}
+                              {opt.noOfPeriods ? ` (${opt.noOfPeriods}p)` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          value={l.deferralCode || ''}
+                          onChange={e => setLine(i, 'deferralCode', e.target.value.toUpperCase())}
+                          maxLength={10}
+                          placeholder={loadingDeferrals ? 'Cargando…' : 'Cód. fracc.'}
+                          title="Esta empresa no devuelve plantillas de fraccionamiento por OData (publica la página 1700 en Servicios web de BC para ver el desplegable). Puedes escribir el código manualmente."
+                          className={`${input} w-28 font-mono text-xs py-1 ${l.deferralCode ? 'bg-violet-50/70 border-violet-300 text-violet-900 font-semibold' : 'text-gray-600'}`}
+                        />
+                      )}
+                    </td>
                     <td className="p-1.5 text-right tabular-nums whitespace-nowrap font-medium text-gray-700 text-xs">{l.lineType === 'Comment' ? '' : fmt(toNum(l.quantity) * toNum(l.unitCost))}</td>
                     <td className="p-1.5">
                       {l.lineType === 'Comment' ? (
@@ -1501,7 +1576,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                   </tr>
                 ))}
                 <tr className="border-t border-gray-200 bg-gray-50/70 font-semibold text-xs text-gray-700">
-                  <td colSpan={allDim2Options.length > 0 ? 8 : 7} className="p-2">
+                  <td colSpan={allDim2Options.length > 0 ? 9 : 8} className="p-2">
                     <div className="flex items-center gap-3">
                       <button onClick={() => addLine()} className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-700 hover:underline"><Plus size={13} /> Añadir línea</button>
                       <span className="text-gray-300">|</span>

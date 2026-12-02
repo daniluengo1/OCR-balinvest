@@ -4,6 +4,7 @@ import { Fragment, useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
   AlertCircle,
+  CalendarClock,
   CheckCircle2,
   ChevronDown,
   ChevronRight,
@@ -30,13 +31,14 @@ import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
 import type { BcItem } from '@/app/api/items/route';
+import type { BcDeferralsResponse } from '@/lib/bcDeferrals';
 import { useCompany } from '@/contexts/CompanyContext';
 import { ACCEPT, droppedFiles, expandFiles, isPdf, pickInvoice } from '@/app/ocr/emailFiles';
 import OcrFeedbackButton from '@/components/OcrFeedbackButton';
 import { trimRawText } from '@/lib/feedback/shared';
 
 export type TaxGroup = { code: string; name: string; rate: number };
-type Line = { lineType: string; number: string; description: string; description2: string; quantity: number; unitCost: number; taxCode: string; vatAmount?: number };
+type Line = { lineType: string; number: string; description: string; description2: string; quantity: number; unitCost: number; taxCode: string; vatAmount?: number; deferralCode?: string };
 type CustomerCandidate = { number: string; name: string; currency: string; score: number; reasons: string[]; invoices: number };
 type HistoryInvoice = { number: string; vendorInvoiceNumber: string; invoiceDate: string; postingDate: string; currency: string; net: number; total: number; postingDescription: string; lines: Line[] };
 type Suggestion = {
@@ -54,7 +56,7 @@ type Doc = {
   pages?: number[]; originalFile?: string; isSplitDoc?: boolean;
 };
 
-type FormLine = Omit<Line, 'quantity' | 'unitCost' | 'vatAmount'> & { quantity: string; unitCost: string; vatAmount: string };
+type FormLine = Omit<Line, 'quantity' | 'unitCost' | 'vatAmount'> & { quantity: string; unitCost: string; vatAmount: string; deferralCode?: string };
 type Form = {
   documentType: 'invoice' | 'credit_note';
   invoiceNo: string;
@@ -72,7 +74,7 @@ const toNum = (s: string) => parseFloat(String(s).replace(/\./g, '').replace(','
 const toText = (v: number) => String(v).replace('.', ',');
 const input = 'border border-gray-300 rounded-lg px-2 py-1.5 text-sm bg-white';
 const LINE_TYPES = ['Item', 'Account', 'Resource', 'Fixed Asset', 'Charge', 'Comment'];
-const blank: FormLine = { lineType: 'Account', number: '70000000', description: '', description2: '', quantity: '1', unitCost: '0', taxCode: 'IVA21', vatAmount: '0' };
+const blank: FormLine = { lineType: 'Account', number: '70000000', description: '', description2: '', quantity: '1', unitCost: '0', taxCode: 'IVA21', vatAmount: '0', deferralCode: '' };
 
 type Attachment = { file: File; target: string; done?: string; error?: string };
 type Row = { id: number; invoice: File | null; attachments: File[] };
@@ -95,6 +97,7 @@ const toForm = (s: Suggestion | null, accountsMap?: Map<string, string>, itemsMa
       quantity: toText(l.quantity),
       unitCost: toText(l.unitCost),
       vatAmount: s?.isReverseCharge ? '0,00' : (l.vatAmount != null ? toText(l.vatAmount) : '0,00'),
+      deferralCode: l.deferralCode || '',
     };
   }),
 });
@@ -118,6 +121,8 @@ export default function OcrVentasPage() {
   const [loadingAccounts, setLoadingAccounts] = useState(false);
   const [items, setItems] = useState<BcItem[]>([]);
   const [loadingItems, setLoadingItems] = useState(false);
+  const [deferralsData, setDeferralsData] = useState<BcDeferralsResponse | null>(null);
+  const [loadingDeferrals, setLoadingDeferrals] = useState(false);
   const [taxGroups, setTaxGroups] = useState<TaxGroup[]>([
     { code: 'IVA21', name: 'IVA 21%', rate: 0.21 },
     { code: 'IVA10', name: 'IVA 10%', rate: 0.10 },
@@ -167,6 +172,20 @@ export default function OcrVentasPage() {
         }
       })
       .catch(console.error);
+
+    setDeferralsData(null);
+    setLoadingDeferrals(true);
+    fetch(`/api/deferrals?company=${encodeURIComponent(selectedCompany)}`)
+      .then(r => r.json())
+      .then(data => {
+        if (active && data && Array.isArray(data.templates)) {
+          setDeferralsData(data);
+        }
+      })
+      .catch(err => console.warn('Error cargando códigos de fraccionamiento:', err))
+      .finally(() => {
+        if (active) setLoadingDeferrals(false);
+      });
 
     return () => { active = false; };
   }, [selectedCompany]);
@@ -400,7 +419,12 @@ export default function OcrVentasPage() {
       }
 
       remove(file);
-      setNotice(`✅ ${f.documentType === 'credit_note' ? 'Abono de venta' : 'Factura de venta'} ${f.invoiceNo} creada con éxito en BC (${json.no || json.number || json.id}).`);
+      const createWarnings: string[] = Array.isArray(json.warnings) ? json.warnings.filter(Boolean) : [];
+      setNotice(
+        createWarnings.length > 0
+          ? `✅ ${f.documentType === 'credit_note' ? 'Abono de venta' : 'Factura de venta'} ${f.invoiceNo} creada en BC (${json.no || json.number || json.id}). ⚠️ ${createWarnings.join(' · ')}`
+          : `✅ ${f.documentType === 'credit_note' ? 'Abono de venta' : 'Factura de venta'} ${f.invoiceNo} creada con éxito en BC (${json.no || json.number || json.id}).`
+      );
       return true;
     } catch (e: any) {
       setStatus(s => ({ ...s, [file]: { saving: false, error: e.message } }));
@@ -871,6 +895,12 @@ export default function OcrVentasPage() {
                                   <th className="p-2 min-w-[200px]">Descripción</th>
                                   <th className="p-2 w-20 text-right">Cant.</th>
                                   <th className="p-2 w-24 text-right">Precio Unit.</th>
+                                  <th className="p-2 min-w-[140px]" title="Código de fraccionamiento (periodificación en Business Central)">
+                                    <span className="inline-flex items-center gap-1">
+                                      <CalendarClock size={12} className="text-violet-600 shrink-0" />
+                                      Fraccionamiento
+                                    </span>
+                                  </th>
                                   <th className="p-2 w-24 text-right">Neto Línea</th>
                                   <th className="p-2 w-24">Grupo {taxLabel}</th>
                                   <th className="p-2 w-24 text-right">{taxLabel}</th>
@@ -979,6 +1009,43 @@ export default function OcrVentasPage() {
                                         }}
                                         className="border border-gray-200 rounded px-1.5 py-1 text-xs w-full text-right font-mono"
                                       />
+                                    </td>
+                                    <td className="p-1.5">
+                                      {l.lineType === 'Comment' ? (
+                                        <span className="text-gray-400 text-xs px-2">—</span>
+                                      ) : (deferralsData?.templates?.length || 0) > 0 ? (
+                                        <select
+                                          value={l.deferralCode || ''}
+                                          onChange={e => setLine(d.file, i, 'deferralCode', e.target.value)}
+                                          className={`border rounded px-1.5 py-1 text-xs w-full min-w-[130px] max-w-[175px] bg-white ${
+                                            l.deferralCode ? 'bg-violet-50/70 border-violet-300 text-violet-900 font-semibold' : 'border-gray-200 text-gray-600'
+                                          }`}
+                                          title={l.deferralCode ? `Código de fraccionamiento: ${l.deferralCode}` : 'Seleccionar código de fraccionamiento de esta empresa'}
+                                        >
+                                          <option value="">— Sin fracc. —</option>
+                                          {l.deferralCode && !deferralsData!.templates.some(o => o.code === l.deferralCode) && (
+                                            <option value={l.deferralCode}>{l.deferralCode}</option>
+                                          )}
+                                          {deferralsData!.templates.map(opt => (
+                                            <option key={opt.code} value={opt.code}>
+                                              {opt.code}
+                                              {opt.description && opt.description !== opt.code ? ` · ${opt.description}` : ''}
+                                              {opt.noOfPeriods ? ` (${opt.noOfPeriods}p)` : ''}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      ) : (
+                                        <input
+                                          value={l.deferralCode || ''}
+                                          onChange={e => setLine(d.file, i, 'deferralCode', e.target.value.toUpperCase())}
+                                          maxLength={10}
+                                          placeholder={loadingDeferrals ? 'Cargando…' : 'Cód. fracc.'}
+                                          title="Esta empresa no devuelve plantillas de fraccionamiento por OData (publica la página 1700 en Servicios web de BC para ver el desplegable). Puedes escribir el código manualmente."
+                                          className={`border rounded px-1.5 py-1 text-xs w-28 font-mono bg-white ${
+                                            l.deferralCode ? 'bg-violet-50/70 border-violet-300 text-violet-900 font-semibold' : 'border-gray-200 text-gray-600'
+                                          }`}
+                                        />
+                                      )}
                                     </td>
                                     <td className="p-1.5 text-right font-mono font-medium text-gray-800">
                                       {fmt(netLine)}

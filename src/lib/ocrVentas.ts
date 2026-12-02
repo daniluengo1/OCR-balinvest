@@ -3,6 +3,7 @@ import { BcContext, bcFetchAll, odataUrl } from '@/lib/bcClient';
 import { attachFile, bcRequest } from '@/lib/bcWrite';
 import { cached, readSetting, writeSetting, HOUR } from '@/lib/cache';
 import { determinePostingDate } from '@/lib/bcPostingPeriod';
+import { applyLineDeferralCode } from '@/lib/bcDeferrals';
 import {
   pdfText,
   identifiers,
@@ -738,7 +739,7 @@ export async function createOcrSalesInvoice(ctx: BcContext, input: OcrCreateSale
     // Añadir líneas revisadas (en ventas se utiliza unitPrice)
     for (const l of input.lines) {
       const comment = l.lineType === 'Comment';
-      await bcRequest('POST', `${headUrl}/salesInvoiceLines`, ctx.token, comment
+      const createdLine = await bcRequest('POST', `${headUrl}/salesInvoiceLines`, ctx.token, comment
         ? { lineType: 'Comment', description: l.description }
         : {
           lineType: l.lineType,
@@ -749,6 +750,19 @@ export async function createOcrSalesInvoice(ctx: BcContext, input: OcrCreateSale
           ...(l.description2 ? { description2: l.description2 } : {}),
           ...(l.taxCode ? { taxCode: l.taxCode } : {}),
         });
+      if (!comment && l.deferralCode?.trim()) {
+        const defRes = await applyLineDeferralCode(ctx, {
+          kind: 'sales',
+          docType: 'Invoice',
+          docNo: no,
+          lineId: createdLine?.id,
+          lineNo: createdLine?.sequence,
+          deferralCode: l.deferralCode.trim(),
+        });
+        if (!defRes.ok && defRes.warning && !warnings.includes(defRes.warning)) {
+          warnings.push(defRes.warning);
+        }
+      }
     }
   } catch (e) {
     await bcRequest('DELETE', headUrl, ctx.token).catch(() => {});
@@ -818,7 +832,7 @@ export async function createOcrSalesCreditMemo(ctx: BcContext, input: OcrCreateS
     // Añadir líneas revisadas al abono de venta
     for (const l of input.lines) {
       const comment = l.lineType === 'Comment';
-      await bcRequest('POST', `${headUrl}/salesCreditMemoLines`, ctx.token, comment
+      const createdLine = await bcRequest('POST', `${headUrl}/salesCreditMemoLines`, ctx.token, comment
         ? { lineType: 'Comment', description: l.description }
         : {
           lineType: l.lineType,
@@ -829,6 +843,19 @@ export async function createOcrSalesCreditMemo(ctx: BcContext, input: OcrCreateS
           ...(l.description2 ? { description2: l.description2 } : {}),
           ...(l.taxCode ? { taxCode: l.taxCode } : {}),
         });
+      if (!comment && l.deferralCode?.trim()) {
+        const defRes = await applyLineDeferralCode(ctx, {
+          kind: 'sales',
+          docType: 'Credit Memo',
+          docNo: no,
+          lineId: createdLine?.id,
+          lineNo: createdLine?.sequence,
+          deferralCode: l.deferralCode.trim(),
+        });
+        if (!defRes.ok && defRes.warning && !warnings.includes(defRes.warning)) {
+          warnings.push(defRes.warning);
+        }
+      }
     }
   } catch (e) {
     await bcRequest('DELETE', headUrl, ctx.token).catch(() => {});

@@ -5,6 +5,7 @@ import { cached, readSetting, writeSetting, HOUR } from '@/lib/cache';
 import { determinePostingDate } from '@/lib/bcPostingPeriod';
 import { getCompanyFiscalSetup } from '@/lib/companySetup';
 import { extractDeliveryNoteReferences, extractOrderReferences } from '@/lib/receiptMatcher';
+import { applyLineDeferralCode } from '@/lib/bcDeferrals';
 
 // OCR de facturas de compra: del PDF de un proveedor a una Purchase Invoice sin registrar en BC.
 // 1. Texto del PDF con unpdf (un escaneo sin texto no se puede leer).
@@ -25,6 +26,7 @@ export type OcrLine = {
   shortcutDimension1Code?: string;
   shortcutDimension2Code?: string;
   dimensionSet?: Record<string, string>;
+  deferralCode?: string;
 };
 
 export type VendorCandidate = {
@@ -935,6 +937,7 @@ export const toLine = (l: any): OcrLine => ({
   taxCode: l.vatProdPostingGroup || l.taxCode || '',
   shortcutDimension1Code: String(l.shortcutDimension1Code || l.Shortcut_Dimension_1_Code || l.ShortcutDimension1Code || l.Dimension_1_Code || l.dimension1Code || '').trim() || undefined,
   shortcutDimension2Code: String(l.shortcutDimension2Code || l.Shortcut_Dimension_2_Code || l.ShortcutDimension2Code || l.Dimension_2_Code || l.dimension2Code || '').trim() || undefined,
+  deferralCode: String(l.Deferral_Code || l.deferralCode || l.DeferralCode || '').trim() || undefined,
 });
 
 async function bcGet(ctx: BcContext, url: string) {
@@ -1029,6 +1032,7 @@ function parseBcLines(
       vatAmount: Math.round(qty * cost * rateForTaxCode(taxCode) * 100) / 100,
       shortcutDimension1Code,
       shortcutDimension2Code,
+      deferralCode: String(l.Deferral_Code || l.deferralCode || l.DeferralCode || '').trim() || undefined,
     };
   }).filter((l: OcrLine) => l.number || l.description);
 }
@@ -3749,22 +3753,37 @@ export async function createOcrInvoice(ctx: BcContext, input: OcrCreateInput, pd
           ...(l.shortcutDimension2Code ? { shortcutDimension2Code: l.shortcutDimension2Code } : {}),
         };
 
+      let createdLine: any = null;
       try {
-        await bcRequest('POST', `${headUrl}/purchaseInvoiceLines`, ctx.token, linePayload);
+        createdLine = await bcRequest('POST', `${headUrl}/purchaseInvoiceLines`, ctx.token, linePayload);
       } catch (lineErr: any) {
         if (l.shortcutDimension1Code || l.shortcutDimension2Code) {
           const fallbackPayload = { ...linePayload };
           delete fallbackPayload.shortcutDimension1Code;
           delete fallbackPayload.shortcutDimension2Code;
-          const created = await bcRequest('POST', `${headUrl}/purchaseInvoiceLines`, ctx.token, fallbackPayload);
-          if (created?.id) {
-            await bcRequest('PATCH', `${headUrl}/purchaseInvoiceLines(${created.id})`, ctx.token, {
+          createdLine = await bcRequest('POST', `${headUrl}/purchaseInvoiceLines`, ctx.token, fallbackPayload);
+          if (createdLine?.id) {
+            await bcRequest('PATCH', `${headUrl}/purchaseInvoiceLines(${createdLine.id})`, ctx.token, {
               ...(l.shortcutDimension1Code ? { shortcutDimension1Code: l.shortcutDimension1Code } : {}),
               ...(l.shortcutDimension2Code ? { shortcutDimension2Code: l.shortcutDimension2Code } : {}),
             }).catch(() => {});
           }
         } else {
           throw lineErr;
+        }
+      }
+
+      if (!comment && l.deferralCode?.trim()) {
+        const defRes = await applyLineDeferralCode(ctx, {
+          kind: 'purchase',
+          docType: 'Invoice',
+          docNo: no,
+          lineId: createdLine?.id,
+          lineNo: createdLine?.sequence,
+          deferralCode: l.deferralCode.trim(),
+        });
+        if (!defRes.ok && defRes.warning && !warnings.includes(defRes.warning)) {
+          warnings.push(defRes.warning);
         }
       }
     }
@@ -3874,7 +3893,20 @@ export async function createOcrCreditMemo(ctx: BcContext, input: OcrCreateInput,
               ...(l.shortcutDimension2Code ? { shortcutDimension2Code: l.shortcutDimension2Code } : {}),
             }),
       };
-      await bcRequest('POST', `${ctx.odataCompanyBase}/purchaseDocumentLines`, ctx.token, linePayload);
+      const createdLine = await bcRequest('POST', `${ctx.odataCompanyBase}/purchaseDocumentLines`, ctx.token, linePayload);
+      if (!isComment && l.deferralCode?.trim()) {
+        const defRes = await applyLineDeferralCode(ctx, {
+          kind: 'purchase',
+          docType: 'Credit Memo',
+          docNo: no,
+          lineId: createdLine?.id,
+          lineNo: createdLine?.sequence ?? createdLine?.lineNo,
+          deferralCode: l.deferralCode.trim(),
+        });
+        if (!defRes.ok && defRes.warning && !warnings.includes(defRes.warning)) {
+          warnings.push(defRes.warning);
+        }
+      }
     }
   } catch (e) {
     // Si falla la inserción de líneas, eliminamos el abono borrador para no dejarlo incompleto
