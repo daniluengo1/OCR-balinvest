@@ -117,7 +117,11 @@ export interface JournalLineInfo {
   description: string;
   bankAmount: number; // efecto en el banco
   counter?: Counterpart;
+  appliesTo?: { documentType: string; documentNo: string };
 }
+
+export const openDocKey = (d: { partyType: string; partyNo: string; documentType: string; documentNo: string }) =>
+  `${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`;
 
 export interface OpenDoc {
   partyType: 'Vendor' | 'Customer';
@@ -609,7 +613,7 @@ export class Suggester {
     return c.name || this.names.get(counterKey(c));
   }
 
-  suggest(m: StatementMovement): Suggestion[] {
+  suggest(m: StatementMovement, usedDocs?: Set<string>): Suggestion[] {
     const sign: 1 | -1 = m.amount >= 0 ? 1 : -1;
     const mToks = tokens(m.description);
     const mSet = new Set(mToks);
@@ -739,18 +743,36 @@ export class Suggester {
       // Mismo signo que en el banco: pago de 100 (−100) ↔ factura de proveedor con pendiente −100;
       // cobro de 100 (+100) ↔ factura de cliente con pendiente +100
       const target = cents(m.amount);
-      const same = this.input.openDocs.filter((d) => cents(d.remaining) === target && (sign < 0 ? d.partyType === 'Vendor' : d.partyType === 'Customer'));
+      const normDesc = normText(m.description);
+      const same = this.input.openDocs
+        .filter((d) => cents(d.remaining) === target && (sign < 0 ? d.partyType === 'Vendor' : d.partyType === 'Customer'))
+        .filter((d) => !usedDocs?.has(openDocKey(d)))
+        .sort((a, b) => a.date.localeCompare(b.date) || a.documentNo.localeCompare(b.documentNo));
+      const mentionsDoc = (d: OpenDoc) => {
+        const ext = d.externalDocNo ? normText(d.externalDocNo) : '';
+        const doc = d.documentNo ? normText(d.documentNo) : '';
+        return (ext.length >= 4 && normDesc.includes(ext)) || (doc.length >= 4 && normDesc.includes(doc));
+      };
+      // Agrupar por tercero para no machacar la mejor factura de un mismo tercero con otra
+      const bestByParty = new Map<string, { d: OpenDoc; docInText: boolean; named: boolean }>();
       for (const d of same) {
+        const k = `${d.partyType}|${d.partyNo}`;
+        const docInText = mentionsDoc(d);
         const named = namedParties.some((p) => p.type === d.partyType && p.no === d.partyNo);
-        const unique = same.length === 1;
-        const docInText = d.externalDocNo && normText(m.description).includes(normText(d.externalDocNo));
+        const prev = bestByParty.get(k);
+        if (!prev || (docInText && !prev.docInText)) {
+          bestByParty.set(k, { d, docInText, named });
+        }
+      }
+      const unique = bestByParty.size === 1;
+      for (const { d, docInText, named } of bestByParty.values()) {
         add({
           counter: { type: d.partyType, no: d.partyNo, name: d.partyName },
           description: (() => {
             const tpl = templateFor(this.input.profiles, d.partyType, d.partyNo);
             return (tpl && fillTemplate(tpl, d)) || cleanBankText(`${sign < 0 ? 'PAG.FRA.' : 'COBR.FRA.'}${d.externalDocNo || d.documentNo} ${d.partyName}`);
           })(),
-          score: named || docInText ? 0.97 : unique ? 0.6 : 0.4,
+          score: docInText ? 0.99 : named ? 0.97 : unique ? 0.6 : 0.4,
           confidence: 'media',
           reason: `Factura pendiente ${d.externalDocNo || d.documentNo} de ${d.partyName} por el mismo importe`,
           appliesTo: { documentType: d.documentType, documentNo: d.documentNo },
@@ -780,28 +802,40 @@ export class Suggester {
     for (const s of list) {
       s.confidence = s.score >= 0.75 ? 'alta' : s.score >= 0.5 ? 'media' : 'baja';
       // Proveedor/cliente sugerido por otra vía: si tiene una factura pendiente por el mismo importe, se liquida
-      if (s.counter.type === 'Vendor' || s.counter.type === 'Customer') this.applyLearned(m, s);
+      if (s.counter.type === 'Vendor' || s.counter.type === 'Customer') this.applyLearned(m, s, usedDocs);
     }
     return list.slice(0, 4);
   }
 
   // Qué documento liquida, según lo que hace en BC este proveedor/cliente, y descripción como en BC
-  private applyLearned(m: StatementMovement, s: Suggestion) {
+  private applyLearned(m: StatementMovement, s: Suggestion, usedDocs?: Set<string>) {
     const prof = this.input.profiles?.[`${s.counter.type}|${s.counter.no}`];
     const who = s.counter.type === 'Vendor' ? 'este proveedor' : 'este cliente';
+    const normDesc = normText(m.description);
     const docs = this.input.openDocs
       .filter((d) => d.partyType === s.counter.type && d.partyNo === s.counter.no && Math.sign(d.remaining) === Math.sign(m.amount))
-      .sort((a, b) => a.date.localeCompare(b.date));
+      .filter((d) => !usedDocs?.has(openDocKey(d)))
+      .sort((a, b) => a.date.localeCompare(b.date) || a.documentNo.localeCompare(b.documentNo));
     const note = (t: string) => {
       if (!s.reason.includes(t)) s.reason = `${s.reason} · ${t}`;
     };
     const share = (k: number) => (prof && prof.n >= 3 ? k / prof.n : 0);
+    if (s.appliesTo && usedDocs?.has(openDocKey({ partyType: s.counter.type, partyNo: s.counter.no, ...s.appliesTo }))) {
+      s.appliesTo = undefined;
+    }
     if (!s.appliesTo) {
       const exact = docs.filter((d) => cents(d.remaining) === cents(m.amount));
       const bigger = docs.filter((d) => /invoice|credit/i.test(d.documentType) && Math.abs(d.remaining) > Math.abs(m.amount) + 0.005);
       const sub = docs.length >= 2 && docs.length <= 25 ? subsetSum(docs.map((d) => cents(d.remaining)), cents(m.amount), 2, 6) : null;
-      if (exact.length === 1) {
-        s.appliesTo = { documentType: exact[0].documentType, documentNo: exact[0].documentNo };
+      if (exact.length >= 1) {
+        // Si varias facturas tienen el mismo importe, priorizar la mencionada en el concepto; si no, la más antigua libre
+        const mentioned = exact.find((d) => {
+          const ext = d.externalDocNo ? normText(d.externalDocNo) : '';
+          const doc = d.documentNo ? normText(d.documentNo) : '';
+          return (ext.length >= 4 && normDesc.includes(ext)) || (doc.length >= 4 && normDesc.includes(doc));
+        });
+        const chosen = mentioned || exact[0];
+        s.appliesTo = { documentType: chosen.documentType, documentNo: chosen.documentNo };
       } else if (prof && share(prof.partial) >= 0.5 && bigger.length) {
         s.appliesTo = { documentType: bigger[0].documentType, documentNo: bigger[0].documentNo };
         note(`En BC ${who} se liquida en parte contra una factura abierta (${prof.partial} de ${prof.n} veces): se propone la más antigua`);

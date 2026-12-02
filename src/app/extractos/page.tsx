@@ -67,10 +67,13 @@ type Draft = {
 
 type OpenDocLite = { partyType: 'Vendor' | 'Customer'; partyNo: string; documentType: string; documentNo: string; externalDocNo?: string; date: string; remaining: number; applyDescription?: string };
 
-// Factura pendiente del proveedor/cliente por el mismo importe (solo si hay una): se propone liquidarla
-function exactDoc(docs: OpenDocLite[], type: string, no: string, amount: number) {
-  const same = docs.filter((d) => d.partyType === type && d.partyNo === no && LIQUIDABLE.test(d.documentType) && Math.round(d.remaining * 100) === Math.round(amount * 100));
-  return same.length === 1 ? same[0] : undefined;
+// Factura pendiente del proveedor/cliente por el mismo importe (evita repetir una ya asignada en otra línea)
+function exactDoc(docs: OpenDocLite[], type: string, no: string, amount: number, usedKeys?: Set<string>) {
+  const same = docs
+    .filter((d) => d.partyType === type && d.partyNo === no && LIQUIDABLE.test(d.documentType) && Math.round(d.remaining * 100) === Math.round(amount * 100))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.documentNo.localeCompare(b.documentNo));
+  const free = usedKeys ? same.filter((d) => !usedKeys.has(`${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`)) : same;
+  return free.length >= 1 ? free[0] : undefined;
 }
 
 type Filter = 'pendiente' | 'registrado' | 'en_diario' | 'cerrado' | 'todos';
@@ -270,6 +273,49 @@ export default function ExtractosPage() {
     [data, drafts]
   );
   const missing = toSend.filter((m) => !drafts[m.id].no || !drafts[m.id].documentNo);
+
+  // Detectar si varias líneas marcadas para enviar liquidan la misma factura superando su importe pendiente
+  const duplicateApplies = useMemo(() => {
+    const dups = new Set<string>();
+    if (!data) return dups;
+    const remByKey = new Map<string, number>();
+    for (const d of data.openDocs || []) {
+      remByKey.set(`${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`, Math.abs(d.remaining));
+    }
+    const groups = new Map<string, Array<{ id: string; absAmt: number }>>();
+    for (const m of toSend) {
+      const dr = drafts[m.id];
+      if (!dr?.appliesTo || !dr.no) continue;
+      const k = `${dr.type}|${dr.no}|${dr.appliesTo.documentType}|${dr.appliesTo.documentNo}`;
+      const list = groups.get(k) || [];
+      list.push({ id: m.id, absAmt: Math.abs(m.amount) });
+      groups.set(k, list);
+    }
+    for (const [k, list] of groups) {
+      if (list.length < 2) continue;
+      const total = list.reduce((s, x) => s + x.absAmt, 0);
+      const rem = remByKey.get(k);
+      if (rem == null || total > rem + 0.005) {
+        for (const x of list) dups.add(x.id);
+      }
+    }
+    return dups;
+  }, [data, toSend, drafts]);
+
+  // Facturas ya elegidas en otras líneas pendientes (para avisar y no repetir al elegir contrapartida)
+  const usedDocOwners = useMemo(() => {
+    const map = new Map<string, Set<string>>();
+    if (!data) return map;
+    for (const m of data.movements) {
+      if (m.status !== 'pendiente') continue;
+      const dr = drafts[m.id];
+      if (!dr?.appliesTo || !dr.no) continue;
+      const k = `${dr.type}|${dr.no}|${dr.appliesTo.documentType}|${dr.appliesTo.documentNo}`;
+      if (!map.has(k)) map.set(k, new Set());
+      map.get(k)!.add(m.id);
+    }
+    return map;
+  }, [data, drafts]);
 
   // Al cambiar la cuenta de un movimiento que se anula con otro, el otro va a la misma cuenta
   const patch = (id: string, p: Partial<Draft>) =>
@@ -738,6 +784,11 @@ export default function ExtractosPage() {
               ))}
               <div className="ml-auto flex items-center gap-2 flex-wrap">
                 {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida o nº de documento</span>}
+                {duplicateApplies.size > 0 && (
+                  <span className="text-xs text-red-700 font-medium">
+                    {duplicateApplies.size} línea(s) liquidan la misma factura (cambia una antes de enviar)
+                  </span>
+                )}
                 {toSend.length > 0 && (
                   <button
                     type="button"
@@ -752,7 +803,7 @@ export default function ExtractosPage() {
                 )}
                 <button
                   type="button"
-                  disabled={!toSend.length || missing.length > 0 || sending || closing || !journalId}
+                  disabled={!toSend.length || missing.length > 0 || duplicateApplies.size > 0 || sending || closing || !journalId}
                   onClick={send}
                   className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white text-sm font-semibold px-4 py-2 rounded-lg"
                 >
@@ -800,6 +851,8 @@ export default function ExtractosPage() {
                       draft={drafts[m.id]}
                       options={data.options}
                       openDocs={data.openDocs || []}
+                      usedDocOwners={usedDocOwners}
+                      duplicateApplies={duplicateApplies.has(m.id)}
                       onPatch={(p) => patch(m.id, p)}
                       onClose={() => closeMovements([m], 'close')}
                       onReopen={() => closeMovements([m], 'reopen')}
@@ -858,6 +911,8 @@ function Row({
   draft,
   options,
   openDocs,
+  usedDocOwners,
+  duplicateApplies,
   onPatch,
   onClose,
   onReopen,
@@ -868,6 +923,8 @@ function Row({
   draft?: Draft;
   options: PickerOptions;
   openDocs: OpenDocLite[];
+  usedDocOwners: Map<string, Set<string>>;
+  duplicateApplies: boolean;
   onPatch: (p: Partial<Draft>) => void;
   onClose: () => void;
   onReopen: () => void;
@@ -1003,7 +1060,11 @@ function Row({
               no={draft.no}
               options={options}
               onChange={(type, no) => {
-                const ex = no ? exactDoc(openDocs, type, no, m.amount) : undefined;
+                const usedByOthers = new Set<string>();
+                for (const [k, owners] of usedDocOwners) {
+                  if ([...owners].some((oid) => oid !== m.id)) usedByOthers.add(k);
+                }
+                const ex = no ? exactDoc(openDocs, type, no, m.amount, usedByOthers) : undefined;
                 onPatch({
                   type,
                   no,
@@ -1014,7 +1075,7 @@ function Row({
               }}
             />
             {(draft.type === 'Vendor' || draft.type === 'Customer') && draft.no && (
-              <ApplyDoc m={m} draft={draft} openDocs={openDocs} onPatch={onPatch} />
+              <ApplyDoc m={m} draft={draft} openDocs={openDocs} usedDocOwners={usedDocOwners} duplicateApplies={duplicateApplies} onPatch={onPatch} />
             )}
             {s ? (
               <div className="text-[11px] text-gray-500 leading-snug">
@@ -1135,11 +1196,30 @@ function AppliedLine({ applied }: { applied: NonNullable<NonNullable<AnalyzedMov
   );
 }
 
-function ApplyDoc({ m, draft, openDocs, onPatch }: { m: AnalyzedMovement; draft: Draft; openDocs: OpenDocLite[]; onPatch: (p: Partial<Draft>) => void }) {
+function ApplyDoc({
+  m,
+  draft,
+  openDocs,
+  usedDocOwners,
+  duplicateApplies,
+  onPatch,
+}: {
+  m: AnalyzedMovement;
+  draft: Draft;
+  openDocs: OpenDocLite[];
+  usedDocOwners: Map<string, Set<string>>;
+  duplicateApplies: boolean;
+  onPatch: (p: Partial<Draft>) => void;
+}) {
   const same = (d: OpenDocLite) => Math.round(d.remaining * 100) === Math.round(m.amount * 100);
+  const fullKey = (d: OpenDocLite) => `${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`;
+  const takenElsewhere = (d: OpenDocLite) => {
+    const owners = usedDocOwners.get(fullKey(d));
+    return Boolean(owners && [...owners].some((oid) => oid !== m.id));
+  };
   const docs = openDocs
     .filter((d) => d.partyType === draft.type && d.partyNo === draft.no && LIQUIDABLE.test(d.documentType) && Math.sign(d.remaining) === Math.sign(m.amount))
-    .sort((a, b) => Number(same(b)) - Number(same(a)) || a.date.localeCompare(b.date));
+    .sort((a, b) => Number(same(b)) - Number(same(a)) || a.date.localeCompare(b.date) || a.documentNo.localeCompare(b.documentNo));
   if (!docs.length) return null;
   const key = (d: { documentType: string; documentNo: string }) => `${d.documentType}|${d.documentNo}`;
   const value = draft.appliesTo ? key(draft.appliesTo) : '';
@@ -1149,35 +1229,66 @@ function ApplyDoc({ m, draft, openDocs, onPatch }: { m: AnalyzedMovement; draft:
   const docName = chosen ? `${DOC_LABEL(chosen.documentType).toLowerCase()} ${chosen.documentNo}` : '';
   const movName = draft.type === 'Vendor' ? (m.amount < 0 ? 'pago' : 'cobro') : m.amount > 0 ? 'cobro' : 'pago';
   return (
-    <div className={`rounded-md border px-2 py-1.5 ${chosen ? (same(chosen) ? 'border-indigo-200 bg-indigo-50/60' : 'border-amber-300 bg-amber-50/70') : 'border-gray-200 bg-gray-50'}`}>
-     <div className="flex items-center gap-2 flex-wrap text-[13px]">
-      <span className="font-semibold text-gray-700">Liquida en BC:</span>
-      <select
-        value={value}
-        onChange={(e) => {
-          const d = docs.find((x) => key(x) === e.target.value);
-          // Al elegir el documento, la descripción se escribe como en BC (p. ej. «PAG. FRA 1892 …»)
-          onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined, ...(d?.applyDescription ? { description: d.applyDescription } : {}) });
-        }}
-        className={`border rounded-md px-2 py-1 bg-white text-[13px] flex-1 min-w-[260px] max-w-[560px] ${chosen ? (same(chosen) ? 'border-indigo-400 text-indigo-900 font-medium' : 'border-amber-400 text-amber-900 font-medium') : 'border-gray-300 text-gray-600'}`}
-      >
-        <option value="">Nada (queda a cuenta)</option>
-        {docs.map((d) => (
-          <option key={key(d)} value={key(d)}>
-            {same(d) ? '✓ ' : ''}
-            {DOC_LABEL(d.documentType)} {d.documentNo}
-            {d.externalDocNo ? ` (${d.externalDocNo})` : ''} · {fdate(d.date)} · {eur(Math.abs(d.remaining))}
-          </option>
-        ))}
-      </select>
-      {!chosen && docs.some(same) && <span className="text-indigo-700">hay uno por el mismo importe (✓)</span>}
-      {chosen && same(chosen) && <span className="text-indigo-700">mismo importe: se cierra del todo</span>}
-     </div>
-      {chosen && !same(chosen) && (
+    <div
+      className={`rounded-md border px-2 py-1.5 ${
+        duplicateApplies
+          ? 'border-red-400 bg-red-50/70'
+          : chosen
+            ? same(chosen)
+              ? 'border-indigo-200 bg-indigo-50/60'
+              : 'border-amber-300 bg-amber-50/70'
+            : 'border-gray-200 bg-gray-50'
+      }`}
+    >
+      <div className="flex items-center gap-2 flex-wrap text-[13px]">
+        <span className="font-semibold text-gray-700">Liquida en BC:</span>
+        <select
+          value={value}
+          onChange={(e) => {
+            const d = docs.find((x) => key(x) === e.target.value);
+            // Al elegir el documento, la descripción se escribe como en BC (p. ej. «PAG. FRA 1892 …»)
+            onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined, ...(d?.applyDescription ? { description: d.applyDescription } : {}) });
+          }}
+          className={`border rounded-md px-2 py-1 bg-white text-[13px] flex-1 min-w-[260px] max-w-[560px] ${
+            duplicateApplies
+              ? 'border-red-400 text-red-900 font-medium'
+              : chosen
+                ? same(chosen)
+                  ? 'border-indigo-400 text-indigo-900 font-medium'
+                  : 'border-amber-400 text-amber-900 font-medium'
+                : 'border-gray-300 text-gray-600'
+          }`}
+        >
+          <option value="">Nada (queda a cuenta)</option>
+          {docs.map((d) => (
+            <option key={key(d)} value={key(d)}>
+              {same(d) ? '✓ ' : ''}
+              {DOC_LABEL(d.documentType)} {d.documentNo}
+              {d.externalDocNo ? ` (${d.externalDocNo})` : ''} · {fdate(d.date)} · {eur(Math.abs(d.remaining))}
+              {takenElsewhere(d) ? ' (ya elegida en otra línea)' : ''}
+            </option>
+          ))}
+        </select>
+        {!chosen && docs.some((d) => same(d) && !takenElsewhere(d)) && <span className="text-indigo-700">hay uno por el mismo importe (✓)</span>}
+        {chosen && same(chosen) && !duplicateApplies && <span className="text-indigo-700">mismo importe: se cierra del todo</span>}
+      </div>
+      {duplicateApplies && chosen && (
+        <div className="mt-1 text-[12px] text-red-700 font-medium flex items-start gap-1">
+          <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+          <span>Otra línea marcada ya liquida {docName} (BC dará error al registrar si dos líneas intentan cerrar la misma factura). Elige otra factura o déjala a cuenta.</span>
+        </div>
+      )}
+      {chosen && !same(chosen) && !duplicateApplies && (
         <div className="mt-1 text-[13px] text-amber-800">
-          {rest > 0
-            ? <>Quedarán <b>{eur(rest)} € pendientes</b> en {docName} ({eur(Math.abs(chosen.remaining))} − {eur(Math.abs(m.amount))}).</>
-            : <>Se cierra {docName} y de este {movName} quedarán <b>{eur(-rest)} € a cuenta</b> ({eur(Math.abs(m.amount))} − {eur(Math.abs(chosen.remaining))}).</>}
+          {rest > 0 ? (
+            <>
+              Quedarán <b>{eur(rest)} € pendientes</b> en {docName} ({eur(Math.abs(chosen.remaining))} − {eur(Math.abs(m.amount))}).
+            </>
+          ) : (
+            <>
+              Se cierra {docName} y de este {movName} quedarán <b>{eur(-rest)} € a cuenta</b> ({eur(Math.abs(m.amount))} − {eur(Math.abs(chosen.remaining))}).
+            </>
+          )}
         </div>
       )}
     </div>

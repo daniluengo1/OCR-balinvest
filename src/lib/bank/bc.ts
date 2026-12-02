@@ -317,6 +317,8 @@ export async function getJournalBankLines(ctx: BcContext, journalId: string, ban
       counter = { type: accType as CounterType, no: accNo };
     }
     if (bankAmount == null) continue;
+    const appType = enumName(l.appliesToDocType || '');
+    const appNo = String(l.appliesToDocNumber || l.appliesToDocNo || '').trim();
     out.push({
       id: l.id,
       date: String(l.postingDate || '').slice(0, 10),
@@ -324,6 +326,7 @@ export async function getJournalBankLines(ctx: BcContext, journalId: string, ban
       description: l.description || '',
       bankAmount,
       counter,
+      ...(appNo ? { appliesTo: { documentType: appType || 'Invoice', documentNo: appNo } } : {}),
     });
   }
   return out;

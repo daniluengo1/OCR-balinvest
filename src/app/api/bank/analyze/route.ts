@@ -12,6 +12,8 @@ import {
   buildProfiles,
   fillTemplate,
   templateFor,
+  openDocKey,
+  normText,
   type PartyProfile,
   type AnalyzedMovement,
   type AppliedInfo,
@@ -167,6 +169,48 @@ export async function POST(req: NextRequest) {
     };
     const profiles = learn.profiles || {};
     const suggester = new Suggester({ bankNo, history, rules, parties: learn.parties, openDocs: liquidable, pairs, glAccounts: learn.glAccounts, profiles });
+
+    // Reserva 1 a 1 de facturas abiertas para que dos movimientos iguales del mismo extracto
+    // (p. ej. dos cobros de 10 € del mismo cliente con 2 facturas abiertas) no liquiden la misma factura en BC.
+    const openDocMap = new Map(liquidable.map((d) => [openDocKey(d), d]));
+    const usedDocs = new Set<string>();
+    for (const jl of journal) {
+      if (jl.counter && jl.appliesTo && (jl.counter.type === 'Vendor' || jl.counter.type === 'Customer')) {
+        const k = openDocKey({ partyType: jl.counter.type, partyNo: jl.counter.no, ...jl.appliesTo });
+        const d = openDocMap.get(k);
+        if (d && Math.abs(Math.abs(d.remaining) - Math.abs(jl.bankAmount)) < 0.005) usedDocs.add(k);
+      }
+    }
+
+    // Priorizar movimientos cuyo concepto menciona explícitamente un nº de factura pendiente
+    const mentionsAnyOpenDoc = (m: (typeof parsed.movements)[number]) => {
+      const nd = normText(m.description);
+      const t = cents(m.amount);
+      return liquidable.some((d) => {
+        if (cents(d.remaining) !== t) return false;
+        const ext = d.externalDocNo ? normText(d.externalDocNo) : '';
+        const doc = d.documentNo ? normText(d.documentNo) : '';
+        return (ext.length >= 4 && nd.includes(ext)) || (doc.length >= 4 && nd.includes(doc));
+      });
+    };
+    const pendingOrder = parsed.movements
+      .map((m, idx) => ({ m, idx, explicit: !matches.has(m.id) && !closedById.has(m.id) && mentionsAnyOpenDoc(m) }))
+      .filter((x) => !matches.has(x.m.id) && !closedById.has(x.m.id))
+      .sort((a, b) => Number(b.explicit) - Number(a.explicit) || a.idx - b.idx);
+
+    const suggestedById = new Map<string, { suggestion?: ReturnType<Suggester['suggest']>[number]; alternatives: ReturnType<Suggester['suggest']> }>();
+    for (const { m } of pendingOrder) {
+      const [suggestion, ...alternatives] = suggester.suggest(m, usedDocs);
+      suggestedById.set(m.id, { suggestion, alternatives });
+      if (suggestion?.appliesTo && (suggestion.counter.type === 'Vendor' || suggestion.counter.type === 'Customer')) {
+        const k = openDocKey({ partyType: suggestion.counter.type, partyNo: suggestion.counter.no, ...suggestion.appliesTo });
+        const d = openDocMap.get(k);
+        if (d && cents(d.remaining) === cents(m.amount)) {
+          usedDocs.add(k);
+        }
+      }
+    }
+
     const movements: AnalyzedMovement[] = parsed.movements.map((m) => {
       const match = matches.get(m.id);
       if (match) {
@@ -175,11 +219,12 @@ export async function POST(req: NextRequest) {
         return { ...m, status: kind, match: { ...rest, applied, counter: rest.counter && { ...rest.counter, name: suggester.nameOf(rest.counter) } } };
       }
       const closed = closedById.get(m.id);
-      const [suggestion, ...alternatives] = suggester.suggest(m);
       if (closed) {
+        const [suggestion, ...alternatives] = suggester.suggest(m);
         return { ...m, status: 'cerrado', closed: { closedAt: closed.closedAt, note: closed.note }, suggestion, alternatives };
       }
-      return { ...m, status: 'pendiente', suggestion, alternatives, note: offsetNote(m) || splitNote(m, history), offsetWith: offsetOf.get(m.id)?.id };
+      const sug = suggestedById.get(m.id);
+      return { ...m, status: 'pendiente', suggestion: sug?.suggestion, alternatives: sug?.alternatives || [], note: offsetNote(m) || splitNote(m, history), offsetWith: offsetOf.get(m.id)?.id };
     });
     // Las dos de una pareja que se anula van a la misma cuenta (la del primer movimiento, el
     // original), sin liquidar facturas: así en BC se compensan
