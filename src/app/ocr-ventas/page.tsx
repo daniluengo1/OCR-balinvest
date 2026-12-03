@@ -123,6 +123,22 @@ export default function OcrVentasPage() {
   const [loadingItems, setLoadingItems] = useState(false);
   const [deferralsData, setDeferralsData] = useState<BcDeferralsResponse | null>(null);
   const [loadingDeferrals, setLoadingDeferrals] = useState(false);
+
+  const refreshDeferrals = async () => {
+    if (!selectedCompany || selectedCompany === 'ALL') return;
+    setLoadingDeferrals(true);
+    try {
+      const r = await fetch(`/api/deferrals?company=${encodeURIComponent(selectedCompany)}&refresh=true`);
+      const data = await r.json();
+      if (data && Array.isArray(data.templates)) {
+        setDeferralsData(data);
+      }
+    } catch (err) {
+      console.warn('Error recargando códigos de fraccionamiento:', err);
+    } finally {
+      setLoadingDeferrals(false);
+    }
+  };
   const [taxGroups, setTaxGroups] = useState<TaxGroup[]>([
     { code: 'IVA21', name: 'IVA 21%', rate: 0.21 },
     { code: 'IVA10', name: 'IVA 10%', rate: 0.10 },
@@ -895,10 +911,19 @@ export default function OcrVentasPage() {
                                   <th className="p-2 min-w-[200px]">Descripción</th>
                                   <th className="p-2 w-20 text-right">Cant.</th>
                                   <th className="p-2 w-24 text-right">Precio Unit.</th>
-                                  <th className="p-2 min-w-[140px]" title="Código de fraccionamiento (periodificación en Business Central)">
+                                  <th className="p-2 min-w-[145px]" title="Código de fraccionamiento (periodificación en Business Central)">
                                     <span className="inline-flex items-center gap-1">
                                       <CalendarClock size={12} className="text-violet-600 shrink-0" />
                                       Fraccionamiento
+                                      <button
+                                        type="button"
+                                        onClick={refreshDeferrals}
+                                        disabled={loadingDeferrals}
+                                        title="Recargar códigos de fraccionamiento de BC (publica la página 1701 en Servicios web de BC si aún no salen)"
+                                        className="p-0.5 text-gray-400 hover:text-violet-600 disabled:opacity-40 cursor-pointer"
+                                      >
+                                        <RefreshCw size={11} className={loadingDeferrals ? 'animate-spin' : ''} />
+                                      </button>
                                     </span>
                                   </th>
                                   <th className="p-2 w-24 text-right">Neto Línea</th>
@@ -1040,7 +1065,7 @@ export default function OcrVentasPage() {
                                           onChange={e => setLine(d.file, i, 'deferralCode', e.target.value.toUpperCase())}
                                           maxLength={10}
                                           placeholder={loadingDeferrals ? 'Cargando…' : 'Cód. fracc.'}
-                                          title="Esta empresa no devuelve plantillas de fraccionamiento por OData (publica la página 1700 en Servicios web de BC para ver el desplegable). Puedes escribir el código manualmente."
+                                          title="Esta empresa no devuelve plantillas de fraccionamiento por OData (publica la página 1701 en Servicios web de BC para ver el desplegable, y la 47 para guardarlos en ventas). Puedes escribir el código manualmente."
                                           className={`border rounded px-1.5 py-1 text-xs w-28 font-mono bg-white ${
                                             l.deferralCode ? 'bg-violet-50/70 border-violet-300 text-violet-900 font-semibold' : 'border-gray-200 text-gray-600'
                                           }`}

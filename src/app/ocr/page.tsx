@@ -221,6 +221,23 @@ export default function OcrPage() {
   const [loadingDimensions, setLoadingDimensions] = useState<boolean>(false);
   const [deferralsData, setDeferralsData] = useState<BcDeferralsResponse | null>(null);
   const [loadingDeferrals, setLoadingDeferrals] = useState<boolean>(false);
+  const [showDeferralHelp, setShowDeferralHelp] = useState<boolean>(false);
+
+  const refreshDeferrals = async () => {
+    if (!selectedCompany || selectedCompany === 'ALL') return;
+    setLoadingDeferrals(true);
+    try {
+      const r = await fetch(`/api/deferrals?company=${encodeURIComponent(selectedCompany)}&refresh=true`);
+      const data = await r.json();
+      if (data && Array.isArray(data.templates)) {
+        setDeferralsData(data);
+      }
+    } catch (err) {
+      console.warn('Error recargando códigos de fraccionamiento:', err);
+    } finally {
+      setLoadingDeferrals(false);
+    }
+  };
   const [taxGroups, setTaxGroups] = useState<TaxGroup[]>([
     { code: 'IVA21', name: 'IVA 21%', rate: 21 },
     { code: 'IVA10', name: 'IVA 10%', rate: 10 },
@@ -820,6 +837,7 @@ export default function OcrPage() {
             accounts={accounts} loadingAccounts={loadingAccounts} items={items} loadingItems={loadingItems} taxGroups={taxGroups}
             companyVendors={companyVendors} fiscalSetup={fiscalSetup} dimensionsData={dimensionsData} loadingDimensions={loadingDimensions}
             deferralsData={deferralsData} loadingDeferrals={loadingDeferrals}
+            onRefreshDeferrals={refreshDeferrals} onOpenDeferralHelp={() => setShowDeferralHelp(true)}
             onRefreshVendors={refreshCompanyVendors} isRefreshingVendors={isRefreshingVendors}
             onAttachNow={() => status[d.file]?.created && uploadAttachments(d.file, status[d.file].created!.id)} st={status[d.file] || {}} selected={selected.has(d.file)}
             onToggle={() => toggle(d.file)} onRemove={() => remove(d.file)} onVendor={v => changeVendor(d, v)}
@@ -878,12 +896,105 @@ export default function OcrPage() {
             }
           }}
         />
+
+        {showDeferralHelp && (
+          <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4" onClick={() => setShowDeferralHelp(false)}>
+            <div className="bg-white rounded-2xl shadow-xl border border-gray-200 max-w-xl w-full p-5 space-y-4" onClick={e => e.stopPropagation()}>
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex items-center gap-2">
+                  <CalendarClock size={20} className="text-violet-600" />
+                  <div>
+                    <h3 className="font-bold text-gray-900 text-base">Códigos de fraccionamiento en Business Central</h3>
+                    <p className="text-xs text-gray-500">Empresa activa: <b>{selectedCompany}</b></p>
+                  </div>
+                </div>
+                <button type="button" onClick={() => setShowDeferralHelp(false)} className="p-1 text-gray-400 hover:text-gray-700 rounded">
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="text-xs text-gray-700 space-y-2 bg-violet-50/70 border border-violet-200 rounded-xl p-3">
+                <p>
+                  La API estándar v2.0 de Microsoft Business Central no expone los <b>códigos de fraccionamiento</b> por defecto.
+                  Para que el desplegable cargue automáticamente los códigos de <b>todas las empresas</b> de este entorno y se guarden en BC,
+                  publica una sola vez estas 2 páginas en <b>Servicios web</b> (busca <i>«Servicios web»</i> en BC → <i>Nuevo</i>):
+                </p>
+                <div className="overflow-x-auto bg-white rounded-lg border border-violet-200">
+                  <table className="w-full text-[11px] text-left">
+                    <thead className="bg-gray-50 text-gray-500 uppercase">
+                      <tr>
+                        <th className="px-2.5 py-1.5">Tipo objeto</th>
+                        <th className="px-2.5 py-1.5">ID objeto</th>
+                        <th className="px-2.5 py-1.5">Nombre servicio</th>
+                        <th className="px-2.5 py-1.5">Para qué sirve</th>
+                        <th className="px-2.5 py-1.5">Estado</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-100">
+                      <tr>
+                        <td className="px-2.5 py-1.5">Página</td>
+                        <td className="px-2.5 py-1.5 font-mono font-bold">1701</td>
+                        <td className="px-2.5 py-1.5 font-mono">Deferral_Templates</td>
+                        <td className="px-2.5 py-1.5">Leer desplegable por empresa</td>
+                        <td className="px-2.5 py-1.5 font-semibold">
+                          {deferralsData?.publishedTemplateService
+                            ? <span className="text-emerald-700">✓ {deferralsData.publishedTemplateService}</span>
+                            : <span className="text-amber-700">Pendiente</span>}
+                        </td>
+                      </tr>
+                      <tr>
+                        <td className="px-2.5 py-1.5">Página</td>
+                        <td className="px-2.5 py-1.5 font-mono font-bold">55</td>
+                        <td className="px-2.5 py-1.5 font-mono">Purchase_Invoice_Lines</td>
+                        <td className="px-2.5 py-1.5">Guardar en factura compra</td>
+                        <td className="px-2.5 py-1.5 font-semibold">
+                          {deferralsData?.publishedPurchaseLineService
+                            ? <span className="text-emerald-700">✓ {deferralsData.publishedPurchaseLineService}</span>
+                            : <span className="text-amber-700">Pendiente</span>}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+                <p className="text-[11px] text-gray-600">
+                  Marca la casilla <b>Publicado</b> en ambas filas. Se configura una única vez para todo el entorno y funciona en todas las empresas.
+                </p>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-xs text-gray-500">
+                  {deferralsData?.templates?.length
+                    ? `✓ ${deferralsData.templates.length} código(s) detectado(s) en ${selectedCompany}`
+                    : 'Aún no se detectan códigos publicados por OData en esta empresa.'}
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={loadingDeferrals}
+                    onClick={refreshDeferrals}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-violet-600 hover:bg-violet-700 disabled:opacity-50 text-white cursor-pointer"
+                  >
+                    <RefreshCw size={13} className={loadingDeferrals ? 'animate-spin' : ''} />
+                    {loadingDeferrals ? 'Comprobando…' : 'Comprobar ahora en BC'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowDeferralHelp(false)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold border border-gray-300 text-gray-700 hover:bg-gray-50 cursor-pointer"
+                  >
+                    Cerrar
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );
 }
 
-function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine, dimensionsData, loadingDimensions, deferralsData, loadingDeferrals, geminiConfigured, onOpenGeminiModal, onReprocess }: {
+function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items, loadingItems, taxGroups, companyVendors = [], fiscalSetup, onRefreshVendors, isRefreshingVendors, onAttachNow, st, selected, onToggle, onRemove, onVendor, onOpenNewVendor, onCreate, setField, setLine, addLine, removeLine, dimensionsData, loadingDimensions, deferralsData, loadingDeferrals, onRefreshDeferrals, onOpenDeferralHelp, geminiConfigured, onOpenGeminiModal, onReprocess }: {
   d: Doc; f?: Form; fileObj?: File; attachments: Attachment[]; accounts: BcAccount[]; loadingAccounts?: boolean; items: BcItem[]; loadingItems?: boolean; taxGroups: TaxGroup[];
   companyVendors?: BcVendor[]; fiscalSetup?: any;
   onRefreshVendors?: () => Promise<void> | void; isRefreshingVendors?: boolean;
@@ -893,6 +1004,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
   addLine: (l?: Line) => void; removeLine: (i: number) => void;
   dimensionsData?: BcDimensionsResponse | null; loadingDimensions?: boolean;
   deferralsData?: BcDeferralsResponse | null; loadingDeferrals?: boolean;
+  onRefreshDeferrals?: () => void; onOpenDeferralHelp?: () => void;
   geminiConfigured?: boolean; onOpenGeminiModal?: () => void; onReprocess?: () => void;
 }) {
   const { selectedCompany, setSelectedCompany, companies, tenantId, environment } = useCompany() as any;
@@ -1374,10 +1486,31 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                   )}
                   <th className="p-2 text-right w-16">Cantidad</th>
                   <th className="p-2 text-right w-24">Coste unit. ({s?.currency || d.currency || d.vendor?.currency || 'EUR'})</th>
-                  <th className="p-2 text-left min-w-[140px]" title="Código de fraccionamiento (periodificación en Business Central)">
+                  <th className="p-2 text-left min-w-[155px]" title="Código de fraccionamiento (periodificación en Business Central)">
                     <div className="flex items-center gap-1">
                       <CalendarClock size={12} className="text-violet-600 shrink-0" />
                       <span className="truncate">Fraccionamiento</span>
+                      {!loadingDeferrals && allDeferralOptions.length === 0 && onOpenDeferralHelp && (
+                        <button
+                          type="button"
+                          onClick={onOpenDeferralHelp}
+                          title="Ver cómo activar el desplegable automático de códigos de fraccionamiento en BC (Servicios web)"
+                          className="ml-0.5 text-[10px] normal-case font-semibold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 border border-amber-300 cursor-pointer shrink-0"
+                        >
+                          Activar
+                        </button>
+                      )}
+                      {onRefreshDeferrals && (
+                        <button
+                          type="button"
+                          onClick={onRefreshDeferrals}
+                          disabled={loadingDeferrals}
+                          title="Recargar códigos de fraccionamiento de BC"
+                          className="p-0.5 text-gray-400 hover:text-violet-600 disabled:opacity-40 cursor-pointer shrink-0"
+                        >
+                          <RefreshCw size={11} className={loadingDeferrals ? 'animate-spin' : ''} />
+                        </button>
+                      )}
                     </div>
                   </th>
                   <th className="p-2 text-right w-20">Neto línea</th>
@@ -1527,7 +1660,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
                           onChange={e => setLine(i, 'deferralCode', e.target.value.toUpperCase())}
                           maxLength={10}
                           placeholder={loadingDeferrals ? 'Cargando…' : 'Cód. fracc.'}
-                          title="Esta empresa no devuelve plantillas de fraccionamiento por OData (publica la página 1700 en Servicios web de BC para ver el desplegable). Puedes escribir el código manualmente."
+                          title="Esta empresa no devuelve plantillas de fraccionamiento por OData (pulsa «Activar» en la cabecera para ver cómo publicar la página 1701 en Servicios web de BC). Puedes escribir el código manualmente."
                           className={`${input} w-28 font-mono text-xs py-1 ${l.deferralCode ? 'bg-violet-50/70 border-violet-300 text-violet-900 font-semibold' : 'text-gray-600'}`}
                         />
                       )}
