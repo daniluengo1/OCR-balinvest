@@ -441,70 +441,141 @@ export async function getAppliedByTxn(ctx: BcContext, from: string, to: string):
   return out;
 }
 
+async function listODataServiceNames(ctx: BcContext): Promise<string[]> {
+  for (const url of [ctx.odataCompanyBase, `${ctx.root}/ODataV4`]) {
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!res.ok) continue;
+      const json: any = await res.json();
+      if (Array.isArray(json?.value)) {
+        const names = json.value.map((x: any) => String(x?.name || x?.url || '').trim()).filter(Boolean);
+        if (names.length > 0) return Array.from(new Set(names));
+      }
+    } catch {
+      // probar siguiente URL
+    }
+  }
+  return [];
+}
+
 async function fetchPostingGlAccounts(ctx: BcContext): Promise<GlAccountInfo[]> {
-  // 1. OData Plan_de_cuentas / Chart_of_Accounts filtra estrictamente Account_Type = 'Posting' (Tipo Registro) y Direct_Posting = true
-  const odataCandidates = [
-    'Plan_de_cuentas',
-    'Plan_de_cuentas_Excel',
-    'Plan_cuentas_Excel',
-    'Chart_of_Accounts',
-    'G_L_Accounts',
-  ];
-  for (const svc of odataCandidates) {
+  // Leer en paralelo API v2.0 /accounts para conocer bloqueadas y directPosting (Page 16 OData no expone Blocked)
+  const v2Promise = tryFetch(
+    `${ctx.apiBase}/accounts?$select=number,displayName,blocked,directPosting`,
+    ctx.token
+  );
+
+  // 1. OData Chart of Accounts (Page 16): filtra estrictamente Account_Type = 'Posting' (Tipo mov. = Registro)
+  // IMPORTANTE: Page 16 NO tiene columna Blocked en OData (incluir Blocked en $filter o $select provoca HTTP 400).
+  const tryOdataService = async (svc: string): Promise<GlAccountInfo[] | null> => {
+    const base = `${ctx.odataCompanyBase}/${encodeURIComponent(svc)}`;
     const rows =
       (await tryFetch(
-        odataUrl(`${ctx.odataCompanyBase}/${svc}`, {
-          $filter: "Account_Type eq 'Posting' and Direct_Posting eq true and Blocked eq false",
+        odataUrl(base, {
+          $filter: "Account_Type eq 'Posting' and Direct_Posting eq true",
           $select: 'No,Name',
         }),
         ctx.token
       )) ||
       (await tryFetch(
-        odataUrl(`${ctx.odataCompanyBase}/${svc}`, {
-          $filter: "Account_Type eq 'Posting' and Direct_Posting eq true",
-          $select: 'No,Name,Blocked',
+        odataUrl(base, {
+          $filter: "Account_Type eq 'Posting'",
+          $select: 'No,Name',
         }),
         ctx.token
       ));
-    if (rows && rows.length > 0) {
-      return rows
-        .filter((a: any) => a.Blocked !== true && a.No)
-        .map((a: any) => ({ no: String(a.No).trim(), name: String(a.Name || '').trim() }))
-        .sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }));
+    if (!rows || rows.length === 0) return null;
+    return rows
+      .map((a: any) => ({ no: String(a.No ?? a.no ?? '').trim(), name: String(a.Name ?? a.name ?? '').trim() }))
+      .filter((a) => Boolean(a.no));
+  };
+
+  const knownServices = [
+    'Plan_de_cuentas',
+    'Plan_de_cuentas_Excel',
+    'Plan_cuentas_Excel',
+    'Chart_of_Accounts',
+    'Chart_of_Accounts_Excel',
+    'Pla_de_comptes',
+    'Pla_de_comptes_Excel',
+    'G_L_Accounts',
+    'GLAccounts',
+    'G_L_Account',
+  ];
+
+  let odataPosting: GlAccountInfo[] | null = null;
+  for (const svc of knownServices) {
+    odataPosting = await tryOdataService(svc);
+    if (odataPosting && odataPosting.length > 0) break;
+  }
+
+  // Si ninguno de los nombres estándar existe, descubrir dinámicamente el servicio de Plan de cuentas en ODataV4
+  if (!odataPosting) {
+    const knownLower = new Set(knownServices.map((s) => s.toLowerCase()));
+    const allServices = await listODataServiceNames(ctx);
+    const discovered = allServices.filter(
+      (s) =>
+        !knownLower.has(s.toLowerCase()) &&
+        /plan.*cuent|pla.*compt|chart.*account|g_?l_?account|cuentas.*contab/i.test(s) &&
+        !/entry|entries|movs|ledger|budget|presup|categor|subcat|line|linea|schedule|setup|config/i.test(s)
+    );
+    for (const svc of discovered) {
+      odataPosting = await tryOdataService(svc);
+      if (odataPosting && odataPosting.length > 0) break;
     }
   }
 
-  // 2. Fallback API v2.0: exigir directPosting === true (en API v2 las cuentas de tipo Mayor/Título/Total tienen directPosting = false)
-  const v2Filtered = await tryFetch(
-    `${ctx.apiBase}/accounts?$filter=accountType eq 'Posting' and directPosting eq true and blocked eq false&$select=number,displayName,accountType,directPosting,blocked`,
-    ctx.token
-  );
-  const v2Direct =
-    v2Filtered && v2Filtered.length > 0
-      ? v2Filtered
-      : await tryFetch(
-          `${ctx.apiBase}/accounts?$filter=directPosting eq true and blocked eq false&$select=number,displayName,directPosting,blocked`,
-          ctx.token
-        );
-  const raw =
-    v2Direct && v2Direct.length > 0
-      ? v2Direct
-      : (await tryFetch(`${ctx.apiBase}/accounts?$filter=blocked eq false&$select=number,displayName,accountType,directPosting,blocked`, ctx.token)) || [];
+  const v2Raw = (await v2Promise) || [];
+  const blockedSet = new Set<string>();
+  const nonDirectSet = new Set<string>();
+  for (const a of v2Raw) {
+    const no = String(a?.number || '').trim();
+    if (!no) continue;
+    if (a.blocked === true) blockedSet.add(no);
+    if (a.directPosting === false) nonDirectSet.add(no);
+  }
 
-  const hasDirectFlag = raw.some((a: any) => typeof a.directPosting === 'boolean');
-  const hasTypeFlag = raw.some((a: any) => typeof a.accountType === 'string' && a.accountType.trim() !== '');
+  if (odataPosting && odataPosting.length > 0) {
+    return odataPosting
+      .filter((a) => !blockedSet.has(a.no) && !nonDirectSet.has(a.no))
+      .sort((a, b) => a.no.localeCompare(b.no));
+  }
 
-  return raw
-    .filter((a: any) => {
-      if (a.blocked === true) return false;
-      if (hasTypeFlag && a.accountType && !/^posting$/i.test(enumName(a.accountType).trim())) return false;
-      if (hasDirectFlag && a.directPosting !== true) return false;
-      // Si el entorno no devolvió ni accountType ni directPosting, descartar títulos cortos de grupos PGC (1, 2, 10, 11, 12...)
-      if (!hasTypeFlag && !hasDirectFlag && /^\d{1,3}$/.test(String(a.number || '').trim())) return false;
-      return Boolean(a.number);
-    })
+  // 2. Fallback API v2.0 (cuando el entorno BC no tiene ningún servicio OData de Plan de cuentas publicado):
+  // En API v2.0 /accounts no existe el campo accountType y muchas cuentas de tipo Mayor (160, 161, 170...)
+  // tienen directPosting = true por defecto en la tabla 15 de BC. Eliminamos:
+  //   a) bloqueadas y sin registro directo
+  //   b) cuentas padre/prefijo de otras subcuentas (ej. 1, 10, 160, 170 si existe 16000001...)
+  //   c) cuentas cortas de 1-4 dígitos si el plan contable usa cuentas de registro de >=6 dígitos (PGC España/Andorra)
+  const allNos = v2Raw.map((a: any) => String(a?.number || '').trim()).filter(Boolean);
+  const longNumericCount = allNos.filter((no) => /^\d{6,}$/.test(no)).length;
+  const isPgcLongChart = longNumericCount >= 20;
+
+  // Construir conjunto de prefijos estrictos para detectar cuentas padre/mayor en O(N * L)
+  const parentPrefixes = new Set<string>();
+  for (const no of allNos) {
+    for (let len = 1; len < no.length; len++) {
+      parentPrefixes.add(no.slice(0, len));
+    }
+  }
+
+  const hasDirectFlag = v2Raw.some((a: any) => typeof a.directPosting === 'boolean');
+  const filtered = v2Raw.filter((a: any) => {
+    const no = String(a?.number || '').trim();
+    if (!no) return false;
+    if (a.blocked === true) return false;
+    if (hasDirectFlag && a.directPosting !== true) return false;
+    if (parentPrefixes.has(no)) return false;
+    if (isPgcLongChart && /^\d{1,4}$/.test(no)) return false;
+    return true;
+  });
+
+  return filtered
     .map((a: any) => ({ no: String(a.number).trim(), name: String(a.displayName || '').trim() }))
-    .sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }));
+    .sort((a, b) => a.no.localeCompare(b.no));
 }
 
 export async function getParties(ctx: BcContext): Promise<{ parties: Party[]; glAccounts: GlAccountInfo[] }> {

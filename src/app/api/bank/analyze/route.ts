@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
     const historyFrom = shift(minDate, -HISTORY_MONTHS * 30);
     const learnData = (c: BcContext) =>
       cached(
-        `bank:learn:v4:${c.tenantId}:${c.companyName}:${historyFrom.slice(0, 7)}`,
+        `bank:learn:v5:${c.tenantId}:${c.companyName}:${historyFrom.slice(0, 7)}`,
         2 * HOUR,
         async () => {
           const today = new Date().toISOString().slice(0, 10);

@@ -47,10 +47,10 @@ export function CounterpartPicker({ type, no, options, onChange }: Props) {
 
   const list = listFor(type, options);
   const selected = list.find((x) => x.no === no);
-  const filtered = useMemo(() => {
+  const { filtered, totalMatches } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const src = q ? list.filter((x) => x.no.toLowerCase().includes(q) || x.name.toLowerCase().includes(q)) : list;
-    return src.slice(0, 100);
+    return { filtered: src.slice(0, 150), totalMatches: src.length };
   }, [list, query]);
 
   const place = () => {
@@ -144,22 +144,29 @@ export function CounterpartPicker({ type, no, options, onChange }: Props) {
                   Nada con «{query}»
                 </div>
               ) : (
-                filtered.map((x) => (
-                  <button
-                    key={x.no}
-                    type="button"
-                    onClick={() => {
-                      onChange(type, x.no, x.name);
-                      setOpen(false);
-                      setQuery('');
-                    }}
-                    className={`w-full text-left px-2.5 py-1.5 flex items-center gap-2 hover:bg-indigo-50 ${x.no === no ? 'bg-indigo-50 font-semibold' : ''}`}
-                  >
-                    <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200 shrink-0">{x.no}</span>
-                    <span className="truncate flex-1">{x.name}</span>
-                    {x.no === no && <Check size={13} className="text-indigo-600 shrink-0" />}
-                  </button>
-                ))
+                <>
+                  {filtered.map((x) => (
+                    <button
+                      key={x.no}
+                      type="button"
+                      onClick={() => {
+                        onChange(type, x.no, x.name);
+                        setOpen(false);
+                        setQuery('');
+                      }}
+                      className={`w-full text-left px-2.5 py-1.5 flex items-center gap-2 hover:bg-indigo-50 ${x.no === no ? 'bg-indigo-50 font-semibold' : ''}`}
+                    >
+                      <span className="font-mono text-[11px] px-1.5 py-0.5 rounded bg-gray-100 border border-gray-200 shrink-0">{x.no}</span>
+                      <span className="truncate flex-1">{x.name}</span>
+                      {x.no === no && <Check size={13} className="text-indigo-600 shrink-0" />}
+                    </button>
+                  ))}
+                  {totalMatches > filtered.length && (
+                    <div className="px-2.5 py-1.5 text-[11px] text-gray-500 bg-gray-50 border-t border-gray-200 sticky bottom-0">
+                      Mostrando {filtered.length} de {totalMatches} · escribe código o nombre para buscar
+                    </div>
+                  )}
+                </>
               )}
             </div>,
             document.body
