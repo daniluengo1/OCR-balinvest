@@ -10,9 +10,11 @@ import {
   FileSpreadsheet,
   Landmark,
   Loader2,
+  Plus,
   RefreshCw,
   RotateCcw,
   Send,
+  Trash2,
   Upload,
   XCircle,
 } from 'lucide-react';
@@ -54,6 +56,27 @@ type Analysis = {
   options: PickerOptions;
 };
 
+type SplitLine = {
+  id: string;
+  type: CounterType;
+  no: string;
+  amount: string; // importe editable con signo del movimiento (ej. -250,00)
+  description: string;
+  documentNo: string;
+  appliesTo?: { documentType: string; documentNo: string };
+};
+
+type SentLineResult = {
+  lineNumber?: number;
+  type?: CounterType;
+  no?: string;
+  amount?: number;
+  documentType?: string;
+  appliedDocType?: string;
+  appliedDocNo?: string;
+  warning?: string;
+};
+
 type Draft = {
   selected: boolean;
   type: CounterType;
@@ -61,9 +84,25 @@ type Draft = {
   description: string;
   documentNo: string;
   appliesTo?: { documentType: string; documentNo: string };
-  sent?: { lineNumber?: number; documentType?: string; appliedDocType?: string; appliedDocNo?: string; warning?: string };
+  splits?: SplitLine[];
+  sent?: SentLineResult & { lines?: SentLineResult[] };
   error?: string;
 };
+
+const parseSplitAmt = (raw: string): number => {
+  const s = String(raw || '').trim().replace(/[€\s]/g, '');
+  if (!s) return 0;
+  const normalized = s.includes(',') && s.includes('.')
+    ? s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')
+    : s.includes(',')
+      ? s.replace(',', '.')
+      : s;
+  const n = parseFloat(normalized);
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+};
+
+const fmtInputAmt = (n: number): string => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',');
+const newSplitId = () => `sp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
 
 type OpenDocLite = { partyType: 'Vendor' | 'Customer'; partyNo: string; documentType: string; documentNo: string; externalDocNo?: string; date: string; remaining: number; applyDescription?: string };
 
@@ -272,7 +311,27 @@ export default function ExtractosPage() {
     () => (data ? data.movements.filter((m) => m.status === 'pendiente' && drafts[m.id]?.selected && !drafts[m.id]?.sent) : []),
     [data, drafts]
   );
-  const missing = toSend.filter((m) => !drafts[m.id].no || !drafts[m.id].documentNo);
+
+  const totalLinesToSend = useMemo(
+    () => toSend.reduce((sum, m) => sum + (drafts[m.id]?.splits?.length || 1), 0),
+    [toSend, drafts]
+  );
+
+  const missing = toSend.filter((m) => {
+    const d = drafts[m.id];
+    if (!d) return true;
+    if (d.splits && d.splits.length > 0) {
+      return d.splits.some((sp) => !sp.no || !sp.documentNo || Math.abs(parseSplitAmt(sp.amount)) < 0.005);
+    }
+    return !d.no || !d.documentNo;
+  });
+
+  const unbalanced = toSend.filter((m) => {
+    const d = drafts[m.id];
+    if (!d?.splits?.length) return false;
+    const sum = d.splits.reduce((acc, sp) => acc + parseSplitAmt(sp.amount), 0);
+    return Math.abs(sum - m.amount) >= 0.005;
+  });
 
   // Detectar si varias líneas marcadas para enviar liquidan la misma factura superando su importe pendiente
   const duplicateApplies = useMemo(() => {
@@ -282,21 +341,31 @@ export default function ExtractosPage() {
     for (const d of data.openDocs || []) {
       remByKey.set(`${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`, Math.abs(d.remaining));
     }
-    const groups = new Map<string, Array<{ id: string; absAmt: number }>>();
+    const groups = new Map<string, Array<{ ownerId: string; absAmt: number }>>();
     for (const m of toSend) {
       const dr = drafts[m.id];
-      if (!dr?.appliesTo || !dr.no) continue;
-      const k = `${dr.type}|${dr.no}|${dr.appliesTo.documentType}|${dr.appliesTo.documentNo}`;
-      const list = groups.get(k) || [];
-      list.push({ id: m.id, absAmt: Math.abs(m.amount) });
-      groups.set(k, list);
+      if (!dr) continue;
+      if (dr.splits && dr.splits.length > 0) {
+        for (const sp of dr.splits) {
+          if (!sp.appliesTo || !sp.no) continue;
+          const k = `${sp.type}|${sp.no}|${sp.appliesTo.documentType}|${sp.appliesTo.documentNo}`;
+          const list = groups.get(k) || [];
+          list.push({ ownerId: `${m.id}::${sp.id}`, absAmt: Math.abs(parseSplitAmt(sp.amount)) });
+          groups.set(k, list);
+        }
+      } else if (dr.appliesTo && dr.no) {
+        const k = `${dr.type}|${dr.no}|${dr.appliesTo.documentType}|${dr.appliesTo.documentNo}`;
+        const list = groups.get(k) || [];
+        list.push({ ownerId: m.id, absAmt: Math.abs(m.amount) });
+        groups.set(k, list);
+      }
     }
     for (const [k, list] of groups) {
       if (list.length < 2) continue;
       const total = list.reduce((s, x) => s + x.absAmt, 0);
       const rem = remByKey.get(k);
       if (rem == null || total > rem + 0.005) {
-        for (const x of list) dups.add(x.id);
+        for (const x of list) dups.add(x.ownerId);
       }
     }
     return dups;
@@ -309,10 +378,19 @@ export default function ExtractosPage() {
     for (const m of data.movements) {
       if (m.status !== 'pendiente') continue;
       const dr = drafts[m.id];
-      if (!dr?.appliesTo || !dr.no) continue;
-      const k = `${dr.type}|${dr.no}|${dr.appliesTo.documentType}|${dr.appliesTo.documentNo}`;
-      if (!map.has(k)) map.set(k, new Set());
-      map.get(k)!.add(m.id);
+      if (!dr) continue;
+      if (dr.splits && dr.splits.length > 0) {
+        for (const sp of dr.splits) {
+          if (!sp.appliesTo || !sp.no) continue;
+          const k = `${sp.type}|${sp.no}|${sp.appliesTo.documentType}|${sp.appliesTo.documentNo}`;
+          if (!map.has(k)) map.set(k, new Set());
+          map.get(k)!.add(`${m.id}::${sp.id}`);
+        }
+      } else if (dr.appliesTo && dr.no) {
+        const k = `${dr.type}|${dr.no}|${dr.appliesTo.documentType}|${dr.appliesTo.documentNo}`;
+        if (!map.has(k)) map.set(k, new Set());
+        map.get(k)!.add(m.id);
+      }
     }
     return map;
   }, [data, drafts]);
@@ -372,25 +450,41 @@ export default function ExtractosPage() {
   );
 
   const send = async () => {
-    if (!data || !toSend.length || missing.length) return;
+    if (!data || !toSend.length || missing.length || unbalanced.length) return;
     const journal = journals.find((j) => j.id === journalId);
     const journalLabel = journal?.kind === 'payment' ? `Diario de pagos (${journal.code})` : `diario ${journal?.code || ''}`;
-    if (!confirm(`Se crearán ${toSend.length} línea(s) en el ${journalLabel} de ${data.company}, sin registrar. ¿Continuar?`)) return;
+    if (!confirm(`Se crearán ${totalLinesToSend} línea(s) en el ${journalLabel} de ${data.company}, sin registrar. ¿Continuar?`)) return;
     setSending(true);
     setSendMsg('');
     try {
-      const lines = toSend.map((m) => {
+      const lines = toSend.flatMap((m) => {
         const d = drafts[m.id];
-        return {
-          movementId: m.id,
-          bankText: m.description,
-          date: m.date,
-          documentNo: d.documentNo,
-          description: d.description,
-          bankAmount: m.amount,
-          counter: { type: d.type, no: d.no },
-          appliesTo: d.appliesTo,
-        };
+        if (d.splits && d.splits.length > 0) {
+          return d.splits.map((sp) => ({
+            movementId: m.id,
+            splitId: sp.id,
+            isSplit: true,
+            bankText: m.description,
+            date: m.date,
+            documentNo: sp.documentNo,
+            description: sp.description,
+            bankAmount: parseSplitAmt(sp.amount),
+            counter: { type: sp.type, no: sp.no },
+            appliesTo: sp.appliesTo,
+          }));
+        }
+        return [
+          {
+            movementId: m.id,
+            bankText: m.description,
+            date: m.date,
+            documentNo: d.documentNo,
+            description: d.description,
+            bankAmount: m.amount,
+            counter: { type: d.type, no: d.no },
+            appliesTo: d.appliesTo,
+          },
+        ];
       });
       const res = await fetch('/api/bank/send', {
         method: 'POST',
@@ -407,8 +501,9 @@ export default function ExtractosPage() {
       if (!res.ok || j.error) throw new Error(j.error || 'Error enviando');
       setDrafts((prev) => {
         const next = { ...prev };
-        for (const r of j.results as Array<{
+        type SendRes = {
           movementId: string;
+          splitId?: string;
           ok: boolean;
           lineNumber?: number;
           documentType?: string;
@@ -416,10 +511,46 @@ export default function ExtractosPage() {
           appliedDocNo?: string;
           error?: string;
           warning?: string;
-        }>) {
-          next[r.movementId] = r.ok
-            ? {
-                ...next[r.movementId],
+        };
+        const byMov = new Map<string, SendRes[]>();
+        for (const r of j.results as SendRes[]) {
+          if (!byMov.has(r.movementId)) byMov.set(r.movementId, []);
+          byMov.get(r.movementId)!.push(r);
+        }
+        for (const [movId, resList] of byMov) {
+          const cur = next[movId];
+          if (!cur) continue;
+          const errs = resList.filter((r) => !r.ok);
+          const oks = resList.filter((r) => r.ok);
+          if (errs.length === 0 && oks.length > 0) {
+            if (cur.splits && cur.splits.length > 0) {
+              const sentLines: SentLineResult[] = oks.map((r) => {
+                const sp = cur.splits!.find((x) => x.id === r.splitId);
+                return {
+                  lineNumber: r.lineNumber,
+                  type: sp?.type,
+                  no: sp?.no,
+                  amount: sp ? parseSplitAmt(sp.amount) : undefined,
+                  documentType: r.documentType,
+                  appliedDocType: r.appliedDocType,
+                  appliedDocNo: r.appliedDocNo,
+                  warning: r.warning,
+                };
+              });
+              next[movId] = {
+                ...cur,
+                sent: {
+                  lineNumber: sentLines[0]?.lineNumber,
+                  warning: sentLines.map((x) => x.warning).filter(Boolean).join(' · ') || undefined,
+                  lines: sentLines,
+                },
+                error: undefined,
+                selected: false,
+              };
+            } else {
+              const r = oks[0];
+              next[movId] = {
+                ...cur,
                 sent: {
                   lineNumber: r.lineNumber,
                   documentType: r.documentType,
@@ -429,8 +560,18 @@ export default function ExtractosPage() {
                 },
                 error: undefined,
                 selected: false,
-              }
-            : { ...next[r.movementId], error: r.error };
+              };
+            }
+          } else {
+            const okSplitIds = new Set(oks.map((r) => r.splitId).filter(Boolean));
+            const remainingSplits = cur.splits && okSplitIds.size ? cur.splits.filter((sp) => !okSplitIds.has(sp.id)) : cur.splits;
+            const errMsg = errs.map((e) => e.error).filter(Boolean).join(' · ');
+            next[movId] = {
+              ...cur,
+              splits: remainingSplits,
+              error: oks.length > 0 ? `${oks.length} línea(s) creada(s) en BC, pero fallaron ${errs.length}: ${errMsg}` : errMsg,
+            };
+          }
         }
         return next;
       });
@@ -723,7 +864,11 @@ export default function ExtractosPage() {
               label="Por registrar"
               value={data.counts.pendiente}
               tone="amber"
-              sub={`${data.movements.filter((m) => m.status === 'pendiente' && m.suggestion).length} con sugerencia · ${Object.values(drafts).filter((d) => d.appliesTo && !d.sent).length} liquidan factura`}
+              sub={`${data.movements.filter((m) => m.status === 'pendiente' && m.suggestion).length} con sugerencia · ${Object.values(drafts).reduce((acc, d) => {
+                if (d.sent) return acc;
+                if (d.splits && d.splits.length > 0) return acc + d.splits.filter((s) => s.appliesTo).length;
+                return acc + (d.appliesTo ? 1 : 0);
+              }, 0)} liquidan factura`}
             />
           </section>
 
@@ -783,7 +928,12 @@ export default function ExtractosPage() {
                 </button>
               ))}
               <div className="ml-auto flex items-center gap-2 flex-wrap">
-                {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida o nº de documento</span>}
+                {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida, importe o nº de documento</span>}
+                {unbalanced.length > 0 && (
+                  <span className="text-xs text-red-700 font-medium">
+                    {unbalanced.length} desglosada(s) no cuadran con el importe del banco
+                  </span>
+                )}
                 {duplicateApplies.size > 0 && (
                   <span className="text-xs text-red-700 font-medium">
                     {duplicateApplies.size} línea(s) liquidan la misma factura (cambia una antes de enviar)
@@ -803,12 +953,12 @@ export default function ExtractosPage() {
                 )}
                 <button
                   type="button"
-                  disabled={!toSend.length || missing.length > 0 || duplicateApplies.size > 0 || sending || closing || !journalId}
+                  disabled={!toSend.length || missing.length > 0 || unbalanced.length > 0 || duplicateApplies.size > 0 || sending || closing || !journalId}
                   onClick={send}
                   className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-700 disabled:bg-gray-300 text-white text-sm font-semibold px-4 py-2 rounded-lg"
                 >
                   {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
-                  Enviar {toSend.length || ''} al {selectedJournal?.kind === 'payment' ? 'Diario de pagos' : 'Diario general'}
+                  Enviar {totalLinesToSend || ''} al {selectedJournal?.kind === 'payment' ? 'Diario de pagos' : 'Diario general'}
                 </button>
               </div>
             </div>
@@ -852,7 +1002,7 @@ export default function ExtractosPage() {
                       options={data.options}
                       openDocs={data.openDocs || []}
                       usedDocOwners={usedDocOwners}
-                      duplicateApplies={duplicateApplies.has(m.id)}
+                      duplicateAppliesSet={duplicateApplies}
                       onPatch={(p) => patch(m.id, p)}
                       onClose={() => closeMovements([m], 'close')}
                       onReopen={() => closeMovements([m], 'reopen')}
@@ -912,7 +1062,7 @@ function Row({
   options,
   openDocs,
   usedDocOwners,
-  duplicateApplies,
+  duplicateAppliesSet,
   onPatch,
   onClose,
   onReopen,
@@ -924,7 +1074,7 @@ function Row({
   options: PickerOptions;
   openDocs: OpenDocLite[];
   usedDocOwners: Map<string, Set<string>>;
-  duplicateApplies: boolean;
+  duplicateAppliesSet: Set<string>;
   onPatch: (p: Partial<Draft>) => void;
   onClose: () => void;
   onReopen: () => void;
@@ -1022,8 +1172,84 @@ function Row({
 
   if (!draft) return null;
   const s = m.suggestion;
+  const isSplit = Boolean(draft.splits && draft.splits.length > 0);
+  const splits = draft.splits || [];
+  const splitSum = isSplit ? Math.round(splits.reduce((acc, sp) => acc + parseSplitAmt(sp.amount), 0) * 100) / 100 : m.amount;
+  const splitDiff = isSplit ? Math.round((m.amount - splitSum) * 100) / 100 : 0;
+  const splitBalanced = Math.abs(splitDiff) < 0.005;
+
+  const startSplit = () => {
+    const first: SplitLine = {
+      id: newSplitId(),
+      type: draft.type,
+      no: draft.no,
+      amount: fmtInputAmt(m.amount),
+      description: draft.description,
+      documentNo: draft.documentNo,
+      appliesTo: draft.appliesTo,
+    };
+    const second: SplitLine = {
+      id: newSplitId(),
+      type: draft.type,
+      no: '',
+      amount: '0,00',
+      description: m.description.slice(0, 100),
+      documentNo: draft.documentNo,
+    };
+    onPatch({ splits: [first, second], selected: true });
+  };
+
+  const addSplitLine = () => {
+    const rem = Math.round((m.amount - splitSum) * 100) / 100;
+    const last = splits[splits.length - 1];
+    const nextLine: SplitLine = {
+      id: newSplitId(),
+      type: last?.type || draft.type,
+      no: '',
+      amount: Math.abs(rem) >= 0.005 ? fmtInputAmt(rem) : '0,00',
+      description: m.description.slice(0, 100),
+      documentNo: last?.documentNo || draft.documentNo,
+    };
+    onPatch({ splits: [...splits, nextLine], selected: true });
+  };
+
+  const patchSplit = (spId: string, p: Partial<SplitLine>) => {
+    onPatch({
+      splits: splits.map((sp) => (sp.id === spId ? { ...sp, ...p } : sp)),
+    });
+  };
+
+  const removeSplitLine = (spId: string) => {
+    const next = splits.filter((sp) => sp.id !== spId);
+    if (next.length <= 1) {
+      const only = next[0];
+      onPatch({
+        splits: undefined,
+        ...(only ? { type: only.type, no: only.no, description: only.description, documentNo: only.documentNo, appliesTo: only.appliesTo } : {}),
+      });
+    } else {
+      onPatch({ splits: next });
+    }
+  };
+
+  const collapseSplit = () => {
+    const first = splits[0];
+    onPatch({
+      splits: undefined,
+      ...(first ? { type: first.type, no: first.no, description: first.description, documentNo: first.documentNo, appliesTo: first.appliesTo } : {}),
+    });
+  };
+
+  const usedByOthersFor = (ownerId: string) => {
+    const out = new Set<string>();
+    for (const [k, owners] of usedDocOwners) {
+      if ([...owners].some((oid) => oid !== ownerId)) out.add(k);
+    }
+    return out;
+  };
+
   return (
-    <tr className={draft.sent ? 'bg-emerald-50/50' : draft.error ? 'bg-red-50/60' : ''}>
+    <tr className={draft.sent ? 'bg-emerald-50/50' : draft.error ? 'bg-red-50/60' : isSplit ? 'bg-indigo-50/20' : ''}>
       <td className="px-3 py-2 align-top">
         {draft.sent ? (
           <CheckCircle2 size={15} className="text-emerald-600" />
@@ -1034,116 +1260,311 @@ function Row({
       {dateCell}
       {text}
       {amount}
-      <td className="px-2 py-2 align-top">
-        {draft.sent ? (
-          <div className="text-xs text-emerald-800 space-y-1">
-            <div>
-              Enviado al diario{draft.sent.lineNumber ? ` (línea ${draft.sent.lineNumber})` : ''} · {TYPE_LABEL[draft.type]} {draft.no}
-              {draft.sent.documentType && <span className="ml-1.5 text-[11px] text-emerald-700">({DOC_LABEL(draft.sent.documentType)})</span>}
-            </div>
-            {draft.sent.appliedDocNo && (
-              <div className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
-                ✓ Liq. por nº documento: <span className="font-mono">{draft.sent.appliedDocNo}</span>
-              </div>
-            )}
-            {draft.sent.warning && (
-              <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 flex items-start gap-1.5">
-                <AlertTriangle size={13} className="shrink-0 mt-0.5" />
-                <span>{draft.sent.warning}</span>
-              </div>
-            )}
-          </div>
-        ) : (
-          <div className="space-y-1">
-            <CounterpartPicker
-              type={draft.type}
-              no={draft.no}
-              options={options}
-              onChange={(type, no) => {
-                const usedByOthers = new Set<string>();
-                for (const [k, owners] of usedDocOwners) {
-                  if ([...owners].some((oid) => oid !== m.id)) usedByOthers.add(k);
-                }
-                const ex = no ? exactDoc(openDocs, type, no, m.amount, usedByOthers) : undefined;
-                onPatch({
-                  type,
-                  no,
-                  appliesTo: ex ? { documentType: ex.documentType, documentNo: ex.documentNo } : undefined,
-                  ...(ex?.applyDescription ? { description: ex.applyDescription } : {}),
-                  selected: Boolean(no) || draft.selected,
-                });
-              }}
-            />
-            {(draft.type === 'Vendor' || draft.type === 'Customer') && draft.no && (
-              <ApplyDoc m={m} draft={draft} openDocs={openDocs} usedDocOwners={usedDocOwners} duplicateApplies={duplicateApplies} onPatch={onPatch} />
-            )}
-            {s ? (
-              <div className="text-[11px] text-gray-500 leading-snug">
-                <span className={`inline-block font-semibold px-1.5 rounded border mr-1 ${CONF_STYLE[s.confidence]}`}>{s.confidence}</span>
-                {s.reason}
-              </div>
-            ) : (
-              <div className="text-[11px] text-gray-400">Sin sugerencia: elige la contrapartida.</div>
-            )}
-            {m.alternatives && m.alternatives.length > 0 && (
-              <div className="flex flex-wrap gap-1">
-                {m.alternatives.map((a) => (
-                  <button
-                    key={`${a.counter.type}${a.counter.no}`}
-                    type="button"
-                    onClick={() =>
-                      onPatch({ type: a.counter.type as CounterType, no: a.counter.no, description: a.description.slice(0, 100), appliesTo: a.appliesTo, selected: true })
-                    }
-                    title={a.reason}
-                    className="text-[10px] px-1.5 py-0.5 rounded border border-gray-200 bg-gray-50 hover:bg-indigo-50 hover:border-indigo-200 text-gray-600 max-w-[260px] truncate"
-                  >
-                    {TYPE_LABEL[a.counter.type as CounterType]} {a.counter.no} {a.counter.name || ''}
-                  </button>
+      {draft.sent ? (
+        <>
+          <td className="px-2 py-2 align-top">
+            {draft.sent.lines && draft.sent.lines.length > 1 ? (
+              <div className="text-xs text-emerald-800 space-y-1">
+                <div className="font-semibold">Enviadas {draft.sent.lines.length} líneas al diario:</div>
+                {draft.sent.lines.map((sl, idx) => (
+                  <div key={idx} className="flex flex-wrap items-center gap-1.5 text-[11px] bg-white/80 border border-emerald-200 rounded px-2 py-1">
+                    <span className="font-mono text-emerald-700">#{sl.lineNumber || idx + 1}</span>
+                    <span>
+                      {sl.type ? TYPE_LABEL[sl.type] : ''} {sl.no}
+                    </span>
+                    {sl.amount != null && <span className="font-mono font-semibold">({eur(sl.amount)} €)</span>}
+                    {sl.appliedDocNo && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono">
+                        ✓ Liq. {sl.appliedDocNo}
+                      </span>
+                    )}
+                    {sl.warning && <span className="text-amber-700">⚠ {sl.warning}</span>}
+                  </div>
                 ))}
               </div>
+            ) : (
+              <div className="text-xs text-emerald-800 space-y-1">
+                <div>
+                  Enviado al diario{draft.sent.lineNumber ? ` (línea ${draft.sent.lineNumber})` : ''} · {TYPE_LABEL[draft.type]} {draft.no}
+                  {draft.sent.documentType && <span className="ml-1.5 text-[11px] text-emerald-700">({DOC_LABEL(draft.sent.documentType)})</span>}
+                </div>
+                {draft.sent.appliedDocNo && (
+                  <div className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200">
+                    ✓ Liq. por nº documento: <span className="font-mono">{draft.sent.appliedDocNo}</span>
+                  </div>
+                )}
+                {draft.sent.warning && (
+                  <div className="text-amber-800 bg-amber-50 border border-amber-200 rounded px-2 py-1 flex items-start gap-1.5">
+                    <AlertTriangle size={13} className="shrink-0 mt-0.5" />
+                    <span>{draft.sent.warning}</span>
+                  </div>
+                )}
+              </div>
             )}
-            {m.note && <div className="text-[11px] text-amber-700">{m.note}</div>}
+          </td>
+          <td className="px-2 py-2 align-top">{feedback}</td>
+        </>
+      ) : isSplit ? (
+        <td className="px-2 py-2 align-top" colSpan={2}>
+          <div className="rounded-xl border border-indigo-200 bg-white p-2.5 space-y-2 shadow-2xs">
+            <div className="flex items-center justify-between gap-2 flex-wrap border-b border-gray-100 pb-2">
+              <div className="flex items-center gap-2 flex-wrap text-xs">
+                <span className="font-semibold text-indigo-900">Desglose ({splits.length} líneas)</span>
+                {splitBalanced ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    ✓ Cuadra ({eur(splitSum)} €)
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300">
+                    Suma {eur(splitSum)} € · Resto por repartir: {eur(splitDiff)} €
+                  </span>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={addSplitLine}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white"
+                >
+                  <Plus size={12} /> Añadir línea
+                </button>
+                <button
+                  type="button"
+                  onClick={collapseSplit}
+                  title="Volver a una única línea por el importe total"
+                  className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-600"
+                >
+                  Línea única
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              {splits.map((sp, idx) => {
+                const spAmt = parseSplitAmt(sp.amount);
+                const ownerId = `${m.id}::${sp.id}`;
+                const spDup = duplicateAppliesSet.has(ownerId);
+                const fillRest = Math.round((spAmt + splitDiff) * 100) / 100;
+                return (
+                  <div key={sp.id} className="rounded-lg border border-gray-200 bg-gray-50/60 p-2 space-y-1.5">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="text-[10px] font-mono font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 rounded px-1.5 py-0.5 shrink-0">
+                        #{idx + 1}
+                      </span>
+                      <div className="flex-1 min-w-[230px]">
+                        <CounterpartPicker
+                          type={sp.type}
+                          no={sp.no}
+                          options={options}
+                          onChange={(type, no) => {
+                            const ex = no && Math.abs(spAmt) >= 0.005 ? exactDoc(openDocs, type, no, spAmt, usedByOthersFor(ownerId)) : undefined;
+                            patchSplit(sp.id, {
+                              type,
+                              no,
+                              appliesTo: ex ? { documentType: ex.documentType, documentNo: ex.documentNo } : undefined,
+                              ...(ex?.applyDescription ? { description: ex.applyDescription } : {}),
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center gap-1">
+                        <input
+                          value={sp.amount}
+                          onChange={(e) => patchSplit(sp.id, { amount: e.target.value })}
+                          placeholder={fmtInputAmt(m.amount)}
+                          title="Importe de esta línea (con signo: negativo = pago, positivo = cobro)"
+                          className={`w-24 text-right font-mono text-xs border rounded-md px-2 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 ${
+                            Math.abs(spAmt) < 0.005 ? 'border-amber-400 bg-amber-50/50' : spAmt < 0 ? 'border-gray-300 text-red-700' : 'border-gray-300 text-emerald-700'
+                          }`}
+                        />
+                        {!splitBalanced && Math.abs(fillRest) >= 0.005 && (
+                          <button
+                            type="button"
+                            onClick={() => patchSplit(sp.id, { amount: fmtInputAmt(fillRest) })}
+                            title={`Ajustar esta línea a ${eur(fillRest)} € para que cuadre el desglose`}
+                            className="text-[10px] font-medium px-1.5 py-1 rounded border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 whitespace-nowrap"
+                          >
+                            = resto
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        value={sp.description}
+                        maxLength={100}
+                        onChange={(e) => patchSplit(sp.id, { description: e.target.value })}
+                        placeholder="Descripción"
+                        className="flex-1 min-w-[150px] text-xs border border-gray-300 rounded-md px-2 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                      />
+                      <input
+                        value={sp.documentNo}
+                        maxLength={20}
+                        onChange={(e) => patchSplit(sp.id, { documentNo: e.target.value })}
+                        placeholder="Nº doc."
+                        className={`w-28 text-xs font-mono border rounded-md px-2 py-1.5 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 ${
+                          sp.documentNo ? 'border-gray-300' : 'border-amber-400 bg-amber-50/50'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => removeSplitLine(sp.id)}
+                        title="Quitar esta línea"
+                        className="p-1 rounded text-gray-400 hover:text-red-600 hover:bg-red-50 shrink-0"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    {(sp.type === 'Vendor' || sp.type === 'Customer') && sp.no && Math.abs(spAmt) >= 0.005 && (
+                      <ApplyDoc
+                        ownerId={ownerId}
+                        amount={spAmt}
+                        partyType={sp.type}
+                        partyNo={sp.no}
+                        appliesTo={sp.appliesTo}
+                        openDocs={openDocs}
+                        usedDocOwners={usedDocOwners}
+                        duplicateApplies={spDup}
+                        onSelectDoc={(d) =>
+                          patchSplit(sp.id, {
+                            appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined,
+                            ...(d?.applyDescription ? { description: d.applyDescription } : {}),
+                          })
+                        }
+                      />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
             {draft.error && (
               <div className="text-[11px] text-red-700 flex gap-1">
                 <XCircle size={12} className="shrink-0 mt-0.5" /> {draft.error}
               </div>
             )}
+
+            <div className="flex items-center gap-1.5 flex-wrap pt-1">
+              <button
+                type="button"
+                disabled={closing}
+                onClick={onClose}
+                title="Marcar esta línea como cuadrada/cerrada y sacarla de pendientes (no se envía a BC)"
+                className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-700 disabled:opacity-50"
+              >
+                <CheckCheck size={12} /> Cuadrada
+              </button>
+              {feedback}
+            </div>
           </div>
-        )}
-      </td>
-      <td className="px-2 py-2 align-top">
-        {!draft.sent && (
-          <div className="space-y-1">
-            <input
-              value={draft.description}
-              maxLength={100}
-              onChange={(e) => onPatch({ description: e.target.value })}
-              className="w-full text-xs border border-gray-300 rounded-md px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-            />
-            <input
-              value={draft.documentNo}
-              maxLength={20}
-              onChange={(e) => onPatch({ documentNo: e.target.value })}
-              className={`w-36 text-xs font-mono border rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 ${draft.documentNo ? 'border-gray-300' : 'border-amber-400 bg-amber-50/50'}`}
-              placeholder="Nº documento"
-            />
-          </div>
-        )}
-        <div className={`flex items-center gap-1.5 flex-wrap ${draft.sent ? '' : 'mt-1.5'}`}>
-          {!draft.sent && (
-            <button
-              type="button"
-              disabled={closing}
-              onClick={onClose}
-              title="Marcar esta línea como cuadrada/cerrada y sacarla de pendientes (no se envía a BC)"
-              className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-700 disabled:opacity-50"
-            >
-              <CheckCheck size={12} /> Cuadrada
-            </button>
-          )}
-          {feedback}
-        </div>
-      </td>
+        </td>
+      ) : (
+        <>
+          <td className="px-2 py-2 align-top">
+            <div className="space-y-1">
+              <CounterpartPicker
+                type={draft.type}
+                no={draft.no}
+                options={options}
+                onChange={(type, no) => {
+                  const ex = no ? exactDoc(openDocs, type, no, m.amount, usedByOthersFor(m.id)) : undefined;
+                  onPatch({
+                    type,
+                    no,
+                    appliesTo: ex ? { documentType: ex.documentType, documentNo: ex.documentNo } : undefined,
+                    ...(ex?.applyDescription ? { description: ex.applyDescription } : {}),
+                    selected: Boolean(no) || draft.selected,
+                  });
+                }}
+              />
+              {(draft.type === 'Vendor' || draft.type === 'Customer') && draft.no && (
+                <ApplyDoc
+                  ownerId={m.id}
+                  amount={m.amount}
+                  partyType={draft.type}
+                  partyNo={draft.no}
+                  appliesTo={draft.appliesTo}
+                  openDocs={openDocs}
+                  usedDocOwners={usedDocOwners}
+                  duplicateApplies={duplicateAppliesSet.has(m.id)}
+                  onSelectDoc={(d) =>
+                    onPatch({
+                      appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined,
+                      ...(d?.applyDescription ? { description: d.applyDescription } : {}),
+                    })
+                  }
+                />
+              )}
+              {s ? (
+                <div className="text-[11px] text-gray-500 leading-snug">
+                  <span className={`inline-block font-semibold px-1.5 rounded border mr-1 ${CONF_STYLE[s.confidence]}`}>{s.confidence}</span>
+                  {s.reason}
+                </div>
+              ) : (
+                <div className="text-[11px] text-gray-400">Sin sugerencia: elige la contrapartida.</div>
+              )}
+              {m.alternatives && m.alternatives.length > 0 && (
+                <div className="flex flex-wrap gap-1">
+                  {m.alternatives.map((a) => (
+                    <button
+                      key={`${a.counter.type}${a.counter.no}`}
+                      type="button"
+                      onClick={() =>
+                        onPatch({ type: a.counter.type as CounterType, no: a.counter.no, description: a.description.slice(0, 100), appliesTo: a.appliesTo, selected: true })
+                      }
+                      title={a.reason}
+                      className="text-[10px] px-1.5 py-0.5 rounded border border-gray-200 bg-gray-50 hover:bg-indigo-50 hover:border-indigo-200 text-gray-600 max-w-[260px] truncate"
+                    >
+                      {TYPE_LABEL[a.counter.type as CounterType]} {a.counter.no} {a.counter.name || ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {m.note && <div className="text-[11px] text-amber-700">{m.note}</div>}
+              {draft.error && (
+                <div className="text-[11px] text-red-700 flex gap-1">
+                  <XCircle size={12} className="shrink-0 mt-0.5" /> {draft.error}
+                </div>
+              )}
+            </div>
+          </td>
+          <td className="px-2 py-2 align-top">
+            <div className="space-y-1">
+              <input
+                value={draft.description}
+                maxLength={100}
+                onChange={(e) => onPatch({ description: e.target.value })}
+                className="w-full text-xs border border-gray-300 rounded-md px-2 py-1.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
+              <input
+                value={draft.documentNo}
+                maxLength={20}
+                onChange={(e) => onPatch({ documentNo: e.target.value })}
+                className={`w-36 text-xs font-mono border rounded-md px-2 py-1 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 ${draft.documentNo ? 'border-gray-300' : 'border-amber-400 bg-amber-50/50'}`}
+                placeholder="Nº documento"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+              <button
+                type="button"
+                onClick={startSplit}
+                title="Dividir este movimiento en varias líneas para el diario (p. ej. repartir en varias cuentas o facturas)"
+                className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700"
+              >
+                <Plus size={12} /> Añadir línea
+              </button>
+              <button
+                type="button"
+                disabled={closing}
+                onClick={onClose}
+                title="Marcar esta línea como cuadrada/cerrada y sacarla de pendientes (no se envía a BC)"
+                className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-700 disabled:opacity-50"
+              >
+                <CheckCheck size={12} /> Cuadrada
+              </button>
+              {feedback}
+            </div>
+          </td>
+        </>
+      )}
     </tr>
   );
 }
@@ -1197,37 +1618,43 @@ function AppliedLine({ applied }: { applied: NonNullable<NonNullable<AnalyzedMov
 }
 
 function ApplyDoc({
-  m,
-  draft,
+  ownerId,
+  amount,
+  partyType,
+  partyNo,
+  appliesTo,
   openDocs,
   usedDocOwners,
   duplicateApplies,
-  onPatch,
+  onSelectDoc,
 }: {
-  m: AnalyzedMovement;
-  draft: Draft;
+  ownerId: string;
+  amount: number;
+  partyType: CounterType;
+  partyNo: string;
+  appliesTo?: { documentType: string; documentNo: string };
   openDocs: OpenDocLite[];
   usedDocOwners: Map<string, Set<string>>;
   duplicateApplies: boolean;
-  onPatch: (p: Partial<Draft>) => void;
+  onSelectDoc: (doc?: OpenDocLite) => void;
 }) {
-  const same = (d: OpenDocLite) => Math.round(d.remaining * 100) === Math.round(m.amount * 100);
+  const same = (d: OpenDocLite) => Math.round(d.remaining * 100) === Math.round(amount * 100);
   const fullKey = (d: OpenDocLite) => `${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`;
   const takenElsewhere = (d: OpenDocLite) => {
     const owners = usedDocOwners.get(fullKey(d));
-    return Boolean(owners && [...owners].some((oid) => oid !== m.id));
+    return Boolean(owners && [...owners].some((oid) => oid !== ownerId));
   };
   const docs = openDocs
-    .filter((d) => d.partyType === draft.type && d.partyNo === draft.no && LIQUIDABLE.test(d.documentType) && Math.sign(d.remaining) === Math.sign(m.amount))
+    .filter((d) => d.partyType === partyType && d.partyNo === partyNo && LIQUIDABLE.test(d.documentType) && Math.sign(d.remaining) === Math.sign(amount))
     .sort((a, b) => Number(same(b)) - Number(same(a)) || a.date.localeCompare(b.date) || a.documentNo.localeCompare(b.documentNo));
   if (!docs.length) return null;
   const key = (d: { documentType: string; documentNo: string }) => `${d.documentType}|${d.documentNo}`;
-  const value = draft.appliesTo ? key(draft.appliesTo) : '';
+  const value = appliesTo ? key(appliesTo) : '';
   const chosen = docs.find((d) => key(d) === value);
   // Si el importe no coincide, qué queda abierto y por cuánto
-  const rest = chosen ? Math.abs(chosen.remaining) - Math.abs(m.amount) : 0;
+  const rest = chosen ? Math.abs(chosen.remaining) - Math.abs(amount) : 0;
   const docName = chosen ? `${DOC_LABEL(chosen.documentType).toLowerCase()} ${chosen.documentNo}` : '';
-  const movName = draft.type === 'Vendor' ? (m.amount < 0 ? 'pago' : 'cobro') : m.amount > 0 ? 'cobro' : 'pago';
+  const movName = partyType === 'Vendor' ? (amount < 0 ? 'pago' : 'cobro') : amount > 0 ? 'cobro' : 'pago';
   return (
     <div
       className={`rounded-md border px-2 py-1.5 ${
@@ -1246,8 +1673,7 @@ function ApplyDoc({
           value={value}
           onChange={(e) => {
             const d = docs.find((x) => key(x) === e.target.value);
-            // Al elegir el documento, la descripción se escribe como en BC (p. ej. «PAG. FRA 1892 …»)
-            onPatch({ appliesTo: d ? { documentType: d.documentType, documentNo: d.documentNo } : undefined, ...(d?.applyDescription ? { description: d.applyDescription } : {}) });
+            onSelectDoc(d);
           }}
           className={`border rounded-md px-2 py-1 bg-white text-[13px] flex-1 min-w-[260px] max-w-[560px] ${
             duplicateApplies
@@ -1282,11 +1708,11 @@ function ApplyDoc({
         <div className="mt-1 text-[13px] text-amber-800">
           {rest > 0 ? (
             <>
-              Quedarán <b>{eur(rest)} € pendientes</b> en {docName} ({eur(Math.abs(chosen.remaining))} − {eur(Math.abs(m.amount))}).
+              Quedarán <b>{eur(rest)} € pendientes</b> en {docName} ({eur(Math.abs(chosen.remaining))} − {eur(Math.abs(amount))}).
             </>
           ) : (
             <>
-              Se cierra {docName} y de este {movName} quedarán <b>{eur(-rest)} € a cuenta</b> ({eur(Math.abs(m.amount))} − {eur(Math.abs(chosen.remaining))}).
+              Se cierra {docName} y de este {movName} quedarán <b>{eur(-rest)} € a cuenta</b> ({eur(Math.abs(amount))} − {eur(Math.abs(chosen.remaining))}).
             </>
           )}
         </div>

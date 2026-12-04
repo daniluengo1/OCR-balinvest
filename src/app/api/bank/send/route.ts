@@ -9,7 +9,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
-type Line = JournalLineToCreate & { movementId: string; bankText: string };
+type Line = JournalLineToCreate & { movementId: string; splitId?: string; isSplit?: boolean; bankText: string };
 
 // Crea en el diario (General Journal o Diario de pagos) las líneas elegidas (sin registrarlas) y aprende de lo elegido
 export async function POST(req: NextRequest) {
@@ -26,11 +26,15 @@ export async function POST(req: NextRequest) {
     for (const l of lines) {
       if (!l.counter?.type || !l.counter?.no) return NextResponse.json({ error: `Falta la contrapartida en «${l.bankText}».` }, { status: 400 });
       if (!l.documentNo) return NextResponse.json({ error: `Falta el nº de documento en «${l.bankText}».` }, { status: 400 });
+      if (!Number.isFinite(l.bankAmount) || Math.abs(l.bankAmount) < 0.005) {
+        return NextResponse.json({ error: `El importe debe ser distinto de 0 en «${l.bankText}».` }, { status: 400 });
+      }
     }
 
     const ctx = await getBcContext(company);
     const results: Array<{
       movementId: string;
+      splitId?: string;
       ok: boolean;
       lineNumber?: number;
       documentType?: string;
@@ -44,6 +48,7 @@ export async function POST(req: NextRequest) {
         const r = await createJournalLine(ctx, journalId, bankNo, l, journalMeta);
         results.push({
           movementId: l.movementId,
+          splitId: l.splitId,
           ok: true,
           lineNumber: r.lineNumber,
           documentType: r.documentType,
@@ -52,21 +57,26 @@ export async function POST(req: NextRequest) {
           warning: r.appliedWarning,
         });
       } catch (e: any) {
-        results.push({ movementId: l.movementId, ok: false, error: e?.message || String(e) });
+        results.push({ movementId: l.movementId, splitId: l.splitId, ok: false, error: e?.message || String(e) });
       }
     }
 
-    const sent = lines.filter((l) => results.find((r) => r.movementId === l.movementId)?.ok);
-    if (sent.length) {
+    const sent = lines.filter((l) =>
+      results.find((r) => r.movementId === l.movementId && (l.splitId ? r.splitId === l.splitId : !r.splitId))?.ok
+    );
+    const singleSent = sent.filter((l) => !l.isSplit);
+    if (singleSent.length) {
       const key = `bank_rules:${ctx.tenantId}:${ctx.companyName}`;
       const rules = await readSetting<LearnedRule[]>(key, []);
       await writeSetting(
         key,
         learnRules(
           rules,
-          sent.map((l) => ({ bankNo, text: l.bankText, amount: l.bankAmount, counter: { type: l.counter.type, no: l.counter.no }, description: l.description, confirmed: true, date: l.date }))
+          singleSent.map((l) => ({ bankNo, text: l.bankText, amount: l.bankAmount, counter: { type: l.counter.type, no: l.counter.no }, description: l.description, confirmed: true, date: l.date }))
         )
       );
+    }
+    if (sent.length) {
       const journalLabel = journalMeta?.kind === 'payment' ? 'Diario de pagos' : 'General Journal';
       await logAction('Extractos bancarios', `${sent.length} línea(s) del banco ${bankNo} enviadas al ${journalLabel}`, ctx.companyName);
     }

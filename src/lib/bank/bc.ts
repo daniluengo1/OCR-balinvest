@@ -441,12 +441,78 @@ export async function getAppliedByTxn(ctx: BcContext, from: string, to: string):
   return out;
 }
 
+async function fetchPostingGlAccounts(ctx: BcContext): Promise<GlAccountInfo[]> {
+  // 1. OData Plan_de_cuentas / Chart_of_Accounts filtra estrictamente Account_Type = 'Posting' (Tipo Registro) y Direct_Posting = true
+  const odataCandidates = [
+    'Plan_de_cuentas',
+    'Plan_de_cuentas_Excel',
+    'Plan_cuentas_Excel',
+    'Chart_of_Accounts',
+    'G_L_Accounts',
+  ];
+  for (const svc of odataCandidates) {
+    const rows =
+      (await tryFetch(
+        odataUrl(`${ctx.odataCompanyBase}/${svc}`, {
+          $filter: "Account_Type eq 'Posting' and Direct_Posting eq true and Blocked eq false",
+          $select: 'No,Name',
+        }),
+        ctx.token
+      )) ||
+      (await tryFetch(
+        odataUrl(`${ctx.odataCompanyBase}/${svc}`, {
+          $filter: "Account_Type eq 'Posting' and Direct_Posting eq true",
+          $select: 'No,Name,Blocked',
+        }),
+        ctx.token
+      ));
+    if (rows && rows.length > 0) {
+      return rows
+        .filter((a: any) => a.Blocked !== true && a.No)
+        .map((a: any) => ({ no: String(a.No).trim(), name: String(a.Name || '').trim() }))
+        .sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }));
+    }
+  }
+
+  // 2. Fallback API v2.0: exigir directPosting === true (en API v2 las cuentas de tipo Mayor/Título/Total tienen directPosting = false)
+  const v2Filtered = await tryFetch(
+    `${ctx.apiBase}/accounts?$filter=accountType eq 'Posting' and directPosting eq true and blocked eq false&$select=number,displayName,accountType,directPosting,blocked`,
+    ctx.token
+  );
+  const v2Direct =
+    v2Filtered && v2Filtered.length > 0
+      ? v2Filtered
+      : await tryFetch(
+          `${ctx.apiBase}/accounts?$filter=directPosting eq true and blocked eq false&$select=number,displayName,directPosting,blocked`,
+          ctx.token
+        );
+  const raw =
+    v2Direct && v2Direct.length > 0
+      ? v2Direct
+      : (await tryFetch(`${ctx.apiBase}/accounts?$filter=blocked eq false&$select=number,displayName,accountType,directPosting,blocked`, ctx.token)) || [];
+
+  const hasDirectFlag = raw.some((a: any) => typeof a.directPosting === 'boolean');
+  const hasTypeFlag = raw.some((a: any) => typeof a.accountType === 'string' && a.accountType.trim() !== '');
+
+  return raw
+    .filter((a: any) => {
+      if (a.blocked === true) return false;
+      if (hasTypeFlag && a.accountType && !/^posting$/i.test(enumName(a.accountType).trim())) return false;
+      if (hasDirectFlag && a.directPosting !== true) return false;
+      // Si el entorno no devolvió ni accountType ni directPosting, descartar títulos cortos de grupos PGC (1, 2, 10, 11, 12...)
+      if (!hasTypeFlag && !hasDirectFlag && /^\d{1,3}$/.test(String(a.number || '').trim())) return false;
+      return Boolean(a.number);
+    })
+    .map((a: any) => ({ no: String(a.number).trim(), name: String(a.displayName || '').trim() }))
+    .sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }));
+}
+
 export async function getParties(ctx: BcContext): Promise<{ parties: Party[]; glAccounts: GlAccountInfo[] }> {
-  const [vendors, customers, banks, accounts, employees] = await Promise.all([
+  const [vendors, customers, banks, glAccounts, employees] = await Promise.all([
     tryFetch(`${ctx.apiBase}/vendors?$select=number,displayName,blocked`, ctx.token),
     tryFetch(`${ctx.apiBase}/customers?$select=number,displayName,blocked`, ctx.token),
     tryFetch(`${ctx.apiBase}/bankAccounts?$select=number,displayName,iban`, ctx.token),
-    tryFetch(`${ctx.apiBase}/accounts?$filter=accountType eq 'Posting'&$select=number,displayName,directPosting,blocked`, ctx.token),
+    fetchPostingGlAccounts(ctx),
     tryFetch(`${ctx.apiBase}/employees?$select=number,displayName`, ctx.token),
   ]);
   const parties: Party[] = [
@@ -455,10 +521,6 @@ export async function getParties(ctx: BcContext): Promise<{ parties: Party[]; gl
     ...(banks || []).map((b: any) => ({ type: 'Bank Account' as const, no: b.number, name: b.displayName || b.number, iban: b.iban })),
     ...(employees || []).map((e: any) => ({ type: 'Employee' as const, no: e.number, name: e.displayName || e.number })),
   ];
-  const glAccounts = (accounts || [])
-    .filter((a: any) => a.directPosting !== false && a.blocked !== true)
-    .map((a: any) => ({ no: a.number, name: a.displayName || '' }))
-    .sort((a, b) => a.no.localeCompare(b.no, undefined, { numeric: true }));
   return { parties, glAccounts };
 }
 
