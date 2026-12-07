@@ -408,6 +408,7 @@
        "key": "result",
        "label": "Resultado del ejercicio",
        "style": "indent",
+       "note": "3",
        "values": {
         "n": -1974408.71,
         "n1": -1226503.62

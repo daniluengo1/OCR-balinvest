@@ -37,7 +37,7 @@ const PASSIU: Line[] = [
   { key: "reserves", ca: "Reserves", es: "Reservas", acc: ["111", "112", "113", "114", "115", "116", "118", "119"], style: "indent" },
   { key: "accprop", ca: "Instruments de capital propis", es: "Instrumentos de capital propios", acc: ["108", "109"], style: "indent" },
   { key: "resant", ca: "Resultats d’exercicis anteriors", es: "Resultados de ejercicios anteriores", acc: ["120", "121"], style: "indent" },
-  { key: "result", ca: "Resultat de l’exercici", es: "Resultado del ejercicio", acc: ["129", "6", "7"], style: "indent" },
+  { key: "result", ca: "Resultat de l’exercici", es: "Resultado del ejercicio", note: "3", acc: ["129", "6", "7"], style: "indent" },
   { key: "divcompte", ca: "Dividend a compte", es: "Dividendo a cuenta", acc: ["557"], style: "indent" },
   { key: "pnc", ca: "PASSIU NO CORRENT", es: "PASIVO NO CORRIENTE", style: "subtotal", sumOf: ["provlt", "deuteslt", "grupslt", "subvp", "pid"] },
   { key: "provlt", ca: "Provisions a llarg termini", es: "Provisiones a largo plazo", note: "13", acc: ["14"], style: "indent" },
