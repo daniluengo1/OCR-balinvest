@@ -22,7 +22,9 @@ type Src = (c: Ctx) => string;
 /* ------------------------------ formato ------------------------------ */
 
 export const xmlNum = (v: number) => (Math.abs(v) < 0.005 ? "0.00" : `${Math.abs(v).toFixed(2)}${v < 0 ? "-" : ""}`);
-const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+// Los saltos de línea van como &#10;: e-tràmits elimina los saltos literales al importar y conserva estos
+// (comprobado con la nota 4).
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/ *\r?\n/g, "&#10;");
 
 const cell = (tid: string, row: string, col: string): Src => ({ R }) => xmlNum(R.num(tid, row, col));
 const cellInt = (tid: string, row: string, col: string): Src => ({ R }) => String(Math.round(R.num(tid, row, col)));
