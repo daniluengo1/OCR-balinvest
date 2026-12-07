@@ -559,12 +559,16 @@ function EditableParagraph({ text }: { text: string }) {
   );
 }
 
-function TextInput({ id, def, multiline, label }: { id: string; def?: string; multiline?: boolean; label?: string }) {
+function TextInput({ id, def, multiline, label, disabled }: { id: string; def?: string; multiline?: boolean; label?: string; disabled?: boolean }) {
   const { set, field } = useEd();
   const value = field(id, def);
-  const cls = "w-full rounded border border-zinc-300 bg-white px-2 py-1 font-sans text-sm outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500";
+  // Bloqueado (detalle de un Sí/No que está en No): se ve el texto que iría, en gris y sin poder editarlo.
+  const look = disabled
+    ? "cursor-not-allowed border-zinc-200 bg-zinc-100 text-zinc-400"
+    : "border-zinc-300 bg-white focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500";
+  const cls = `w-full rounded border px-2 py-1 font-sans text-sm outline-none ${look}`;
   return multiline ? (
-    <textarea aria-label={label} className={`${cls} min-h-[4.5rem] [field-sizing:content]`} value={value} onChange={(e) => set(id, e.target.value, true)} />
+    <textarea aria-label={label} disabled={disabled} className={`${cls} min-h-[4.5rem] [field-sizing:content]`} value={value} onChange={(e) => set(id, e.target.value, true)} />
   ) : (
     <input aria-label={label} className={cls} value={value} onChange={(e) => set(id, e.target.value, true)} />
   );
@@ -621,12 +625,19 @@ function YesNo({ block: b }: { block: Extract<Block, { t: "yesno" }> }) {
           <NumberInput valueKey={b.amount.id} />
         </label>
       )}
-      {b.detail && (!b.detail.onlyYes || value === true) && (
-        <div className="flex flex-col gap-1 pl-4">
-          <span className="text-sm text-zinc-600 dark:text-zinc-400">{b.detail.label}</span>
-          <TextInput id={b.detail.id} def={b.detail.def} multiline label={b.detail.label} />
-        </div>
-      )}
+      {b.detail && (() => {
+        // Detalle «En cas afirmatiu»: fuera del Sí se ve bloqueado, para que se note que ahí va texto.
+        const locked = Boolean(b.detail.onlyYes) && value !== true;
+        return (
+          <div className="flex flex-col gap-1 pl-4" title={locked ? t("onlyYesHint") : undefined}>
+            <span className={`text-sm ${locked ? "text-zinc-400 dark:text-zinc-600" : "text-zinc-600 dark:text-zinc-400"}`}>
+              {b.detail.label}
+              {locked && <span className="ml-2 text-xs italic">{t("onlyYesHint")}</span>}
+            </span>
+            <TextInput id={b.detail.id} def={b.detail.def} multiline label={b.detail.label} disabled={locked} />
+          </div>
+        );
+      })()}
     </div>
   );
 }

@@ -199,6 +199,7 @@ const DICT = {
   description: ["Descripció…", "Descripción…"],
   yes: ["Sí", "Sí"],
   no: ["No", "No"],
+  onlyYesHint: ["Només s’omple si la resposta és «Sí»", "Solo se rellena si la respuesta es «Sí»"],
   origin: ["Origen", "Origen"],
   computedValue: ["Valor calculat", "Valor calculado"],
   resetToBc: ["Tornar al valor calculat de BC", "Volver al valor calculado de BC"],
