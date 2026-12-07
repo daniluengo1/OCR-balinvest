@@ -29,6 +29,8 @@ const cellInt = (tid: string, row: string, col: string): Src => ({ R }) => Strin
 const field = (id: string): Src => ({ doc, saved }) => fieldText(doc, saved, id);
 const yes = (id: string): Src => ({ saved }) => (saved[id] === true ? "1" : "0");
 const no = (id: string): Src => ({ saved }) => (saved[id] === false ? "1" : "0");
+/** Texto de un detalle «En cas afirmatiu…»: solo viaja si la pregunta está en Sí. */
+const fieldIfYes = (yesId: string, id: string): Src => ({ doc, saved }) => (saved[yesId] === true ? fieldText(doc, saved, id) : "");
 const savedNum = (id: string): Src => ({ saved }) => xmlNum(typeof saved[id] === "number" ? (saved[id] as number) : 0);
 
 /* ------------------------- localización de etiquetas ------------------------- */
@@ -114,6 +116,11 @@ function buildAssignments(): Map<number, Src> {
   byName("805B3_NOCANCRCOM", no("n2.canvis"));
   byName("805B3_ERRORSI", yes("n2.errors"));
   byName("805B3_ERRORNO", no("n2.errors"));
+  // Textos de detalle de la nota 2 (casillas comprobadas con un XML descargado de e-tràmits).
+  byName("805B3_HIPOTESIS", field("n2.funcionament.obs"), 759);
+  byName("805B3_RAONS", field("n2.principis.obs"), 1855);
+  byName("805B3_INFOCOMP", field("n2.canvis.obs"), 760);
+  byName("805B3_EXPLIC", field("n2.errors.obs"), 1856);
 
   // Nota 3
   rows("805B3", [828, 830, 832, 834], "n3.base", ["r129", "r120", "r114", "r119"], ["prop", "aprov"]);
@@ -130,6 +137,7 @@ function buildAssignments(): Map<number, Src> {
   byName("805B3_IMPORT", savedNum("n3.dividends.import"), 810);
   byName("805B3_SILIMDISDI", yes("n3.limitacions"));
   byName("805B3_NOLIMDISDI", no("n3.limitacions"));
+  byName("805B3_OBSERDIVIDENDS", field("n3.limitacions.obs"), 761);
 
   // Nota 4 (texto completo)
   byName("805B3_NOTA", ({ doc, saved }) => nota4Text(doc, saved));
@@ -192,15 +200,19 @@ function buildAssignments(): Map<number, Src> {
   rows("805B3", 1378, "n8.det.n1", DET, ["cost", "costam"]);
   byName("805B3_PERCGLOBSI", yes("n8.percglobal"), 1396);
   byName("805B3_PERCGLOBNO", no("n8.percglobal"), 1397);
+  byName("805B3_DESCR", fieldIfYes("n8.percglobal", "n8.percglobal.obs"), 1857);
   rows("805B3", 1431, "n8.vr.n", ["nc", "nc_pat", "nc_fons", "nc_deute", "nc_com", "nc_der", "nc_alt", "c", "c_pat", "c_fons", "c_deute", "c_com", "c_der", "c_efec", "total"], ["cot", "est"]);
   byName("805B3_REONABLESI", yes("n8.estimacions"));
   byName("805B3_REONABLENO", no("n8.estimacions"));
+  byName("805B3_DETAL", fieldIfYes("n8.estimacions", "n8.estimacions.obs"), 1858);
 
   // Nota 9 — existències
   rows("805B3", 1463, "n9.valor", ["mer", "mat", "cur", "aca", "alt", "bes", "total"], YN);
   rows("805B3", 1477, "n9.correccions", ["mer", "mat", "cur", "aca", "alt", "total"], YN);
   byName("805B3_PERCGLOBSI", yes("n9.percglobal"), 1489);
   byName("805B3_PERCGLOBNO", no("n9.percglobal"), 1491);
+  byName("805B3_SUCCES", field("n9.successos"), 1858);
+  byName("805B3_CRETIR", fieldIfYes("n9.percglobal", "n9.percglobal.obs"), 1859);
 
   // Nota 10 — patrimoni net
   byName("805B3_NOMPART", cellInt("n10.participacions", "r1", "nombre"), 1491);
@@ -216,6 +228,11 @@ function buildAssignments(): Map<number, Src> {
   byName("805B3_CAPPROPGARSI", yes("n10.garantia"));
   byName("805B3_CAPPROPGARNO", no("n10.garantia"));
   rows("805B3", 1509, "n10.garantia.t", ["r1"], ["nom", "preu", "reserva"]);
+  // Observaciones de la nota 10: cuatro casillas con el mismo nombre (10.5, 10.6, 10.7 y 10.3).
+  byName("805B3_OBSERV", field("n10.reserves.obs"), 1860);
+  byName("805B3_OBSERV", field("n10.propies.desti"), 1861);
+  byName("805B3_OBSERV", field("n10.garantia.obs"), 1862);
+  byName("805B3_OBSERV", field("n10.restriccions.obs"), 1863);
 
   // Nota 11 — passius financers
   rows("805B3", [1512, 1515, 1518], "n11.cat", ["costam", "neg", "total"], YN);
@@ -256,8 +273,11 @@ function buildAssignments(): Map<number, Src> {
   // Nota 13 — provisions (totales; las filas van como lista)
   [["ini", 1659, 1675], ["ent", 1663, 1678], ["sor", 1666, 1681], ["tra", 1669, 1684], ["fin", 1672, 1687]].forEach(([ck, a, b]) => {
     put(a as number, "805B3", cell("n13.mov.n", "total", ck as string));
-    put(b as number, "805B3", cell("n13.mov.n1", "total", ck as string));
+    // 1687 se repite: TOTAL (saldo final), PASIUS (13.2) y ALTRES (13.3).
+    put(b as number, "805B3", cell("n13.mov.n1", "total", ck as string), b === 1687 ? "805B3_TOTAL" : undefined);
   });
+  byName("805B3_PASIUS", field("n13.contingents"), 1687);
+  byName("805B3_ALTRES", field("n13.altres"), 1687);
 
   // Nota 14 — situació fiscal
   const IS = ["rca", "dts", "dtm", "dps", "dpm", "bin", "aju", "tip", "bru", "ded", "mer"];
@@ -293,6 +313,8 @@ function buildAssignments(): Map<number, Src> {
 
   // Nota 15
   byName("805B3_ALTRES", field("n15.altres"), 1852);
+  byName("805B3_ALTRES", field("n15.vinculades"), 1853);
+  byName("805B3_FETS", field("n15.posteriors"), 1854);
 
   return out;
 }
