@@ -871,6 +871,8 @@ function nota14(c: Ctx): Note {
       ], { addRows: true, total: true }),
       { t: "h", text: c.t("14.6. Altres crèdits fiscals", "14.6. Otros créditos fiscales") },
       manualTable("n14.credits", c.t("14.6.1. Deduccions", "14.6.1. Deducciones"), [money("gen", c.t("Generades", "Generadas")), money("apl", c.t("Aplicades", "Aplicadas")), money("pen", c.t("Pendents d'aplicar", "Pendientes de aplicar")), money("act", c.t("Actiu diferit comptabilitzat (import)", "Activo diferido contabilizado (importe)"))], [], { addRows: true, total: true }),
+      { t: "h", text: c.t("14.7. Altres consideracions", "14.7. Otras consideraciones") },
+      { t: "textarea", id: "n14.altres", num: "14.7.1.", label: c.t("Altres consideracions", "Otras consideraciones") },
     ],
   };
 }

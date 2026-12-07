@@ -311,6 +311,7 @@ function buildAssignments(): Map<number, Src> {
   byName("805B3_APLICADESTOTAL", cell("n14.credits", "total", "apl"));
   byName("805B3_PENDAPLITOTAL", cell("n14.credits", "total", "pen"));
   byName("805B3_ACTIUDIFCOMPTOTAL", cell("n14.credits", "total", "act"), 1850);
+  byName("805B3_ALTRES", field("n14.altres"), 1851); // 14.7.1. Altres consideracions
 
 
   // Nota 15

@@ -10392,6 +10392,14 @@
        }
       }
      ]
+    },
+    {
+     "h": "14.7. Otras consideraciones"
+    },
+    {
+     "textarea": "n14.altres",
+     "label": "Otras consideraciones",
+     "value": ""
     }
    ]
   },
@@ -10421,48 +10429,48 @@
        "key": "r1",
        "label": "Participaciones en partes vinculadas",
        "values": {
-        "n": 911.47,
-        "n1": -1019.97
+        "n": 1128.46,
+        "n1": 1236.95
        }
       },
       {
        "key": "r2",
        "label": "Créditos a largo plazo con partes vinculadas",
        "values": {
-        "n": 1128.46,
-        "n1": 1236.95
+        "n": 1345.44,
+        "n1": 83.93
        }
       },
       {
        "key": "r3",
        "label": "Créditos a corto plazo con partes vinculadas",
        "values": {
-        "n": 1345.44,
-        "n1": 83.93
+        "n": -192.42,
+        "n1": 300.91
        }
       },
       {
        "key": "r4",
        "label": "Cuenta corriente con socios y administradores",
        "values": {
-        "n": -192.42,
-        "n1": 300.91
+        "n": 409.4,
+        "n1": 517.89
        }
       },
       {
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "n": 409.4,
-        "n1": 517.89
+        "n": 626.38,
+        "n1": -734.87
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "n": 626.38,
-        "n1": -734.87
+        "n": 843.36,
+        "n1": 951.85
        }
       },
       {
@@ -10470,8 +10478,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 4228.73,
-        "n1": 384.84
+        "n": 4160.62,
+        "n1": 2356.66
        }
       }
      ]
@@ -10488,40 +10496,40 @@
        "key": "r1",
        "label": "Deudas a largo plazo con partes vinculadas",
        "values": {
-        "n": 951.85,
-        "n1": 1060.34
+        "n": 1168.83,
+        "n1": -1277.32
        }
       },
       {
        "key": "r2",
        "label": "Deudas a corto plazo con partes vinculadas",
        "values": {
-        "n": 1168.83,
-        "n1": -1277.32
+        "n": 15.81,
+        "n1": 124.3
        }
       },
       {
        "key": "r3",
        "label": "Cuenta corriente con socios y administradores",
        "values": {
-        "n": 15.81,
-        "n1": 124.3
+        "n": 232.79,
+        "n1": 341.28
        }
       },
       {
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "n": 232.79,
-        "n1": 341.28
+        "n": -449.77,
+        "n1": 558.26
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "n": -449.77,
-        "n1": 558.26
+        "n": 666.75,
+        "n1": 775.24
        }
       },
       {
@@ -10529,8 +10537,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 1919.51,
-        "n1": 806.86
+        "n": 1634.41,
+        "n1": 521.76
        }
       }
      ]
@@ -10547,32 +10555,32 @@
        "key": "r1",
        "label": "Transacciones con partes vinculadas",
        "values": {
-        "n": 775.24,
-        "n1": 883.73
+        "n": -992.22,
+        "n1": 1100.71
        }
       },
       {
        "key": "r2",
        "label": "Intereses con partes vinculadas",
        "values": {
-        "n": -992.22,
-        "n1": 1100.71
+        "n": 1209.2,
+        "n1": 1317.69
        }
       },
       {
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "n": 1209.2,
-        "n1": 1317.69
+        "n": 56.18,
+        "n1": -164.67
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "n": 56.18,
-        "n1": -164.67
+        "n": 273.16,
+        "n1": 381.65
        }
       },
       {
@@ -10580,8 +10588,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 1048.4,
-        "n1": 3137.46
+        "n": 546.32,
+        "n1": 2635.38
        }
       }
      ]
