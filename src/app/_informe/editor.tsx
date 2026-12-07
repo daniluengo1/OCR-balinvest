@@ -164,6 +164,17 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
   );
 
   const form = view === "b3" ? undefined : doc.forms.find((f) => f.key === view);
+  // Descuadres del balance y la PiG: se avisan arriba en todas las pantallas y antes de descargar el PDF o el XML.
+  const issues = useMemo(
+    () => doc.forms.flatMap((f) => f.blocks).flatMap((b) => (b.t === "table" ? (checkIssue(b, R, doc.lang as Lang) ?? []) : [])),
+    [doc, R],
+  );
+  const [blocked, setBlocked] = useState<string | null>(null);
+  const guard = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!issues.length) return;
+    e.preventDefault();
+    setBlocked(e.currentTarget.href);
+  };
 
   const [info, setInfo] = useState(false);
 
@@ -210,13 +221,13 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
           actions={
             <div className="flex flex-col items-end gap-1.5">
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <a href={`/api/export/pdf?any=${doc.year}&part=${view}`} className={btnSecondary} title={t("exportTitle")}>
+                <a href={`/api/export/pdf?any=${doc.year}&part=${view}`} onClick={guard} className={btnSecondary} title={t("exportTitle")}>
                   <IconDownload /> {t("exportPdf")} {form?.number ?? "805-B3"}
                 </a>
-                <a href={`/api/export/pdf?any=${doc.year}&part=all`} className={btnSecondary} title={t("exportTitle")}>
+                <a href={`/api/export/pdf?any=${doc.year}&part=all`} onClick={guard} className={btnSecondary} title={t("exportTitle")}>
                   <IconDownload /> {t("exportPdfAll")}
                 </a>
-                <a href={`/api/export/xml?any=${doc.year}&part=${view}`} className={btnPrimary} title={t("exportTitle")}>
+                <a href={`/api/export/xml?any=${doc.year}&part=${view}`} onClick={guard} className={btnPrimary} title={t("exportTitle")}>
                   <IconDownload /> {t("exportXml")} ({form?.number.replace("-", "") ?? "805B3"})
                 </a>
                 <MailButton view={view} formNumber={form?.number ?? "805-B3"} />
@@ -228,6 +239,55 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
         />
 
         <SinBcBanner />
+
+        {issues.length > 0 && (
+          <div role="alert" className="flex items-start gap-3 rounded-xl border-2 border-red-500 bg-red-50 px-4 py-3 font-sans text-red-900">
+            <span className="text-2xl leading-none" aria-hidden>
+              ⚠
+            </span>
+            <div className="flex flex-col gap-1">
+              <p className="text-base font-bold">{t("checkBanner")}</p>
+              {issues.map((m) => (
+                <p key={m} className="text-sm font-medium">
+                  {m}
+                </p>
+              ))}
+            </div>
+          </div>
+        )}
+        {blocked && (
+          <Modal
+            title={t("exportBlockedTitle")}
+            onClose={() => setBlocked(null)}
+            footer={
+              <>
+                <button
+                  type="button"
+                  className={btnSecondary}
+                  onClick={() => {
+                    const url = blocked;
+                    setBlocked(null);
+                    window.location.assign(url);
+                  }}
+                >
+                  {t("exportAnyway")}
+                </button>
+                <button type="button" className={btnPrimary} onClick={() => setBlocked(null)}>
+                  {t("exportBlockedBack")}
+                </button>
+              </>
+            }
+          >
+            <div role="alert" className="flex flex-col gap-2 rounded-lg border-2 border-red-500 bg-red-50 px-4 py-3 text-red-900">
+              {issues.map((m) => (
+                <p key={m} className="text-sm font-semibold">
+                  ⚠ {m}
+                </p>
+              ))}
+            </div>
+            <p>{t("exportBlockedText")}</p>
+          </Modal>
+        )}
 
         <div className="sticky top-0 z-10 -mx-1 flex flex-col gap-2 rounded-xl border border-zinc-200 bg-white/95 px-4 py-2.5 shadow-sm backdrop-blur">
           {view === "b3" && (
@@ -664,6 +724,19 @@ function NumberInput({ valueKey }: { valueKey: string }) {
 /* Tablas                                                              */
 /* ------------------------------------------------------------------ */
 
+/** Comprobación de una tabla que no se cumple (p. ej. el balance no cuadra): mensaje con el ejercicio y la diferencia. */
+function checkIssue(tb: TableBlock, R: ReturnType<typeof makeResolver>, lang: Lang): string | null {
+  if (!tb.check) return null;
+  const parts = tb.check.equals.split(".");
+  const [tid, rk] = [parts.slice(0, -1).join("."), parts.at(-1)!];
+  // Se dice qué columna (ejercicio) no cuadra y por cuánto: a veces solo falla el comparativo por céntimos
+  const bad = tb.cols
+    .map((c) => ({ c, a: R.num(tb.id, tb.check!.row, c.key), b: R.num(tid, rk, c.key) }))
+    .filter((x) => Math.abs(x.a - x.b) > 0.005)
+    .map((x) => tr(lang, "checkDiff", { col: x.c.label, a: fmt(x.a), b: fmt(x.b), d: fmt(Math.abs(x.a - x.b)) }));
+  return bad.length ? `${tb.check.message} ${bad.join(" · ")}` : null;
+}
+
 function TableView({ t: tb }: { t: TableBlock }) {
   const { saved, set, R, t, doc } = useEd();
   const rows = rowsOf(tb, saved);
@@ -682,17 +755,7 @@ function TableView({ t: tb }: { t: TableBlock }) {
   };
   const removable = (row: Row) => tb.addRows && row.key !== tb.totalRow && !row.sumOf && !row.formula && row.style !== "header";
 
-  let check: string | null = null;
-  if (tb.check) {
-    const parts = tb.check.equals.split(".");
-    const [tid, rk] = [parts.slice(0, -1).join("."), parts.at(-1)!];
-    // Se dice qué columna (ejercicio) no cuadra y por cuánto: a veces solo falla el comparativo por céntimos
-    const bad = tb.cols
-      .map((c) => ({ c, a: R.num(tb.id, tb.check!.row, c.key), b: R.num(tid, rk, c.key) }))
-      .filter((x) => Math.abs(x.a - x.b) > 0.005)
-      .map((x) => tr(doc.lang as Lang, "checkDiff", { col: x.c.label, a: fmt(x.a), b: fmt(x.b), d: fmt(Math.abs(x.a - x.b)) }));
-    if (bad.length) check = `${tb.check.message} ${bad.join(" · ")}`;
-  }
+  const check = checkIssue(tb, R, doc.lang as Lang);
 
   return (
     <div className="flex flex-col gap-1">
@@ -727,7 +790,11 @@ function TableView({ t: tb }: { t: TableBlock }) {
           )}
         </div>
       )}
-      {check && <p className="font-sans text-xs font-medium text-red-700 dark:text-red-400">⚠ {check}</p>}
+      {check && (
+        <p role="alert" className="rounded-lg border-2 border-red-500 bg-red-50 px-3 py-2.5 font-sans text-sm font-semibold text-red-800">
+          ⚠ {check}
+        </p>
+      )}
     </div>
   );
 }
