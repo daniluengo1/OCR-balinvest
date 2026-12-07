@@ -352,6 +352,8 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
   throw new Error(`Google API: No se pudo obtener respuesta válida. [${errors.join(' | ')}]`);
 }
 
+let lastLocalOcr: { key: string; maxPages: number; text: string } | null = null;
+
 // OCR de alto rendimiento para PDFs escaneados o fotocopias
 export async function ocrPdfBuffer(
   data: Uint8Array,
@@ -392,8 +394,22 @@ export async function ocrPdfBuffer(
           scale: 2.0,
         });
         const res = await worker.recognize(Buffer.from(img));
-        if (res?.data?.text) {
-          pageTexts.push(res.data.text);
+        let pageText: string = res?.data?.text || '';
+        // El cuadro de totales va en recuadros que la lectura de la página entera se salta: se vuelve a leer
+        // solo el pie (30 % inferior) a más resolución y se añade al final.
+        if (p === 1 || p === numPages) {
+          try {
+            const big = Buffer.from(await renderPageAsImage(data.slice(), p, { canvasImport: () => getCanvasModule(), scale: 3.0 }));
+            const [w, h] = [big.readUInt32BE(16), big.readUInt32BE(20)]; // cabecera PNG (IHDR)
+            const top = Math.round(h * 0.7);
+            const foot = await worker.recognize(big, { rectangle: { left: 0, top, width: w, height: h - top } });
+            if (foot?.data?.text?.trim()) pageText = pageText + '\n' + foot.data.text;
+          } catch (footErr: any) {
+            console.warn('Aviso leyendo el pie de la página ' + p + ' para OCR local:', footErr?.message);
+          }
+        }
+        if (pageText) {
+          pageTexts.push(pageText);
         }
       } catch (pageErr: any) {
         console.warn(`Aviso renderizando página ${p} para OCR local:`, pageErr?.message);
@@ -405,11 +421,18 @@ export async function ocrPdfBuffer(
   };
 
   const timeoutPromise = new Promise<string>((_, reject) =>
-    setTimeout(() => reject(new Error('OCR execution timeout')), 12000)
+    setTimeout(() => reject(new Error('OCR execution timeout')), 25000)
   );
 
+  // processPdf pide el OCR dos veces para un escaneado (texto y cabecera): la segunda reutiliza la primera.
+  let sum = 0;
+  for (let i = 0; i < data.length; i += Math.max(1, Math.floor(data.length / 512))) sum = (sum * 31 + data[i]) >>> 0;
+  const cacheKey = data.length + ':' + sum;
+  if (lastLocalOcr && lastLocalOcr.key === cacheKey && lastLocalOcr.maxPages >= maxPages) return lastLocalOcr.text;
   try {
-    return await Promise.race([ocrWork(), timeoutPromise]);
+    const text = await Promise.race([ocrWork(), timeoutPromise]);
+    if (text) lastLocalOcr = { key: cacheKey, maxPages, text };
+    return text;
   } catch (err: any) {
     console.warn('OCR local cancelado o falló:', err?.message);
     if (warningsCollector) warningsCollector.push(`No se ha podido leer el PDF escaneado (OCR): ${err?.message || 'error desconocido'}`);
@@ -858,6 +881,7 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
 
   const words = new Set(norm(vendorSearchText).split(/[^a-z0-9]+/));
   const textSquashed = squash(text);
+  const wordList = [...words];
   // Dominios de correo/web escritos en la factura («comercialtarres.ad»): el nombre del emisor suele ir dentro.
   const textDomains = [...norm(text).matchAll(/([a-z0-9-]{6,})\.(?:ad|com|es|cat|net|org|fr|eu)\b/g)].map(m => m[1].replace(/-/g, ''));
   // NRT con la letra final leída como cifra por el OCR («NRT L-701555-2» por L-701555-Z)
@@ -932,6 +956,12 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
     }
     // Cada palabra debe ser una palabra exacta en el documento (buscamos en vendorSearchText y en text general)
     let hit = nw.filter(w => w.length >= 3 && !STOP.has(w) && (words.has(w) || new RegExp(`\\b${w}\\b`, 'i').test(vendorSearchText) || new RegExp(`\\b${w}\\b`, 'i').test(text)));
+    // Nombre abreviado en la ficha o en la factura («INST.» ↔ «INSTAL», «SUBMINISTR.» ↔ «SUBMINISTRAMENTS»): cuenta
+    // como palabra si ya hay otra exacta. Solo sirve para proponerlo como candidato, no para asignarlo solo.
+    if (hit.length >= 1 && hit.length < nw.length) {
+      const abbr = nw.filter(w => !hit.includes(w) && w.length >= 4 && wordList.some(x => x.length >= 4 && x !== w && (x.startsWith(w) || (x.length >= 5 && w.startsWith(x)))));
+      hit = [...hit, ...abbr];
+    }
     // Un nombre que solo sale en líneas de banco («Banc: Crèdit Andorrà», IBAN…) es el banco del
     // proveedor, no el proveedor.
     const textLines = text.split(/\r?\n/).map(l => norm(l));
@@ -2652,6 +2682,15 @@ function verifiedTotals(t: string): { net: number; vat: number; total: number; t
     const total0 = labelled(/^\s*total\b/i);
     if (base0 != null && total0 != null && near2(base0, total0, 0.001)) return { net: base0, vat: 0, total: base0, taxBreakdown: [{ rate: 0, base: base0, vat: 0 }] };
   }
+
+  // 5) Cuadro «Import Brut · Base Imponible · % IVA · TOTAL» con los valores «615,33 615,33 0,00 615,33»: sin impuesto.
+  //    (sin depender de los saltos de línea: propose() aplana el texto)
+  for (const m of t.matchAll(/(?<![\d.,])(\d{1,3}(?:\.\d{3})*,\d{2})\s+(?:\1\s+)?0,00\s+\1(?![\d.,])/g)) {
+    const base = parseAmount(m[1]);
+    const head = t.slice(Math.max(0, m.index - 160), m.index);
+    if (base != null && base > 0 && /\bbase\b/i.test(head) && /\btotal\b/i.test(head) && /%\s*i\.?[vg]\.?[ai]|i\.?[vg]\.?[ai]\.?\s*%/i.test(head))
+      return { net: base, vat: 0, total: base, taxBreakdown: [{ rate: 0, base, vat: 0 }] };
+  }
   return null;
 }
 
@@ -2788,6 +2827,14 @@ function fileNameHeader(t: string, filename?: string): { invoiceNo: string; invo
       if (!parseDate(m[2]) || /albar[^\n]{0,12}$/i.test(t.slice(Math.max(0, m.index - 16), m.index))) continue;
       return { invoiceNo: m[1].replace(/[_|]/g, ' ').replace(/\s+/g, ' ').trim(), invoiceDate: parseDate(m[2]) };
     }
+  }
+  // Número y fecha del nombre del fichero («… 602002604 25-08-2026.pdf») que están los dos en el documento,
+  // aunque no vayan seguidos (albarán que hace de factura: «ALBARÁN 602002604 … Data: 25/8/2026»).
+  const fd = filename.match(/(?<!\d)(\d{1,2})[-.](\d{1,2})[-.]((?:19|20)\d{2})(?!\d)/);
+  const iso = fd ? parseDate(fd[1] + '/' + fd[2] + '/' + fd[3]) : '';
+  if (iso && [...t.matchAll(/(?<!\d)\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}(?!\d)/g)].some(d => parseDate(d[0]) === iso)) {
+    const tok = toks.find(k => new RegExp('(?<![A-Za-z0-9])' + k + '(?![A-Za-z0-9])').test(t));
+    if (tok) return { invoiceNo: tok, invoiceDate: iso };
   }
   return null;
 }
