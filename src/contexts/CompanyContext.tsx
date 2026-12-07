@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { flushPending } from '@/app/_informe/pending';
 import { useRouter } from 'next/navigation';
 import { SIN_BC } from '@/lib/memoria/sin-bc';
 
@@ -141,6 +142,13 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setSelectedCompany = (company: string) => {
+    // Comptes Anuals: antes de cambiar se guarda lo último escrito en la empresa actual.
+    flushPending()
+      .catch(() => {})
+      .then(() => applySelectedCompany(company));
+  };
+
+  const applySelectedCompany = (company: string) => {
     setSelectedCompanyState(company);
     localStorage.setItem('empresa_activa', company);
     document.cookie = `empresa_activa=${encodeURIComponent(company)}; path=/; max-age=31536000`;

@@ -49,6 +49,7 @@ async function Report({ year, view }: { year: number; view: View }) {
       view={view}
       fetchedAt={result.fetchedAt}
       source={src.kind === "excel" ? { kind: "excel", slot: src.slot } : { kind: "bc" }}
+      sourceId={src.id}
     />
   );
 }

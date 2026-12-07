@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
+import { registerFlush } from "./pending";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { countryCode, countryOptions } from "@/lib/countries";
 import { t as tr, type Lang, type TKey } from "@/lib/i18n";
@@ -61,13 +62,15 @@ const parseNum = (s: string): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { kind: "bc" } }: { doc: MemoriaDoc; initialSaved: SavedValues; view: View; fetchedAt: string; source?: Source }) {
+export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { kind: "bc" }, sourceId }: { doc: MemoriaDoc; initialSaved: SavedValues; view: View; fetchedAt: string; source?: Source; sourceId?: string }) {
   const lang = doc.lang as Lang;
   const t = useCallback((k: TKey) => tr(lang, k), [lang]);
   const [saved, setSaved] = useState<SavedValues>(initialSaved);
   const [status, setStatus] = useState<Status>("idle");
   const [error, setError] = useState<string | null>(null);
   const timers = useRef(new Map<string, ReturnType<typeof setTimeout>>());
+  // Lo último tecleado que aún espera para enviarse a guardar.
+  const waiting = useRef(new Map<string, unknown>());
   const pending = useRef(0);
   // Next conserva las páginas ya visitadas (B1, B2, B3): cuando el servidor manda valores nuevos
   // (p. ej. tras importar un Excel desde otra página), se toman, salvo que haya cambios por guardar.
@@ -81,15 +84,43 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
     async (key: string, value: unknown) => {
       pending.current++;
       setStatus("saving");
-      const res = await saveFieldAction(doc.year, key, value ?? null);
+      const res = await saveFieldAction(doc.year, key, value ?? null, sourceId);
       pending.current--;
       if (!res.ok) {
         setStatus("error");
         setError(res.error ?? "");
       } else if (pending.current === 0) setStatus("saved");
     },
-    [doc.year],
+    [doc.year, sourceId],
   );
+
+  // Envía a guardar ya lo que esperaba: al salir de la página o antes de cambiar de empresa,
+  // para que nada se pierda ni acabe guardado en otra empresa.
+  const flush = useCallback(async () => {
+    const jobs = [...waiting.current].map(([key, value]) => {
+      clearTimeout(timers.current.get(key));
+      timers.current.delete(key);
+      return persist(key, value);
+    });
+    waiting.current.clear();
+    await Promise.all(jobs);
+    // Y se espera a los guardados que ya estaban en curso (como mucho 5 s).
+    for (let i = 0; i < 100 && pending.current > 0; i++) await new Promise((r) => setTimeout(r, 50));
+  }, [persist]);
+  useEffect(() => {
+    const off = registerFlush(flush);
+    const onLeave = (e: BeforeUnloadEvent) => {
+      if (!waiting.current.size && !pending.current) return;
+      flush();
+      e.preventDefault(); // el navegador pregunta antes de cerrar o recargar con cambios sin guardar
+    };
+    window.addEventListener("beforeunload", onLeave);
+    return () => {
+      window.removeEventListener("beforeunload", onLeave);
+      off();
+      flush();
+    };
+  }, [flush]);
 
   const set = useCallback(
     (key: string, value: unknown, debounce = false) => {
@@ -101,16 +132,19 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
       });
       const tm = timers.current.get(key);
       if (tm) clearTimeout(tm);
-      if (debounce)
+      if (debounce) {
+        waiting.current.set(key, value);
         timers.current.set(
           key,
           setTimeout(() => {
             timers.current.delete(key);
+            waiting.current.delete(key);
             persist(key, value);
           }, 700),
         );
-      else {
+      } else {
         timers.current.delete(key);
+        waiting.current.delete(key);
         persist(key, value);
       }
     },
@@ -131,7 +165,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
       (async () => {
         pending.current++;
         setStatus("saving");
-        const res = await saveFieldsAction(doc.year, entries, slot);
+        const res = await saveFieldsAction(doc.year, entries, slot, sourceId);
         pending.current--;
         if (!res.ok) {
           setStatus("error");
@@ -142,7 +176,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
         if (res.ok && reload) await reloadReportAction();
       })();
     },
-    [doc.year],
+    [doc.year, sourceId],
   );
 
   const R = useMemo(() => makeResolver(doc, saved), [doc, saved]);

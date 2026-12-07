@@ -15,9 +15,14 @@ const validValue = (v: unknown) =>
 const fail = (err: unknown) => ({ ok: false, error: err instanceof Error ? err.message : String(err) });
 
 /** Guarda un campo o celda de la memoria (null = borrar y volver al valor calculado). */
-export async function saveFieldAction(year: number, field: string, value: unknown): Promise<{ ok: boolean; error?: string }> {
+/** El cambio se hizo con otra empresa abierta (se ha cambiado de empresa, quizá en otra pestaña): no se guarda en la actual. */
+const OTHER_COMPANY = "Aquest canvi no s’ha desat: l’empresa oberta ja no és la d’aquesta pàgina. Recarrega la pàgina.";
+
+/** sid: empresa en la que se hizo el cambio (la que tenía abierta el editor). */
+export async function saveFieldAction(year: number, field: string, value: unknown, sid?: string): Promise<{ ok: boolean; error?: string }> {
   const src = await getReportSource();
   if (!src) return { ok: false, error: "No hi ha empresa seleccionada" };
+  if (sid !== undefined && src.id !== sid) return { ok: false, error: OTHER_COMPANY };
   if (!validYear(year)) return { ok: false, error: "Exercici no vàlid" };
   if (!validField(field)) return { ok: false, error: "Camp no vàlid" };
   if (!validValue(value)) return { ok: false, error: "Valor no vàlid" };
@@ -33,9 +38,10 @@ export async function saveFieldAction(year: number, field: string, value: unknow
  * Guarda varios campos de golpe (importación de Excel). Mismas reglas que saveFieldAction.
  * slot: en una empresa sin BC, la empresa del Excel importado (pasa a ser la empresa abierta).
  */
-export async function saveFieldsAction(year: number, entries: [string, unknown][], slot?: string): Promise<{ ok: boolean; error?: string }> {
+export async function saveFieldsAction(year: number, entries: [string, unknown][], slot?: string, sid?: string): Promise<{ ok: boolean; error?: string }> {
   const src = await getReportSource();
   if (!src) return { ok: false, error: "No hi ha empresa seleccionada" };
+  if (sid !== undefined && src.id !== sid) return { ok: false, error: OTHER_COMPANY };
   if (!validYear(year)) return { ok: false, error: "Exercici no vàlid" };
   if (!Array.isArray(entries) || entries.length > 5000) return { ok: false, error: "Massa valors" };
   for (const e of entries) {
