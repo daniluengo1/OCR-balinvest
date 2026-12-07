@@ -7,7 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { countryCode, countryOptions } from "@/lib/countries";
 import { t as tr, type Lang, type TKey } from "@/lib/i18n";
 import { EXCEL_INFO, applyChanges, excelCompanyInfo, excelEntries, excelSlot, planExcelImport, removeChanges, type ExcelCell, type ExcelCompany } from "@/lib/memoria/excel-import";
-import { cellKey, fillText, findDefault, hiddenRows, isComputed, makeResolver, rowsOf } from "@/lib/memoria/resolve";
+import { cellKey, fillText, findDefault, hiddenRows, isComputed, makeResolver, noteKey, noteOf, rowsOf } from "@/lib/memoria/resolve";
 import { parseBody, secKey, sectionStates, type SectionState } from "@/lib/memoria/sections";
 import type { Block, Col, FieldItem, MemoriaDoc, Row, SavedValues, SectionsBlock, TableBlock } from "@/lib/memoria/types";
 import { readXlsx, type XSheets } from "@/lib/memoria/xlsx-read";
@@ -752,7 +752,19 @@ function RowView({ tb, row, hasNotes, onRemove }: { tb: TableBlock; row: Row; ha
           rowName(saved, tb, row)
         )}
       </td>
-      {hasNotes && <td className="px-1 text-center text-xs text-zinc-500">{row.note}</td>}
+      {hasNotes && (
+        <td className="px-1 text-center text-xs text-zinc-500">
+          {/* Nota de la memoria a la que remite la línea: editable (y la trae el Excel de PiG / Balanç). */}
+          {row.style === "header" ? null : (
+            <input
+              aria-label={t("notes")}
+              className="w-10 rounded border border-transparent bg-transparent px-1 py-0.5 text-center outline-none hover:border-zinc-300 focus:border-indigo-500 focus:bg-white"
+              value={noteOf(saved, tb.id, row)}
+              onChange={(e) => set(noteKey(tb.id, row.key), e.target.value === (row.note ?? "") ? null : e.target.value, true)}
+            />
+          )}
+        </td>
+      )}
       {tb.cols.map((c) => (
         <td key={c.key} className="px-1 py-0.5 text-right" data-origin={ed.info && row.style !== "header" ? cellOrigin(ed, tb, row, c) : undefined}>
           <CellView tb={tb} row={row} col={c} />

@@ -9,6 +9,13 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
 export const cellKey = (tid: string, rk: string, ck: string) => `${tid}.${rk}.${ck}`;
+/** Clave donde se guarda la nota de una línea del Balanç o la PiG cuando se cambia (a mano o desde el Excel). */
+export const noteKey = (tid: string, rk: string) => `${tid}.${rk}.__note`;
+/** Nota efectiva de una línea: la guardada (aunque sea vacía) o, si no, la de la plantilla. */
+export const noteOf = (saved: SavedValues, tid: string, row: Row): string => {
+  const s = saved[noteKey(tid, row.key)];
+  return typeof s === "string" ? s : (row.note ?? "");
+};
 
 export function tablesOf(doc: MemoriaDoc): Map<string, TableBlock> {
   const m = new Map<string, TableBlock>();

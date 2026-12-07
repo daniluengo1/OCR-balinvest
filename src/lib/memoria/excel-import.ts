@@ -12,7 +12,7 @@
  * se comparan para avisar si no cuadran.
  */
 import { countryCode } from "../countries";
-import { cellKey, isComputed, makeResolver, rowsOf } from "./resolve";
+import { cellKey, isComputed, makeResolver, noteKey, rowsOf } from "./resolve";
 import type { Col, MemoriaDoc, Row, SavedValues, TableBlock } from "./types";
 import type { XRow, XSheets } from "./xlsx-read";
 
@@ -323,6 +323,9 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
       if (gap.length === 1) take(xr, gap[0]);
     });
 
+    // Balanç y PiG: entre el texto y los importes está la columna «Notes» (nota de la memoria de cada línea).
+    const noteCol = requireLabel && firstCol === labelCol + 2 ? colAt(labelCol + 1) : "";
+    const noteCells: [Row, unknown][] = [];
     // Celdas de la sección agrupadas por columna: una columna toda a 0 se considera sin rellenar.
     const byCol = new Map<string, ExcelCell[]>();
     for (const xr of nums) {
@@ -335,6 +338,7 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
         continue;
       }
       used.add(row.key);
+      if (noteCol) noteCells.push([row, xr[noteCol]]);
       const first = !hasLabel && typeof label === "number" ? labelCol : firstCol;
       t.cols.forEach((c, i) => {
         if (c.kind === "text" || c.kind === "country") return;
@@ -354,6 +358,14 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
       if (!empty || opts.zeros) plan.cells.push(...cells);
       else plan.zeros.push(...cells.filter((c) => Math.abs(c.bc) >= 0.005));
     }
+    // Notas: manda el Excel (también cuando deja una línea sin nota), siempre que la columna traiga alguna.
+    const notes = noteCells.map(([row, v]) => [row, typeof v === "number" || typeof v === "string" ? String(v).trim() : ""] as const);
+    if (notes.some(([, v]) => v))
+      for (const [row, v] of notes) {
+        const key = noteKey(t.id, row.key);
+        if (v !== (row.note ?? "")) plan.extra.push([key, v]);
+        else if (typeof base[key] === "string") plan.extra.push([key, null]); // vuelve a la de la plantilla
+      }
   }
   /**
    * Tablas lista (categorías, participadas, diferencias…): las filas y sus nombres cambian según la

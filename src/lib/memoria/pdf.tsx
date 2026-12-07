@@ -6,7 +6,7 @@ import { Document, Font, Image, Page, StyleSheet, Text, View } from "@react-pdf/
 import { Fragment, type ReactNode } from "react";
 import { countryCode, countryLabel } from "../countries";
 import { ESCUT_PNG } from "./escut";
-import { fieldText, fillText, isComputed, makeResolver, rowsOf } from "./resolve";
+import { fieldText, fillText, isComputed, makeResolver, noteOf, rowsOf } from "./resolve";
 import { expandBlocks } from "./sections";
 import type { Block, Col, MemoriaDoc, Row, SavedValues, TableBlock } from "./types";
 
@@ -113,7 +113,7 @@ function TablePdf({ t, c }: { t: TableBlock; c: Ctx }) {
         return (
           <View key={r.key} style={[s.tr, strong ? { borderTopWidth: r.style === "total" ? 0.6 : 0, borderTopColor: "#18181b", backgroundColor: r.style === "total" ? "#fafafa" : undefined } : {}]} wrap={false}>
             <Text style={{ flex: 1, fontSize: fs, paddingLeft: r.style === "indent" ? 9 : 2, fontFamily: strong ? "Helvetica-Bold" : "Helvetica" }}>{label(r)}</Text>
-            {hasNotes && <Text style={{ width: 26, fontSize: fs, textAlign: "center", color: "#71717a" }}>{san(r.note ?? "")}</Text>}
+            {hasNotes && <Text style={{ width: 26, fontSize: fs, textAlign: "center", color: "#71717a" }}>{san(noteOf(c.saved, t.id, r))}</Text>}
             {t.cols.map((col) => {
               const text =
                 r.style === "header"
