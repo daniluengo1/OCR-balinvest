@@ -11,6 +11,7 @@
  * sigue mostrando como información. Los totales no se importan (la app los recalcula), pero
  * se comparan para avisar si no cuadran.
  */
+import { countryCode } from "../countries";
 import { cellKey, isComputed, makeResolver, rowsOf } from "./resolve";
 import type { Col, MemoriaDoc, Row, SavedValues, TableBlock } from "./types";
 import type { XRow, XSheets } from "./xlsx-read";
@@ -93,6 +94,18 @@ const VINC_HEADS: [RegExp, string, string][] = [
   [/^passiu$/, "n15.vinc.passiu", "Passiu"],
   [/^transaccions amb parts vinculades$/, "n15.vinc.trans", "Transaccions"],
 ];
+/** Columnas de las tablas 8.3 (participadas) por el título de su cabecera en el Excel. */
+const GRUP_COLS: [RegExp, string][] = [
+  [/^pais/, "pais"],
+  [/participacio directa/, "pdir"],
+  [/participacio indirecta/, "pind"],
+  [/^capital/, "cap"],
+  [/^reserves/, "res"],
+  [/^resultat/, "rex"],
+  [/^dividends/, "div"],
+];
+/** Celda de plantilla sin rellenar: vacía o solo puntos («..................%»). */
+const placeholder = (v: unknown) => typeof v !== "string" || /^[.…\s%]*$/.test(v);
 const sheetRows = (sheets: XSheets, name: RegExp) => Object.entries(sheets).find(([k]) => name.test(k.trim()))?.[1];
 /** Fila (número) cuyo texto en A o B cumple el patrón; -1 si no hay. */
 const headerRow = (rows: XRow[], re: RegExp) => rows.find((r) => re.test(textOf(r.B)) || re.test(textOf(r.A)))?.r ?? -1;
@@ -190,6 +203,8 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
       }
       for (const g of groups) importRows(R.tables.get(g.tid), g.rows, g.labelCol, g.labelCol + 2, `${sheet} · ${g.name}`);
     }
+
+    if (note === 8) importGrup(rows);
   }
 
   // Balanç (805-B2) y PiG (805-B1): texto en B, notas en C, ejercicio en D y anterior en E.
@@ -204,6 +219,53 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
       importRows(R.tables.get("b2.actiu")!, bal.filter((r) => r.r > start && (split < 0 || r.r < split)), B, B + 2, "Balanç · Actiu", true);
       if (split >= 0) importRows(R.tables.get("b2.passiu")!, bal.filter((r) => r.r > split), B, B + 2, "Balanç · Passiu", true);
     }
+  }
+
+  /**
+   * 8.3 Empreses del grup, associades i vinculades. La cabecera («8.3.1. Nom o raó social») no está en
+   * A/B sino a la derecha de la hoja, y sus columnas no siguen el orden de la app (el Excel no trae
+   * «Reserves»): cada columna se localiza por su título. Un bloque por ejercicio.
+   */
+  function importGrup(rows: XRow[]) {
+    const heads = rows.flatMap((row, idx) => {
+      const col = COLS.split("").find((c) => /^8\.3\.\d\.? ?nom o rao social/.test(textOf(row[c])));
+      return col ? [{ idx, col, row }] : [];
+    });
+    heads.forEach((h, k) => {
+      // Ejercicio del bloque: «Exercici N» / «Exercici N-1» (o el año) en la fila; si no, por orden.
+      const mark = Object.entries(h.row).flatMap(([c, v]) => (c === "r" ? [] : [textOf(v).match(/^(?:exercici|ejercicio) (n-1|n|\d{4})$/)?.[1] ?? ""])).find(Boolean);
+      const prev = mark ? mark === "n-1" || Number(mark) === doc.year - 1 : k % 2 === 1;
+      const t = R.tables.get(prev ? "n8.grup.n1" : "n8.grup.n");
+      if (!t) return;
+      const colOf = new Map<string, string>();
+      for (const [c, v] of Object.entries(h.row)) {
+        const key = c === "r" || c === h.col ? undefined : GRUP_COLS.find(([re]) => re.test(textOf(v)))?.[1];
+        if (key && !colOf.has(key)) colOf.set(key, c);
+      }
+      const used = [h.col, ...colOf.values()];
+      const end = heads[k + 1]?.idx ?? rows.length;
+      // Filas en el orden de columnas de la app (A nombre, B país, C… importes) para la importación de listas.
+      const src = new Map<XRow, XRow>();
+      for (const row of rows.slice(h.idx + 1, end)) {
+        if (used.some((c) => typeof row[c] === "string" && /^\d+\.\d+/.test(String(row[c]).trim()))) break; // otro apartado
+        const name = placeholder(row[h.col]) ? "" : String(row[h.col]).trim();
+        const x: XRow = { r: row.r, A: name };
+        t.cols.forEach((c, i) => {
+          const v = row[colOf.get(c.key) ?? ""];
+          if (typeof v === "number" && c.kind !== "country" && c.kind !== "text") x[colAt(i + 1)] = v;
+        });
+        if (name || Object.keys(x).length > 2) src.set(x, row);
+      }
+      if (!src.size) return;
+      const assigned = importList(t, [...src.keys()], 0, 1);
+      // El país es texto: se guarda aparte, como código ISO si se reconoce.
+      const pais = colOf.get("pais");
+      if (assigned && pais)
+        for (const [x, r] of assigned) {
+          const v = src.get(x)?.[pais];
+          if (!placeholder(v)) plan.extra.push([cellKey(t.id, r.key, "pais"), countryCode(String(v))]);
+        }
+    });
   }
 
   /** Empareja las filas del Excel con las de una tabla y reparte sus importes por columnas. */
@@ -315,7 +377,7 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
     if (!xls.length) {
       // Solo trae la fila «Total» (p. ej. 7.2.1, donde el título hace de fila): si la tabla tiene
       // una sola fila, ese total es su importe; si no, no se toca nada.
-      if (totals.length !== 1 || existing.length !== 1) return;
+      if (totals.length !== 1 || existing.length !== 1) return undefined;
       [xls, totals] = [totals, []];
     }
     const assigned = new Map<XRow, Row>();
@@ -394,6 +456,7 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
           const raw = xr[colAt(firstCol + i)];
           if (typeof raw === "number" && numCols.includes(c)) excelTotals.push({ key: cellKey(t.id, tr.key, c.key), table: t.id, title: t.title ?? t.id, row: tr.label, col: c.label, excel: r2(raw), bc: 0 });
         });
+    return assigned;
   }
 
   // Totales: se comparan con lo que calculará la app una vez aplicada la importación.
@@ -440,7 +503,7 @@ export function applyChanges(saved: SavedValues, plan: ExcelPlan, info: string):
       const tid = k.slice(0, -".__rows".length);
       const prev = Array.isArray(saved[k]) ? (saved[k] as string[]) : [];
       for (const rk of v as string[]) if (!prev.includes(rk)) extra.push(`row:${tid}:${rk}`);
-    }
+    } else if (typeof v === "string") extra.push(`text:${k}`);
   }
   if (extra.length) out.set(EXCEL_EXTRA, [...new Set(extra)]);
   out.set(EXCEL_VALS, plan.cells.map((c) => `${c.key}=${c.excel}`));
@@ -456,6 +519,7 @@ export function removeChanges(saved: SavedValues): [string, unknown][] {
   for (const e of Array.isArray(saved[EXCEL_EXTRA]) ? (saved[EXCEL_EXTRA] as string[]) : []) {
     if (e.startsWith("label:")) out.push([`${e.slice(6)}.__label`, null]);
     else if (e.startsWith("hide:")) out.push([`${e.slice(5)}.__hide`, null]);
+    else if (e.startsWith("text:")) out.push([e.slice(5), null]);
     else if (e.startsWith("row:")) {
       const [, tid, rk] = e.split(":");
       const k = `${tid}.__rows`;
