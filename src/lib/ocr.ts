@@ -2549,6 +2549,52 @@ function verifiedTotals(t: string): { net: number; vat: number; total: number; t
         }
   }
   if (best) return { net: best.net, vat: best.vat, total: best.total, taxBreakdown: [{ rate: best.rate, base: best.net, vat: best.vat }] };
+
+  // 3) Base, cuota y total repartidos por el texto (cada uno en su línea o en su casilla): base × % = cuota
+  //    para un tipo habitual que aparece escrito, y base + cuota = un importe presente en la factura.
+  const uniq = [...new Set(money.map(x => r2(x)))];
+  const rateShown = (r: number) => {
+    const n = Number.isInteger(r) ? `${r}(?:[.,]00?)?` : `${String(r).replace('.', '[.,]')}0?`;
+    return new RegExp(`(?<![\\d.,])${n}\\s*%|%\\s*${n}(?![\\d.,])${Number.isInteger(r) ? '' : `|(?<![\\d.,])${n}(?![\\d.,%])`}`).test(t);
+  };
+  const cands: { rate: number; net: number; vat: number; total: number }[] = [];
+  for (const rate of SAFE_RATES) {
+    if (rate === 0 || !rateShown(rate)) continue;
+    for (const base of uniq) {
+      const vat = uniq.find(x => near2(x, r2((base * rate) / 100)));
+      if (vat == null || vat >= base) continue;
+      const total = r2(base + vat);
+      if (uniq.some(x => near2(x, total, 0.001))) cands.push({ rate, net: base, vat, total });
+    }
+  }
+  if (cands.length) {
+    const top = cands.reduce((a, b) => (b.total > a.total ? b : a));
+    // Dos tipos de impuesto: sus dos totales suman un importe mayor que también está en la factura.
+    for (const a of cands)
+      for (const b of cands) {
+        if (a.rate >= b.rate) continue;
+        const total = r2(a.total + b.total);
+        if (total > top.total && uniq.some(x => near2(x, total, 0.001)))
+          return { net: r2(a.net + b.net), vat: r2(a.vat + b.vat), total, taxBreakdown: [a, b].map(x => ({ rate: x.rate, base: x.net, vat: x.vat })) };
+      }
+    return { net: top.net, vat: top.vat, total: top.total, taxBreakdown: [{ rate: top.rate, base: top.net, vat: top.vat }] };
+  }
+
+  // 4) Factura sin impuesto (0 %): «Base imposable X» y «TOTAL X» con el mismo importe y un 0 % escrito.
+  if (/(?<![\d.,])0(?:[.,]00?)?\s*%/.test(t)) {
+    const labelled = (re: RegExp) => {
+      let v: number | null = null;
+      for (const line of t.split(/\r?\n/)) {
+        if (!re.test(line)) continue;
+        const n = moneyTokens(line);
+        if (n.length) v = n[n.length - 1];
+      }
+      return v;
+    };
+    const base0 = labelled(/\bbase\s+impo[sn]/i);
+    const total0 = labelled(/^\s*total\b/i);
+    if (base0 != null && total0 != null && near2(base0, total0, 0.001)) return { net: base0, vat: 0, total: base0, taxBreakdown: [{ rate: 0, base: base0, vat: 0 }] };
+  }
   return null;
 }
 
@@ -2563,7 +2609,8 @@ export function totals(t: string) {
   if (!v) return res;
   // Si lo leído ya cuadra, solo se cambia por un cuadro verificado con el mismo total o mayor
   // (nunca por el subtotal de uno de los tipos de una factura con varios).
-  if (consistent && total != null && v.total < Math.abs(total) - 0.01) return res;
+  // Solo si ese total leído está escrito en la factura: uno que no aparece (40 + 4 = 44) es una deducción errónea.
+  if (consistent && total != null && amountInText(t, total) && v.total < Math.abs(total) - 0.01) return res;
   return { ...res, net: v.net, vat: v.vat, total: v.total, taxable: v.net, free: 0, isReverseCharge: false, taxBreakdown: v.taxBreakdown.length > 1 ? v.taxBreakdown : res.taxBreakdown };
 }
 
@@ -2588,6 +2635,23 @@ function headerTable(t: string): { invoiceNo: string; invoiceDate: string } | nu
     if (pn >= 0 && pd >= 0 && pn < pd) no = vals.slice(Math.max(0, di - 2), di).join(' ');
     else no = vals[di + 1] ?? '';
     const c = cleanInvoiceCandidate(no);
+    if (!c || /^\d{1,2}$/.test(c)) continue;
+    return { invoiceNo: c, invoiceDate: parseDate(vals[di]) };
+  }
+  // Las etiquetas quedan dos o tres líneas por encima de los valores (entre medias, la dirección del cliente):
+  // «Núm. Factura Data» … «270002 20/11/2026»; «EXERCICI NÚMERO DATA» … «2026 A - 1.056 30/11/2026».
+  const NUM_LABEL = /(?:\bn[úùu]m(?:ero)?\b|\bn[º°](?=[\s.:]|$)|\bfactura\b)/i;
+  const DATE_LABEL = /\b(?:data|fecha|date)\b/i;
+  for (let i = 2; i < lines.length; i++) {
+    if (/albar/i.test(lines[i])) continue;
+    const vals = lines[i].split(' ');
+    const di = vals.findIndex(v => DATE_TOKEN.test(v) && parseDate(v));
+    if (di < 1) continue;
+    const label = [lines[i - 2], lines[i - 3] ?? ''].find(l => NUM_LABEL.test(l) && DATE_LABEL.test(l) && !/albar|venciment|vencimiento|vto/i.test(l));
+    if (!label || label.search(NUM_LABEL) > label.search(DATE_LABEL)) continue;
+    let before = vals.slice(0, di);
+    if (/\b(?:exercici|ejercicio|any|año)\b/i.test(label) && /^(?:19|20)\d{2}$/.test(before[0] ?? '')) before = before.slice(1);
+    const c = cleanInvoiceCandidate(before.slice(-3).join(' ').replace(/\s*-\s*/g, '-'));
     if (!c || /^\d{1,2}$/.test(c)) continue;
     return { invoiceNo: c, invoiceDate: parseDate(vals[di]) };
   }
@@ -2617,11 +2681,47 @@ function suspiciousInvoiceNo(no: string, t: string): boolean {
   return !word.test(layoutOf(t)) && !word.test(t);
 }
 
+/**
+ * Número de factura con su etiqueta en la misma línea («Número Factura: N -055824», «Factura núm: 2026/L11/63094»,
+ * «Nº factura: 109622», «FACTURA #F00/00092689») y, si la hay, la fecha etiquetada como de la factura.
+ */
+function labelledHeader(t: string): { invoiceNo: string; invoiceDate: string } | null {
+  const LABEL = /(?:\bn[úu]mero\s+(?:de\s+)?factura|\bfactura\s+n[úu]m(?:ero)?\.?|\bfactura\s+n[º°]\.?|\bn[º°]\s*(?:de\s+)?factura|\bn[úu]m\.?\s*(?:de\s+)?factura|\bfra\.?\s*n[úu]m\.?|\bfactura\s*(?=#))\s*:?\s*#?\s*/i;
+  const lines = t.split(/\r?\n/).map(l => l.replace(/\s+/g, ' ').trim());
+  let invoiceNo = '';
+  for (const line of lines) {
+    const m = LABEL.exec(line);
+    if (!m || /albar/i.test(line.slice(0, m.index))) continue;
+    const v = line.slice(m.index + m[0].length).match(/^([A-Z]{0,4}\s?[-\/]?\s?\d[0-9A-Z.\/-]*)/);
+    if (!v) continue;
+    const c = cleanInvoiceCandidate(v[1].replace(/\s*-\s*/g, '-').replace(/[.\/-]+$/, ''));
+    if (!c || /^\d{1,2}$/.test(c) || /^(?:19|20)\d{2}$/.test(c)) continue;
+    invoiceNo = c;
+    break;
+  }
+  if (!invoiceNo) return null;
+  let invoiceDate = '';
+  for (const line of lines) {
+    const m = line.match(/\bdata\s+(?:de\s+)?(?:la\s+)?(?:factura|document)\s*:?\s*(.+)$/i) ?? line.match(/\bfecha\s+(?:de\s+)?(?:la\s+)?(?:factura|documento)\s*:?\s*(.+)$/i);
+    const d = m ? dates(m[1])[0] : undefined;
+    if (d && d.index < 4) {
+      invoiceDate = d.iso;
+      break;
+    }
+  }
+  return { invoiceNo, invoiceDate };
+}
+
 export function guessHeader(t: string, filename?: string) {
   const res = guessHeaderBase(t, filename);
-  if (!suspiciousInvoiceNo(res.invoiceNo, t)) return res;
-  const h = headerTable(layoutOf(t)) ?? headerTable(t);
+  const lay = layoutOf(t);
+  // Un número con la etiqueta «factura» en su misma línea manda sobre lo deducido (nº de cliente, ejercicio, importe…).
+  const lab = labelledHeader(lay) ?? (lay !== t ? labelledHeader(t) : null);
+  if (lab) return { ...res, invoiceNo: lab.invoiceNo, invoiceDate: lab.invoiceDate || res.invoiceDate };
+  // Tabla de cabecera «Número · Data» con sus valores debajo: también manda si el número leído es otro.
+  const h = headerTable(lay) ?? headerTable(t);
   if (!h) return res;
+  if (!suspiciousInvoiceNo(res.invoiceNo, t) && squash(h.invoiceNo) === squash(res.invoiceNo)) return res;
   return { ...res, invoiceNo: h.invoiceNo, invoiceDate: h.invoiceDate || res.invoiceDate };
 }
 
