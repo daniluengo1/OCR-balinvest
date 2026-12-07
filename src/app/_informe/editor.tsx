@@ -164,16 +164,19 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
   );
 
   const form = view === "b3" ? undefined : doc.forms.find((f) => f.key === view);
-  // Descuadres del balance y la PiG: se avisan arriba en todas las pantallas y antes de descargar el PDF o el XML.
+  // Descuadres del balance y la PiG: se avisan arriba en todas las pantallas y antes de descargar el PDF o el XML o de enviarlos por correo.
   const issues = useMemo(
     () => doc.forms.flatMap((f) => f.blocks).flatMap((b) => (b.t === "table" ? (checkIssue(b, R, doc.lang as Lang) ?? []) : [])),
     [doc, R],
   );
-  const [blocked, setBlocked] = useState<string | null>(null);
+  // Acción que queda en espera (descarga o correo) mientras se muestra el error.
+  const [blocked, setBlocked] = useState<(() => void) | null>(null);
+  const ifBalanced = (go: () => void) => (issues.length ? setBlocked(() => go) : go());
   const guard = (e: React.MouseEvent<HTMLAnchorElement>) => {
     if (!issues.length) return;
     e.preventDefault();
-    setBlocked(e.currentTarget.href);
+    const url = e.currentTarget.href;
+    setBlocked(() => () => window.location.assign(url));
   };
 
   const [info, setInfo] = useState(false);
@@ -230,7 +233,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
                 <a href={`/api/export/xml?any=${doc.year}&part=${view}`} onClick={guard} className={btnPrimary} title={t("exportTitle")}>
                   <IconDownload /> {t("exportXml")} ({form?.number.replace("-", "") ?? "805B3"})
                 </a>
-                <MailButton view={view} formNumber={form?.number ?? "805-B3"} />
+                <MailButton view={view} formNumber={form?.number ?? "805-B3"} before={ifBalanced} />
               </div>
               {source.kind === "bc" ? <RefreshButton year={doc.year} fetchedAt={fetchedAt} /> : <ExcelImport prominent />}
               <SaveStatus status={status} error={error} />
@@ -265,9 +268,9 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
                   type="button"
                   className={btnSecondary}
                   onClick={() => {
-                    const url = blocked;
+                    const go = blocked;
                     setBlocked(null);
-                    window.location.assign(url);
+                    go();
                   }}
                 >
                   {t("exportAnyway")}
@@ -1337,12 +1340,12 @@ function ExcelPreview(p: {
 /* Envío por correo                                                    */
 /* ------------------------------------------------------------------ */
 
-function MailButton({ view, formNumber }: { view: View; formNumber: string }) {
+function MailButton({ view, formNumber, before }: { view: View; formNumber: string; before: (go: () => void) => void }) {
   const { t } = useEd();
   const [open, setOpen] = useState(false);
   return (
     <>
-      <button type="button" className={btnSecondary} onClick={() => setOpen(true)} title={t("mailTitle")}>
+      <button type="button" className={btnSecondary} onClick={() => before(() => setOpen(true))} title={t("mailTitle")}>
         <IconMail /> {t("mailSend")}
       </button>
       {open && <MailDialog view={view} formNumber={formNumber} onClose={() => setOpen(false)} />}
