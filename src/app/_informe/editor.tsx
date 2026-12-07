@@ -621,7 +621,7 @@ function YesNo({ block: b }: { block: Extract<Block, { t: "yesno" }> }) {
           <NumberInput valueKey={b.amount.id} />
         </label>
       )}
-      {b.detail && (
+      {b.detail && (!b.detail.onlyYes || value === true) && (
         <div className="flex flex-col gap-1 pl-4">
           <span className="text-sm text-zinc-600 dark:text-zinc-400">{b.detail.label}</span>
           <TextInput id={b.detail.id} def={b.detail.def} multiline label={b.detail.label} />

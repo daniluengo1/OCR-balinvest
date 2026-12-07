@@ -193,7 +193,7 @@ function BlockPdf({ b, c }: { b: Block; c: Ctx }): ReactNode {
               {san(b.amount.label)}: {num(typeof c.saved[b.amount.id] === "number" ? (c.saved[b.amount.id] as number) : 0)} €
             </Text>
           )}
-          {b.detail && (
+          {b.detail && (!b.detail.onlyYes || v === true) && (
             <View style={{ marginTop: 2, paddingLeft: 10 }}>
               <Text style={s.label}>{san(b.detail.label)}</Text>
               <View style={s.box}>

@@ -79,7 +79,7 @@ export type Block =
   | { t: "p"; text: string; style?: "italic" | "bold" | "muted"; editable?: boolean }
   | { t: "bullets"; items: string[] }
   | { t: "numbered"; items: string[] }
-  | { t: "yesno"; id: string; num?: string; label: string; detail?: { id: string; label: string; def?: string }; amount?: { id: string; label: string } }
+  | { t: "yesno"; id: string; num?: string; label: string; detail?: { id: string; label: string; def?: string; /** El detalle solo se muestra y se envía con la respuesta en Sí. */ onlyYes?: boolean }; amount?: { id: string; label: string } }
   | { t: "fields"; num?: string; title?: string; items: FieldItem[] }
   | { t: "textarea"; id: string; num?: string; label?: string; def?: string }
   | { t: "static"; head: string[]; rows: string[][] }

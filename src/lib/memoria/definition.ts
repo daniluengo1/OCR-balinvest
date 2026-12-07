@@ -602,7 +602,7 @@ function nota8(c: Ctx): Note {
       { t: "h", text: `8.2. ${detTitle}` },
       colTable(c, "n8.det.n", `8.2.1. ${detTitle}`, detCols, N, det, totN(c)),
       colTable(c, "n8.det.n1", `8.2.2. ${detTitle}`, detCols, N - 1, det, totN(c, true)),
-      { t: "yesno", id: "n8.percglobal", num: "8.2.3.", label: c.t("L'empresa ha registrat deterioraments que resulten de l'aplicació d'un percentatge global.", "La empresa ha registrado deterioros que resultan de la aplicación de un porcentaje global."), detail: { id: "n8.percglobal.obs", label: IF_YES(c) } },
+      { t: "yesno", id: "n8.percglobal", num: "8.2.3.", label: c.t("L'empresa ha registrat deterioraments que resulten de l'aplicació d'un percentatge global.", "La empresa ha registrado deterioros que resultan de la aplicación de un porcentaje global."), detail: { id: "n8.percglobal.obs", label: IF_YES(c), onlyYes: true } },
       { t: "h", text: c.t("8.3. Empreses del grup, associades i vinculades", "8.3. Empresas del grupo, asociadas y vinculadas") },
       manualTable("n8.grup.n", c.t("8.3.1. Nom o raó social · Exercici N", "8.3.1. Nombre o razón social · Ejercicio N"), grupCols, [], { addRows: true }),
       manualTable("n8.grup.n1", c.t("8.3.2. Nom o raó social · Exercici N-1", "8.3.2. Nombre o razón social · Ejercicio N-1"), grupCols, [], { addRows: true }),
@@ -612,7 +612,7 @@ function nota8(c: Ctx): Note {
         t: "yesno", id: "n8.estimacions", num: "8.4.2.",
         label: c.t("L’empresa ha efectuat estimacions per valorar efectuar a preu raonable certs actius.", "La empresa ha efectuado estimaciones para valorar a valor razonable determinados activos."),
         detail: {
-          id: "n8.estimacions.obs",
+          id: "n8.estimacions.obs", onlyYes: true,
           label: c.t("Detallar els principals supòsits en què es basen els models i les técniques de valoració:", "Detallar los principales supuestos en que se basan los modelos y las técnicas de valoración:"),
           // Text genèric demanat per Strategos (editable).
           def: c.t(
@@ -650,7 +650,7 @@ function nota9(c: Ctx): Note {
         { key: "bes", label: k("Bestretes de proveïdors", "Anticipos a proveedores") },
       ]),
       { t: "textarea", id: "n9.successos", num: "9.3.", label: k("Successos i circumstàncies que han dut al reconeixement d’aquestes pèrdues o reversions per deteriorament:", "Sucesos y circunstancias que han llevado al reconocimiento de estas pérdidas o reversiones por deterioro:") },
-      { t: "yesno", id: "n9.percglobal", num: "9.4.", label: k("L’empresa ha registrat pèrdues per deteriorament basades en un percentatge global.", "La empresa ha registrado pérdidas por deterioro basadas en un porcentaje global."), detail: { id: "n9.percglobal.obs", label: IF_YES(c) } },
+      { t: "yesno", id: "n9.percglobal", num: "9.4.", label: k("L’empresa ha registrat pèrdues per deteriorament basades en un percentatge global.", "La empresa ha registrado pérdidas por deterioro basadas en un porcentaje global."), detail: { id: "n9.percglobal.obs", label: IF_YES(c), onlyYes: true } },
     ],
   };
 }
