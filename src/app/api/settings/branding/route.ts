@@ -12,7 +12,7 @@ export interface BrandingSettings {
   themeMode: ThemeMode;
 }
 
-export const DEFAULT_BRANDING: BrandingSettings = {
+const DEFAULT_BRANDING: BrandingSettings = {
   logoDataUrl: null,
   logoInvertDark: false,
   topBarColor: '#4f46e5',
