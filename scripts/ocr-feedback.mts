@@ -50,8 +50,11 @@ if (process.argv.includes("--bc")) {
     const r = (await processPdf(ctx, c.f, new Uint8Array(fs.readFileSync(`${process.argv[2]}/${c.f}`)))) as { vendor?: { number: string; name: string }; suggestion?: { invoiceNo?: string; invoiceDate?: string; net?: number; vat?: number; total?: number; lines?: { number?: string; unitCost?: number; taxCode?: string; vatAmount?: number }[] } };
     const s = r.suggestion ?? {};
     const ok = r.vendor?.name === c.vendor && s.invoiceNo === c.no && s.invoiceDate === c.date && Math.abs((s.total ?? 0) - c.total) < 0.005;
-    if (!ok) fails++;
-    console.log(`${ok ? "OK   " : "FALLA"} [BC] ${c.who.padEnd(16)} proveedor ${r.vendor ? r.vendor.name : "—"} · ${s.invoiceNo} · ${s.invoiceDate} · ${s.net} + ${s.vat} = ${s.total} · líneas ${(s.lines ?? []).map((l) => `${l.unitCost} ${l.taxCode}`).join(" | ")}`);
+    // El IGI de las líneas tiene que sumar el de la factura (Serralleria Puy: 2,12 y no 2,11)
+    const lineVat = (s.lines ?? []).reduce((a, l) => a + (l.vatAmount ?? 0), 0);
+    const vatOk = !(s.lines ?? []).length || s.vat == null || Math.abs(lineVat - s.vat) < 0.005;
+    if (!ok || !vatOk) fails++;
+    console.log(`${ok && vatOk ? "OK   " : "FALLA"} [BC] ${c.who.padEnd(16)} proveedor ${r.vendor ? r.vendor.name : "—"} · ${s.invoiceNo} · ${s.invoiceDate} · ${s.net} + ${s.vat} = ${s.total} · líneas ${(s.lines ?? []).map((l) => `${l.unitCost} ${l.taxCode} (${l.vatAmount})`).join(" | ")}${vatOk ? "" : "  ← IGI de las líneas"}`);
   }
   console.log(fails ? `\n${fails} caso(s) fallan.` : "\nTodos bien (con BC).");
 }

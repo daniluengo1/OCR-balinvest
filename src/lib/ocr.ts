@@ -1108,7 +1108,7 @@ function parseBcLines(
       quantity: qty,
       unitCost: cost,
       taxCode,
-      vatAmount: Math.round(qty * cost * rateForTaxCode(taxCode) * 100) / 100,
+      vatAmount: r2(qty * cost * rateForTaxCode(taxCode)),
       shortcutDimension1Code,
       shortcutDimension2Code,
       deferralCode: String(l.Deferral_Code || l.deferralCode || l.DeferralCode || '').trim() || undefined,
@@ -1260,7 +1260,7 @@ export async function vendorHistory(ctx: BcContext, vendor: string) {
                 quantity: 1,
                 unitCost: cost,
                 taxCode: vatGroup,
-                vatAmount: Math.round(cost * rate * 100) / 100,
+                vatAmount: r2(cost * rate),
               };
             });
           } else {
@@ -2111,7 +2111,8 @@ function amounts(t: string): number[] {
 }
 
 const RATES = [0.21, 0.10, 0.045, 0.04, 0.095, 0.025, 0.01, 0.19, 0.07, 0.20, 0.22, 0.081, 0.077, 0.05, 0.16];
-export const r2 = (v: number) => Math.round(v * 100) / 100;
+// Redondeo a céntimos sin el error de coma flotante (47 × 0,045 = 2,1149999… debe dar 2,12, no 2,11).
+export const r2 = (v: number) => Math.round(Number((v * 100).toFixed(6))) / 100;
 
 function totalsBase(t: string) {
   const isDomesticAndorra = /andorra|principado|principat|\bAD\d{3}\b/i.test(t) && !/ES[0-9A-Z]{8,9}|[ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]/i.test(t);
@@ -3962,6 +3963,12 @@ export async function processPdf(
         const vatMatches = suggestion.vat == null || Math.abs(exVat - suggestion.vat) <= 0.05;
         if (netMatches && vatMatches) {
           suggestion.lines = existingLines;
+          // El impuesto de las líneas se recalcula por línea: los céntimos de diferencia con el de la factura van a la línea mayor
+          const gap = suggestion.vat != null ? r2(suggestion.vat - exVat) : 0;
+          if (gap !== 0 && !suggestion.isReverseCharge) {
+            const top = existingLines.reduce((a, l) => (Math.abs(l.vatAmount || 0) > Math.abs(a.vatAmount || 0) ? l : a), existingLines[0]);
+            if (Math.abs(top.vatAmount || 0) > 0) top.vatAmount = r2(Math.abs(top.vatAmount || 0) + gap);
+          }
         } else if (suggestion.lines.length > 0 && existingLines[0]?.number) {
           suggestion.lines[0].lineType = existingLines[0].lineType || suggestion.lines[0].lineType;
           suggestion.lines[0].number = existingLines[0].number;

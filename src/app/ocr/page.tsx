@@ -1253,7 +1253,7 @@ function DocCard({ d, f, fileObj, attachments, accounts, loadingAccounts, items,
     }
     const rate = getTaxRate(taxCode);
     const net = toNum(qtyStr) * toNum(costStr);
-    const computedVat = Math.round(net * (rate / 100) * 100) / 100;
+    const computedVat = Math.round(Number((net * rate).toFixed(6))) / 100;
     setLine(i, 'vatAmount', toText(computedVat));
   };
   return (
