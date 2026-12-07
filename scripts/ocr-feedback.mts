@@ -1,6 +1,6 @@
 /*
  * Prueba de lectura de facturas con los casos del feedback (OcrFeedback). Los PDF no están en el
- * repo (son documentos de clientes): se pasan en una carpeta como 1.pdf … 15.pdf.
+ * repo (son documentos de clientes): se pasan en una carpeta como 1.pdf … 16.pdf.
  *   npx tsx scripts/ocr-feedback.mts <carpeta>          (lectura del PDF)
  *   npx tsx scripts/ocr-feedback.mts <carpeta> --bc     (además, como la app con BC: ver abajo)
  */
@@ -23,6 +23,8 @@ const CASES = [
   { f: "13.pdf", vendor: "AUTO SELECCIÓ, SA", who: "AUTO SELECCIO", no: "2602421", date: "2026-11-19", net: 93.31, vat: 4.2, total: 97.51 },
   { f: "14.pdf", vendor: "PRODOMO DOMOTICS, SLU", who: "PRODOMO", no: "270002", date: "2026-11-20", net: 41, vat: 1.85, total: 42.85 },
   { f: "15.pdf", vendor: "EXPRESS CLIMA", who: "EXPRESS CLIMA", no: "614001379", date: "2026-08-17", net: 1237.37, vat: 55.68, total: 1293.05 },
+  // Dos tipos de IGI, cada uno en su línea del cuadro (4,5 % y 1 %)
+  { f: "16.pdf", vendor: "ESTACIÓ ENCLAR CARBURANTS ANDORRANS", who: "ENCLAR", no: "1346188", date: "2026-10-31", net: 15239.05, vat: 685.41, total: 15924.46, lines: 2 },
 ];
 let fails = 0;
 for (const c of CASES) {
@@ -44,7 +46,7 @@ console.log(fails ? `\n${fails} caso(s) fallan.` : "\nTodos bien.");
 if (process.argv.includes("--bc")) {
   const { getBcContext } = await import("../src/lib/bcClient");
   const { processPdf } = await import("../src/lib/ocr");
-  const COMPANIES: Record<string, string> = { "1.pdf": "MORFA, SL", "2.pdf": "ST GEORGES, SA", "3.pdf": "HEREUS VILA AMIGO", "4.pdf": "HEREUS VILA AMIGO", "5.pdf": "MARIA CARME REBES D'ARENY PLANDOLIT", "6.pdf": "STRATEGOS, SL", "7.pdf": "SANTUARI DE MERITXELL", "8.pdf": "EL LLORER, SL", "9.pdf": "EFECTE BOOMERANG, SL", "10.pdf": "TONIVILA", "11.pdf": "BOSCALT PARTNERS, SA", "12.pdf": "TONIVILA", "13.pdf": "TONIVILA", "14.pdf": "TONIVILA", "15.pdf": "SANFONS IMMOBLES, SL" };
+  const COMPANIES: Record<string, string> = { "1.pdf": "MORFA, SL", "2.pdf": "ST GEORGES, SA", "3.pdf": "HEREUS VILA AMIGO", "4.pdf": "HEREUS VILA AMIGO", "5.pdf": "MARIA CARME REBES D'ARENY PLANDOLIT", "6.pdf": "STRATEGOS, SL", "7.pdf": "SANTUARI DE MERITXELL", "8.pdf": "EL LLORER, SL", "9.pdf": "EFECTE BOOMERANG, SL", "10.pdf": "TONIVILA", "11.pdf": "BOSCALT PARTNERS, SA", "12.pdf": "TONIVILA", "13.pdf": "TONIVILA", "14.pdf": "TONIVILA", "15.pdf": "SANFONS IMMOBLES, SL", "16.pdf": "TONIVILA" };
   for (const c of CASES) {
     const ctx = await getBcContext(COMPANIES[c.f]);
     const r = (await processPdf(ctx, c.f, new Uint8Array(fs.readFileSync(`${process.argv[2]}/${c.f}`)))) as { vendor?: { number: string; name: string }; suggestion?: { invoiceNo?: string; invoiceDate?: string; net?: number; vat?: number; total?: number; lines?: { number?: string; unitCost?: number; taxCode?: string; vatAmount?: number }[] } };

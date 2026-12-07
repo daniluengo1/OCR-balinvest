@@ -381,10 +381,12 @@ export async function ocrPdfBuffer(
     const proxy = await getDocumentProxy(data.slice());
     const numPages = Math.min(proxy.numPages, maxPages);
     const worker = await getTesseractWorker();
+    let failed = false;
 
     const pageTexts: string[] = [];
     for (let p = 1; p <= numPages; p++) {
       try {
+        if (!(await getCanvasModule())) throw new Error('falta el módulo de imagen (@napi-rs/canvas) en el servidor');
         const img = await renderPageAsImage(data.slice(), p, {
           canvasImport: () => getCanvasModule(),
           scale: 2.0,
@@ -395,6 +397,8 @@ export async function ocrPdfBuffer(
         }
       } catch (pageErr: any) {
         console.warn(`Aviso renderizando página ${p} para OCR local:`, pageErr?.message);
+        if (warningsCollector && !failed) warningsCollector.push(`No se ha podido leer el PDF escaneado (OCR): ${pageErr?.message || 'error desconocido'}`);
+        failed = true;
       }
     }
     return pageTexts.join('\n\n');
@@ -408,8 +412,33 @@ export async function ocrPdfBuffer(
     return await Promise.race([ocrWork(), timeoutPromise]);
   } catch (err: any) {
     console.warn('OCR local cancelado o falló:', err?.message);
+    if (warningsCollector) warningsCollector.push(`No se ha podido leer el PDF escaneado (OCR): ${err?.message || 'error desconocido'}`);
     return '';
   }
+}
+
+/** Comprobación del OCR de escaneados en el servidor: dibuja un texto, lo lee y dice qué pieza falla. */
+export async function ocrSelfTest(): Promise<{ canvas: boolean; tesseract: boolean; read: string; error?: string }> {
+  const out: { canvas: boolean; tesseract: boolean; read: string; error?: string } = { canvas: false, tesseract: false, read: '' };
+  try {
+    const mod = await getCanvasModule();
+    if (!mod) return { ...out, error: 'No se puede cargar @napi-rs/canvas' };
+    out.canvas = true;
+    const cv = mod.createCanvas(600, 120);
+    const g = cv.getContext('2d');
+    g.fillStyle = '#fff';
+    g.fillRect(0, 0, 600, 120);
+    g.fillStyle = '#000';
+    g.font = '48px sans-serif';
+    g.fillText('FACTURA 12345', 30, 80);
+    const worker = await getTesseractWorker();
+    out.tesseract = true;
+    const res = await worker.recognize(cv.toBuffer('image/png'));
+    out.read = String(res?.data?.text || '').trim().slice(0, 60);
+  } catch (e: any) {
+    out.error = String(e?.message || e).slice(0, 300);
+  }
+  return out;
 }
 
 export async function pdfText(
@@ -829,6 +858,12 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
 
   const words = new Set(norm(vendorSearchText).split(/[^a-z0-9]+/));
   const textSquashed = squash(text);
+  // Dominios de correo/web escritos en la factura («comercialtarres.ad»): el nombre del emisor suele ir dentro.
+  const textDomains = [...norm(text).matchAll(/([a-z0-9-]{6,})\.(?:ad|com|es|cat|net|org|fr|eu)\b/g)].map(m => m[1].replace(/-/g, ''));
+  // NRT con la letra final leída como cifra por el OCR («NRT L-701555-2» por L-701555-Z)
+  const OCR_LETTER: Record<string, string> = { '2': 'Z', '5': 'S', '0': 'O', '8': 'B', '1': 'I', '6': 'G', '4': 'A' };
+  const ocrNrts = [...text.matchAll(/\bN[RA]T\s*:?\s*([ADEFLU])[- ]?(\d{6})[- ]?(\d)(?![\dA-Za-z])/gi)].map(m => (m[1] + m[2] + OCR_LETTER[m[3]]).toUpperCase()).filter(x => !/undefined/i.test(x));
+  const BANK_NAME = /^(?:credit andorra|andbank|andorra banc|morabanc|mora banc|creand|vall banc|caixabank|banc sabadell|banco |banca |bbva)/;
   const lcy = companyCurrency(ctx.companyName);
   const out: VendorCandidate[] = [];
 
@@ -859,6 +894,9 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
     if (vatHit || vatInText) {
       score += 4;
       reasons.push(isAndorraNrt ? `NRT ${v.vat}` : `NIF/CIF ${v.vat}`);
+    } else if (isAndorraNrt && vNoAd !== ownVatNoAd && ocrNrts.includes(vNoAd)) {
+      score += 3.5;
+      reasons.push(`NRT ${v.vat} (lectura OCR)`);
     }
 
     // Comprobación si el código de proveedor en BC coincide con el NRT o CIF
@@ -887,6 +925,11 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
       reasons.push(`dominio web/email ${dom}`);
     }
     const nw = nameWords(v.name);
+    const nameKey = nw.join('');
+    if (!dom && nw.length >= 2 && nameKey.length >= 9 && textDomains.some(d => d.includes(nameKey))) {
+      score += 3;
+      reasons.push('nombre en el dominio web/email de la factura');
+    }
     // Cada palabra debe ser una palabra exacta en el documento (buscamos en vendorSearchText y en text general)
     let hit = nw.filter(w => w.length >= 3 && !STOP.has(w) && (words.has(w) || new RegExp(`\\b${w}\\b`, 'i').test(vendorSearchText) || new RegExp(`\\b${w}\\b`, 'i').test(text)));
     // Un nombre que solo sale en líneas de banco («Banc: Crèdit Andorrà», IBAN…) es el banco del
@@ -897,6 +940,8 @@ export async function matchVendors(ctx: BcContext, text: string, ids: string[], 
       hit = [];
       reasons.push('nombre solo en datos bancarios');
     }
+    // Un banco solo es el emisor si la factura lleva su NRT: su nombre suelto es el banco de pago («Gir · Crèdit Andorrà»).
+    if (hit.length && !vatHit && !vatInText && !learnt.length && BANK_NAME.test(norm(v.name))) hit = [];
     // Nombre del proveedor junto a un NRT de la factura («HEKKIO, SL - NRT L-706185-U»): aunque la
     // ficha de BC no tenga NRT, es una señal fuerte de que es el emisor.
     if (!vatHit && hit.length && hit.some(w => w.length >= 4 && new RegExp(`\\b${w}\\b[^\\n]{0,40}?(?:n\\.?r\\.?t|nif|cif)\\.?\\s*:?\\s*[a-z]?[ -]?\\d{6,8}`, 'i').test(norm(text)))) {
@@ -2536,6 +2581,7 @@ function verifiedTotals(t: string): { net: number; vat: number; total: number; t
   // 2) Trío base · % · cuota en una misma línea (el % puede ir sin símbolo: «2,14 4,5 0,10»;
   //    se prueban todas las combinaciones cercanas, p. ej. «97,00 97,00 4,50 4,37»).
   let best: { net: number; vat: number; total: number; rate: number } | null = null;
+  const triples: { net: number; vat: number; total: number; rate: number }[] = [];
   for (const line of t.split(/\r?\n/)) {
     const nums = [...line.matchAll(/(?<![\d.,])(\d{1,3}(?:\.\d{3})+,\d{2}|\d+[.,]\d{1,2})(?![\d])/g)].map(m => parseAmount(m[1])).filter((x): x is number => x != null && x >= 0);
     for (let i = 0; i < nums.length; i++)
@@ -2545,10 +2591,20 @@ function verifiedTotals(t: string): { net: number; vat: number; total: number; t
           if (base <= 0 || rate === 0 || !SAFE_RATES.includes(rate)) continue;
           if (!near2(r2((base * rate) / 100), vat)) continue;
           const total = r2(base + vat);
+          if (!triples.some(x => x.rate === rate && x.net === base)) triples.push({ net: base, vat, total, rate });
           if (!has(total)) continue;
           if (!best || total > best.total) best = { net: base, vat, total, rate };
         }
   }
+  // Dos tipos, cada uno en su línea («15.229,05 4,50 % 685,31» y «10,00 1,00 % 0,10»): sus totales suman el de la factura.
+  for (const a of triples)
+    for (const b of triples) {
+      if (a.rate >= b.rate) continue;
+      const total = r2(a.total + b.total);
+      if (best && total <= best.total) continue;
+      if (money.some(x => near2(x, total, 0.001)))
+        return { net: r2(a.net + b.net), vat: r2(a.vat + b.vat), total, taxBreakdown: [b, a].map(x => ({ rate: x.rate, base: x.net, vat: x.vat })) };
+    }
   if (best) return { net: best.net, vat: best.vat, total: best.total, taxBreakdown: [{ rate: best.rate, base: best.net, vat: best.vat }] };
 
   // 3) Base, cuota y total repartidos por el texto (cada uno en su línea o en su casilla): base × % = cuota
@@ -2676,7 +2732,9 @@ function suspiciousInvoiceNo(no: string, t: string): boolean {
   if (!no) return true;
   if (/^(?:19|20)\d{2}$/.test(no) || /^[-–]/.test(no)) return true;
   const esc = no.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  if (new RegExp(`albar[àáa]n?\\.?\\s*(?:n[º°o]\\.?\\s*:?\\s*)?${esc}`, 'i').test(t)) return true;
+  // Una palabra de cabecera de tabla no es un número («BASE 161»)
+  if (/^(?:base|total|import|data|client|pag)\b/i.test(no)) return true;
+  if (new RegExp(`albar[àáa]n?\\.?\\s*:?\\s*(?:n[º°o]\\.?\\s*:?\\s*)?${esc}`, 'i').test(t)) return true;
   // Como palabra suelta en el texto (no pegado a otras cifras: «31786322.266» = cliente 31786 + nº 322.266).
   const word = new RegExp(`(?<![A-Za-z0-9]|\\d[.,])${esc}(?![A-Za-z0-9]|[.,]\\d)`);
   return !word.test(layoutOf(t)) && !word.test(t);
@@ -2713,7 +2771,37 @@ function labelledHeader(t: string): { invoiceNo: string; invoiceDate: string } |
   return { invoiceNo, invoiceDate };
 }
 
+/**
+ * Pista del nombre del fichero («01 Comercial Tarres 1333389 25-11-2026.pdf», «06 Ramaders P009009 …»): si uno de
+ * sus números está en la factura justo delante de una fecha, es el número de la factura y esa es su fecha.
+ */
+function fileNameHeader(t: string, filename?: string): { invoiceNo: string; invoiceDate: string } | null {
+  if (!filename) return null;
+  const key = (x: string) => x.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
+  const toks = filename.replace(/\.pdf$/i, '').split(/[\s_]+/).map(key)
+    .filter(k => /\d{4,}/.test(k) && k.length >= 5 && k.replace(/\D/g, '').length < 12 && !/^(?:19|20)\d{2}(?:\d{4})?$/.test(k) && !/^\d{1,2}\d{2}(?:19|20)\d{2}$/.test(k));
+  if (!toks.length) return null;
+  for (const tok of toks) {
+    // El número tal como está escrito («P_ 009009», «1333389») y, justo después, la fecha
+    const re = new RegExp('(?<![A-Za-z0-9])(' + tok.split('').join('[\\s_|.-]*') + ')[\\s|]+(\\d{1,2}[\\/.-]\\d{1,2}[\\/.-]\\d{2,4})(?!\\d)', 'gi');
+    for (const m of t.matchAll(re)) {
+      if (!parseDate(m[2]) || /albar[^\n]{0,12}$/i.test(t.slice(Math.max(0, m.index - 16), m.index))) continue;
+      return { invoiceNo: m[1].replace(/[_|]/g, ' ').replace(/\s+/g, ' ').trim(), invoiceDate: parseDate(m[2]) };
+    }
+  }
+  return null;
+}
+
 export function guessHeader(t: string, filename?: string) {
+  const res = guessHeaderCore(t, filename);
+  const f = fileNameHeader(layoutOf(t), filename) ?? fileNameHeader(t, filename);
+  if (!f) return res;
+  if (suspiciousInvoiceNo(res.invoiceNo, t)) return { ...res, invoiceNo: f.invoiceNo, invoiceDate: f.invoiceDate || res.invoiceDate };
+  // Mismo número: la fecha que lo acompaña es la de la factura (no la de un albarán o un vencimiento)
+  return squash(f.invoiceNo) === squash(res.invoiceNo) && f.invoiceDate ? { ...res, invoiceDate: f.invoiceDate } : res;
+}
+
+function guessHeaderCore(t: string, filename?: string) {
   const res = guessHeaderBase(t, filename);
   const lay = layoutOf(t);
   // Un número con la etiqueta «factura» en su misma línea manda sobre lo deducido (nº de cliente, ejercicio, importe…).
@@ -3902,7 +3990,7 @@ export async function processPdf(
   // Solo auto-asignar vendor si el candidato tiene alta certeza (NIF/CIF, dominio web, regla aprendida o nombre completo)
   const best = candidates[0];
   const hasStrongMatch = Boolean(best && (
-    best.reasons.some(r => r.startsWith('NIF/CIF') || r.startsWith('NRT') || r.startsWith('reconocido por') || r.startsWith('dominio web') || r === 'nombre junto al NRT de la factura') ||
+    best.reasons.some(r => r.startsWith('NIF/CIF') || r.startsWith('NRT') || r.startsWith('reconocido por') || r.startsWith('dominio web') || r === 'nombre junto al NRT de la factura' || r === 'nombre en el dominio web/email de la factura') ||
     (best.score >= 3.5 && best.reasons.some(r => r.startsWith('nombre completo')))
   ));
   const vendor = vendorNo ? await vendorByNumber(ctx, vendorNo) : (hasStrongMatch ? best : null);
