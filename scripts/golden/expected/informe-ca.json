@@ -10406,41 +10406,62 @@
     {
      "textarea": "n15.vinculades",
      "label": "Altres consideracions i informació respecte als saldos i transaccions amb parts vinculades, que es considerin rellevants per a la comprensió dels comptes anuals abreujats.",
-     "value": "El detall de les operacions amb parts vinculades es detalla en l’Annex I que forma part dels presents comptes anuals.\nAixí mateix, durant l’exercici anual acabat a 31 de desembre de 2025, la societat no ha meritat cap import en concepte de remuneracions i dietes als membres de l’òrgan d’administració de la societat.\nLa societat no ha satisfet primes o subscrit contractes d’assegurança de vida, ni aportacions a plans de pensions o similars."
+     "value": "El detall dels saldos i transaccions amb parts vinculades és el següent:"
     },
     {
-     "textarea": "n15.posteriors",
-     "label": "Fets posteriors a la data de tancament de l’exercici i que es considerin rellevants per a la comprensió dels comptes anuals abreujats.",
-     "value": "Text manual n15.posteriors"
-    },
-    {
-     "table": "n15.annex",
-     "title": "Annex I. Operacions amb parts vinculades",
+     "table": "n15.vinc.actiu",
+     "title": "Actiu",
      "cols": [
-      "rel|text|Relació",
-      "op|text|Tipus d’operació",
-      "imp|money|Import exercici 2025",
-      "saldo|money|Saldo a 31/12/2025"
+      "n|money|Exercici 2025",
+      "n1|money|Exercici 2024"
      ],
      "rows": [
+      {
+       "key": "r1",
+       "label": "Participacions en parts vinculades",
+       "values": {
+        "n": 911.47,
+        "n1": -1019.97
+       }
+      },
+      {
+       "key": "r2",
+       "label": "Crèdits a llarg termini amb parts vinculades",
+       "values": {
+        "n": 1128.46,
+        "n1": 1236.95
+       }
+      },
+      {
+       "key": "r3",
+       "label": "Crèdits a curt termini amb parts vinculades",
+       "values": {
+        "n": 1345.44,
+        "n1": 83.93
+       }
+      },
+      {
+       "key": "r4",
+       "label": "Compte corrent amb socis i administradors",
+       "values": {
+        "n": -192.42,
+        "n1": 300.91
+       }
+      },
       {
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "rel": "Text 1550",
-        "op": "Text 1551",
-        "imp": 1236.95,
-        "saldo": 1345.44
+        "n": 409.4,
+        "n1": 517.89
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "rel": "Text 1554",
-        "op": "Text 1555",
-        "imp": 300.91,
-        "saldo": 409.4
+        "n": 626.38,
+        "n1": -734.87
        }
       },
       {
@@ -10448,13 +10469,130 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "rel": "",
-        "op": "",
-        "imp": 1537.86,
-        "saldo": 1754.84
+        "n": 4228.73,
+        "n1": 384.84
        }
       }
      ]
+    },
+    {
+     "table": "n15.vinc.passiu",
+     "title": "Passiu",
+     "cols": [
+      "n|money|Exercici 2025",
+      "n1|money|Exercici 2024"
+     ],
+     "rows": [
+      {
+       "key": "r1",
+       "label": "Deutes a llarg termini amb parts vinculades",
+       "values": {
+        "n": 951.85,
+        "n1": 1060.34
+       }
+      },
+      {
+       "key": "r2",
+       "label": "Deutes a curt termini amb parts vinculades",
+       "values": {
+        "n": 1168.83,
+        "n1": -1277.32
+       }
+      },
+      {
+       "key": "r3",
+       "label": "Compte corrent amb socis i administradors",
+       "values": {
+        "n": 15.81,
+        "n1": 124.3
+       }
+      },
+      {
+       "key": "m1",
+       "label": "Fila afegida 1",
+       "values": {
+        "n": 232.79,
+        "n1": 341.28
+       }
+      },
+      {
+       "key": "m2",
+       "label": "Fila afegida 2",
+       "values": {
+        "n": -449.77,
+        "n1": 558.26
+       }
+      },
+      {
+       "key": "total",
+       "label": "Total",
+       "style": "total",
+       "values": {
+        "n": 1919.51,
+        "n1": 806.86
+       }
+      }
+     ]
+    },
+    {
+     "table": "n15.vinc.trans",
+     "title": "Transaccions amb parts vinculades",
+     "cols": [
+      "n|money|Exercici 2025",
+      "n1|money|Exercici 2024"
+     ],
+     "rows": [
+      {
+       "key": "r1",
+       "label": "Transaccions amb parts vinculades",
+       "values": {
+        "n": 775.24,
+        "n1": 883.73
+       }
+      },
+      {
+       "key": "r2",
+       "label": "Interessos amb parts vinculades",
+       "values": {
+        "n": -992.22,
+        "n1": 1100.71
+       }
+      },
+      {
+       "key": "m1",
+       "label": "Fila afegida 1",
+       "values": {
+        "n": 1209.2,
+        "n1": 1317.69
+       }
+      },
+      {
+       "key": "m2",
+       "label": "Fila afegida 2",
+       "values": {
+        "n": 56.18,
+        "n1": -164.67
+       }
+      },
+      {
+       "key": "total",
+       "label": "Total",
+       "style": "total",
+       "values": {
+        "n": 1048.4,
+        "n1": 3137.46
+       }
+      }
+     ]
+    },
+    {
+     "textarea": "n15.vinculades.fi",
+     "value": "Així mateix, durant l’exercici anual acabat a 31 de desembre de 2025, la societat no ha meritat cap import en concepte de remuneracions i dietes als membres de l’òrgan d’administració de la societat.\nLa societat no ha satisfet primes o subscrit contractes d’assegurança de vida, ni aportacions a plans de pensions o similars."
+    },
+    {
+     "textarea": "n15.posteriors",
+     "label": "Fets posteriors a la data de tancament de l’exercici i que es considerin rellevants per a la comprensió dels comptes anuals abreujats.",
+     "value": "Text manual n15.posteriors"
     },
     {
      "fields": "Formulació",

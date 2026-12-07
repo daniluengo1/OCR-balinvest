@@ -87,6 +87,12 @@ const best = (rows: Row[], n: string): Row | undefined => {
   return top;
 };
 
+/** Cabeceras de los cuadros de vinculadas de la pestaña «Nota 15» → tabla de la app. */
+const VINC_HEADS: [RegExp, string, string][] = [
+  [/^actiu$/, "n15.vinc.actiu", "Actiu"],
+  [/^passiu$/, "n15.vinc.passiu", "Passiu"],
+  [/^transaccions amb parts vinculades$/, "n15.vinc.trans", "Transaccions"],
+];
 const sheetRows = (sheets: XSheets, name: RegExp) => Object.entries(sheets).find(([k]) => name.test(k.trim()))?.[1];
 /** Fila (número) cuyo texto en A o B cumple el patrón; -1 si no hay. */
 const headerRow = (rows: XRow[], re: RegExp) => rows.find((r) => re.test(textOf(r.B)) || re.test(textOf(r.A)))?.r ?? -1;
@@ -169,6 +175,20 @@ export function planExcelImport(doc: MemoriaDoc, saved: SavedValues, sheets: XSh
         continue;
       }
       importRows(t, sec.rows, sec.labelCol, sec.labelCol + 1, `${sheet} · ${sec.num}`);
+    }
+
+    // Nota 15: cuadros de vinculadas (Actiu / Passiu / Transaccions), sin número de apartado.
+    // Texto en A (o B) e importes dos columnas más allá: ejercicio y ejercicio anterior.
+    if (note === 15) {
+      const groups: { tid: string; name: string; labelCol: number; rows: XRow[] }[] = [];
+      for (const row of rows) {
+        const head = hasNumbers(row)
+          ? undefined
+          : ["A", "B"].flatMap((c) => VINC_HEADS.filter(([re]) => re.test(textOf(row[c]))).map(([, tid, name]) => ({ tid, name, labelCol: COLS.indexOf(c), rows: [] as XRow[] })))[0];
+        if (head) groups.push(head);
+        else if (groups.length) groups[groups.length - 1].rows.push(row);
+      }
+      for (const g of groups) importRows(R.tables.get(g.tid), g.rows, g.labelCol, g.labelCol + 2, `${sheet} · ${g.name}`);
     }
   }
 

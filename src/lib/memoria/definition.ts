@@ -884,10 +884,33 @@ function nota15(c: Ctx): Note {
       {
         t: "textarea", id: "n15.vinculades", num: "15.2.",
         label: c.t("Altres consideracions i informació respecte als saldos i transaccions amb parts vinculades, que es considerin rellevants per a la comprensió dels comptes anuals abreujats.", "Otras consideraciones e información respecto a los saldos y transacciones con partes vinculadas que se consideren relevantes para la comprensión de las cuentas anuales abreviadas."),
-        // Texto genérico de la plantilla Memòria.docx (editable).
+        // Texto de la plantilla de Strategos (editable): introduce los cuadros de saldos y transacciones.
         def: c.t(
-          "El detall de les operacions amb parts vinculades es detalla en l’Annex I que forma part dels presents comptes anuals.\nAixí mateix, durant l’exercici anual acabat a 31 de desembre de {N}, la societat no ha meritat cap import en concepte de remuneracions i dietes als membres de l’òrgan d’administració de la societat.\nLa societat no ha satisfet primes o subscrit contractes d’assegurança de vida, ni aportacions a plans de pensions o similars.",
-          "El detalle de las operaciones con partes vinculadas se recoge en el Anexo I, que forma parte de las presentes cuentas anuales.\nAsimismo, durante el ejercicio anual terminado el 31 de diciembre de {N}, la sociedad no ha devengado ningún importe en concepto de remuneraciones y dietas a los miembros del órgano de administración de la sociedad.\nLa sociedad no ha satisfecho primas ni suscrito contratos de seguro de vida, ni aportaciones a planes de pensiones o similares.",
+          "El detall dels saldos i transaccions amb parts vinculades és el següent:",
+          "El detalle de los saldos y transacciones con partes vinculadas es el siguiente:",
+        ),
+      },
+      // Cuadros de vinculadas (pestaña «Nota 15» del Excel): las filas las decide el Excel.
+      manualTable("n15.vinc.actiu", c.t("Actiu", "Activo"), yearCols(c), [
+        c.t("Participacions en parts vinculades", "Participaciones en partes vinculadas"),
+        c.t("Crèdits a llarg termini amb parts vinculades", "Créditos a largo plazo con partes vinculadas"),
+        c.t("Crèdits a curt termini amb parts vinculades", "Créditos a corto plazo con partes vinculadas"),
+        c.t("Compte corrent amb socis i administradors", "Cuenta corriente con socios y administradores"),
+      ], { addRows: true, total: true }),
+      manualTable("n15.vinc.passiu", c.t("Passiu", "Pasivo"), yearCols(c), [
+        c.t("Deutes a llarg termini amb parts vinculades", "Deudas a largo plazo con partes vinculadas"),
+        c.t("Deutes a curt termini amb parts vinculades", "Deudas a corto plazo con partes vinculadas"),
+        c.t("Compte corrent amb socis i administradors", "Cuenta corriente con socios y administradores"),
+      ], { addRows: true, total: true }),
+      manualTable("n15.vinc.trans", c.t("Transaccions amb parts vinculades", "Transacciones con partes vinculadas"), yearCols(c), [
+        c.t("Transaccions amb parts vinculades", "Transacciones con partes vinculadas"),
+        c.t("Interessos amb parts vinculades", "Intereses con partes vinculadas"),
+      ], { addRows: true, total: true }),
+      {
+        t: "textarea", id: "n15.vinculades.fi",
+        def: c.t(
+          "Així mateix, durant l’exercici anual acabat a 31 de desembre de {N}, la societat no ha meritat cap import en concepte de remuneracions i dietes als membres de l’òrgan d’administració de la societat.\nLa societat no ha satisfet primes o subscrit contractes d’assegurança de vida, ni aportacions a plans de pensions o similars.",
+          "Asimismo, durante el ejercicio anual terminado el 31 de diciembre de {N}, la sociedad no ha devengado ningún importe en concepto de remuneraciones y dietas a los miembros del órgano de administración de la sociedad.\nLa sociedad no ha satisfecho primas ni suscrito contratos de seguro de vida, ni aportaciones a planes de pensiones o similares.",
         ),
       },
       {
@@ -898,19 +921,6 @@ function nota15(c: Ctx): Note {
           "No se ha producido ningún hecho posterior significativo entre la fecha de cierre contable a 31 de diciembre de {N} y la fecha de formulación de las presentes cuentas anuales abreviadas de la sociedad.",
         ),
       },
-      // Annex I: detalle de las operaciones con partes vinculadas (en el PDF solo sale si tiene filas).
-      manualTable(
-        "n15.annex",
-        c.t("Annex I. Operacions amb parts vinculades", "Anexo I. Operaciones con partes vinculadas"),
-        [
-          { key: "rel", label: c.t("Relació", "Relación"), kind: "text" },
-          { key: "op", label: c.t("Tipus d’operació", "Tipo de operación"), kind: "text" },
-          money("imp", c.t("Import exercici N", "Importe ejercicio N")),
-          money("saldo", `Saldo a 31/12/${c.N}`),
-        ],
-        [],
-        { addRows: true, total: true },
-      ),
       {
         t: "fields",
         title: c.t("Formulació", "Formulación"),

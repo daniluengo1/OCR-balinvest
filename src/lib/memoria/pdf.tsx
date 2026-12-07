@@ -233,8 +233,6 @@ function BlockPdf({ b, c }: { b: Block; c: Ctx }): ReactNode {
         </View>
       );
     case "table":
-      // Annex I de vinculadas: solo si se ha rellenado alguna fila.
-      if (b.id === "n15.annex" && rowsOf(b, c.saved).every((r) => r.key === b.totalRow)) return null;
       return <TablePdf t={b} c={c} />;
   }
 }

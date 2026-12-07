@@ -315,7 +315,7 @@ function buildAssignments(): Map<number, Src> {
 
   // Nota 15
   byName("805B3_ALTRES", field("n15.altres"), 1852);
-  byName("805B3_ALTRES", field("n15.vinculades"), 1853);
+  byName("805B3_ALTRES", vinculadesText, 1853);
   byName("805B3_FETS", field("n15.posteriors"), 1854);
 
   return out;
@@ -389,6 +389,33 @@ function nota4Text(doc: MemoriaDoc, saved: SavedValues): string {
     else if (b.t === "static") parts.push([end(b.head[1]), ...b.rows.map((r) => end(`${r[0]}: ${r[1]}`))].join(" \n"));
   }
   return parts.filter(Boolean).join(" \n\n");
+}
+
+/* --------------------------------- Nota 15.2 --------------------------------- */
+
+const VINC_TABLES = ["n15.vinc.actiu", "n15.vinc.passiu", "n15.vinc.trans"];
+
+/**
+ * 15.2: e-tràmits solo tiene una casilla de texto, así que los cuadros de vinculadas viajan como
+ * líneas de texto entre la introducción y el párrafo final.
+ */
+function vinculadesText(c: Ctx): string {
+  const { doc, saved, R } = c;
+  const eur = (v: number) => `${v.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" })} €`;
+  const parts = [fieldText(doc, saved, "n15.vinculades").trim()];
+  for (const tid of VINC_TABLES) {
+    const t = R.tables.get(tid);
+    if (!t) continue;
+    const cols = t.cols.filter((k) => k.kind !== "text" && k.kind !== "country");
+    const lines = rowsOf(t, saved)
+      .map((r) => ({ label: rowLabel(c, tid, r.key).trim(), vals: cols.map((k) => R.num(tid, r.key, k.key)) }))
+      // Las filas añadidas que se han quedado sin nombre y a cero no se envían.
+      .filter((x) => x.label || x.vals.some((v) => Math.abs(v) >= 0.005))
+      .map((x) => `- ${x.label || "—"}: ${x.vals.map(eur).join(" / ")}`);
+    parts.push([`${t.title ?? ""} (${cols.map((k) => k.label).join(" / ")}):`, ...lines].join("\n"));
+  }
+  parts.push(fieldText(doc, saved, "n15.vinculades.fi").trim());
+  return parts.filter(Boolean).join("\n\n");
 }
 
 /* -------------------------------- generador -------------------------------- */
