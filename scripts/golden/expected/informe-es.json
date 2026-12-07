@@ -7812,8 +7812,8 @@
        "label": "Instrumentos financieros corrientes",
        "style": "subtotal",
        "values": {
-        "cot": 61072.87,
-        "est": 686548.49
+        "cot": 59785.63,
+        "est": 1292789.77
        },
        "cells": {}
       },
@@ -7871,12 +7871,12 @@
        "style": "indent",
        "values": {
         "cot": -636.3,
-        "est": 399073.31
+        "est": 1005340.32
        },
-       "origin": "430, 431, 432, 433, 434, 435, 436, 437, 440, 441, 446, 490, 493, 410, 411",
+       "origin": "430, 431, 432, 433, 434, 435, 436, 437, 440, 441, 446, 490, 493, 410, 411, 535, 543, 544, 545, 546, 548, 565, 566, 460, 470, 472, 473, 550, 551, 552, 554",
        "cells": {
         "est": [
-         "430, 431, 432, 433, 434, 435, 436, 437, 440, 441, 446, 490, 493, 410, 411",
+         "430, 431, 432, 433, 434, 435, 436, 437, 440, 441, 446, 490, 493, 410, 411, 535, 543, 544, 545, 546, 548, 565, 566, 460, 470, 472, 473, 550, 551, 552, 554",
          "Saldos deudores a 31/12/2025, cuenta a cuenta"
         ]
        }
@@ -7908,28 +7908,12 @@
        }
       },
       {
-       "key": "c_alt",
-       "label": "Otros activos",
-       "style": "indent",
-       "values": {
-        "cot": 1287.24,
-        "est": 25.73
-       },
-       "origin": "535, 543, 544, 545, 546, 548, 565, 566, 460, 470, 472, 473, 550, 551, 552, 554",
-       "cells": {
-        "est": [
-         "535, 543, 544, 545, 546, 548, 565, 566, 460, 470, 472, 473, 550, 551, 552, 554",
-         "Saldos deudores a 31/12/2025, cuenta a cuenta"
-        ]
-       }
-      },
-      {
        "key": "total",
        "label": "Total ejercicio 2025",
        "style": "total",
        "values": {
-        "cot": 80931.74,
-        "est": 773953.06
+        "cot": 79644.5,
+        "est": 1380194.34
        }
       }
      ]
@@ -7937,7 +7921,7 @@
     {
      "yesno": "n8.estimacions",
      "label": "La empresa ha efectuado estimaciones para valorar a valor razonable determinados activos.",
-     "value": true,
+     "value": false,
      "detail": "Detall n8.estimacions.obs"
     }
    ]
@@ -7996,7 +7980,7 @@
        "key": "cur",
        "label": "Productos en curso",
        "values": {
-        "n": 785.16,
+        "n": 21595.48,
         "n1": 21840.31
        },
        "origin": "330, 331",
@@ -8015,7 +7999,7 @@
        "key": "aca",
        "label": "Productos terminados",
        "values": {
-        "n": 15839.62,
+        "n": 785.16,
         "n1": -1314.61
        },
        "origin": "350, 351",
@@ -8054,7 +8038,7 @@
        "label": "Anticipos a proveedores",
        "values": {
         "n": -2160.19,
-        "n1": 174.59
+        "n1": -7642.52
        },
        "origin": "407",
        "cells": {
@@ -8073,8 +8057,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 168930.44,
-        "n1": 57157.75
+        "n": 174686.3,
+        "n1": 49340.64
        }
       }
      ]
@@ -8091,7 +8075,7 @@
        "key": "mer",
        "label": "Mercaderías",
        "values": {
-        "n": -5033.81,
+        "n": 174.59,
         "n1": -17389.3
        },
        "origin": "390",
@@ -8130,7 +8114,7 @@
        "label": "Productos en curso",
        "values": {
         "n": -17879.73,
-        "n1": 934.02
+        "n1": -28991.07
        },
        "origin": "393",
        "cells": {
@@ -8149,7 +8133,7 @@
        "label": "Productos terminados",
        "values": {
         "n": 26654.59,
-        "n1": 13360.49
+        "n1": 934.02
        },
        "origin": "395",
        "cells": {
@@ -8195,8 +8179,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 139620.26,
-        "n1": 118868.42
+        "n": 144828.66,
+        "n1": 76516.86
        }
       }
      ]
@@ -8231,8 +8215,8 @@
        "key": "r1",
        "label": "Capital",
        "values": {
-        "nombre": 32,
-        "nominal": 540.44,
+        "nombre": 30,
+        "nominal": -323.46,
         "capital": -140407.08
        },
        "cells": {
@@ -8255,14 +8239,14 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "nombre": 36
+        "nombre": 34
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "nombre": 37
+        "nombre": 35
        }
       }
      ]
@@ -8270,7 +8254,7 @@
     {
      "yesno": "n10.restriccions",
      "label": "La empresa dispone de participaciones / acciones con restricciones de derechos.",
-     "value": false,
+     "value": true,
      "detail": "Detall n10.restriccions.obs"
     },
     {
@@ -8286,18 +8270,18 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "pct": 29.25,
-        "drets": "Text 1200",
-        "restr": "Text 1201"
+        "pct": 27.25,
+        "drets": "Text 1198",
+        "restr": "Text 1199"
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "pct": 32.25,
-        "drets": "Text 1203",
-        "restr": "Text 1204"
+        "pct": 30.25,
+        "drets": "Text 1201",
+        "restr": "Text 1202"
        }
       }
      ]
@@ -8305,13 +8289,13 @@
     {
      "yesno": "n10.reserves",
      "label": "La empresa dispone de circunstancias específicas que restringen la disponibilidad de las reservas.",
-     "value": true,
+     "value": false,
      "detail": "Detall n10.reserves.obs"
     },
     {
      "yesno": "n10.propies",
      "label": "La empresa dispone de participaciones de capital propias.",
-     "value": false
+     "value": true
     },
     {
      "table": "n10.propies.t",
@@ -8326,9 +8310,9 @@
        "key": "r1",
        "label": "Etiqueta r1",
        "values": {
-        "nom": 906.28,
-        "preu": 1014.77,
-        "reserva": -1123.26
+        "nom": 689.3,
+        "preu": 797.79,
+        "reserva": 906.28
        }
       }
      ]
@@ -8341,7 +8325,7 @@
     {
      "yesno": "n10.garantia",
      "label": "La empresa dispone de participaciones de capital propias aceptadas en garantía.",
-     "value": false
+     "value": true
     },
     {
      "table": "n10.garantia.t",
@@ -8356,9 +8340,9 @@
        "key": "r1",
        "label": "Etiqueta r1",
        "values": {
-        "nom": 187.22,
-        "preu": -295.71,
-        "reserva": 404.2
+        "nom": 1340.24,
+        "preu": 78.73,
+        "reserva": 187.22
        }
       }
      ]
@@ -8389,7 +8373,7 @@
        "key": "costam",
        "label": "Pasivos financieros a coste amortizado",
        "values": {
-        "n": 799409.11,
+        "n": 621.19,
         "n1": 721664.92
        },
        "origin": "Total del apartado 11.2",
@@ -8408,8 +8392,8 @@
        "key": "neg",
        "label": "Pasivos financieros de negociación",
        "values": {
-        "n": 1055.15,
-        "n1": 1163.64
+        "n": -838.17,
+        "n1": 946.66
        }
       },
       {
@@ -8417,8 +8401,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 800464.26,
-        "n1": 722828.56
+        "n": -216.98,
+        "n1": 722611.58
        }
       }
      ]
@@ -8447,12 +8431,12 @@
        "key": "val",
        "label": "Valores representativos de deuda",
        "values": {
-        "a1": 40778.9,
-        "a2": 336.09,
-        "a3": 444.58,
-        "a4": -553.07,
-        "a5": 661.56,
-        "a6": 770.05
+        "a1": -10.62,
+        "a2": 119.11,
+        "a3": 227.6,
+        "a4": 336.09,
+        "a5": 444.58,
+        "a6": 55321.74
        },
        "origin": "177, 179, 500, 505, 506",
        "cells": {
@@ -8471,10 +8455,10 @@
        "label": "Deudas con entidades de crédito",
        "values": {
         "a1": 27961.21,
-        "a2": 987.03,
-        "a3": -1095.52,
-        "a4": 1204.01,
-        "a5": 1312.5,
+        "a2": 770.05,
+        "a3": 878.54,
+        "a4": 987.03,
+        "a5": -1095.52,
         "a6": 52709.63
        },
        "origin": "170, 174, 520, 527, 524",
@@ -8493,11 +8477,11 @@
        "key": "com",
        "label": "Acreedores comerciales",
        "values": {
-        "a1": 159.48,
-        "a2": -267.97,
-        "a3": 376.46,
-        "a4": 484.95,
-        "a5": 593.44,
+        "a1": 80130.08,
+        "a2": 50.99,
+        "a3": 159.48,
+        "a4": -267.97,
+        "a5": 376.46,
         "a6": 0
        },
        "origin": "400, 401, 405, 406, 410, 411, 438",
@@ -8517,10 +8501,10 @@
        "label": "Otros acreedores",
        "values": {
         "a1": 237151.41,
-        "a2": 918.91,
-        "a3": 1027.4,
-        "a4": 1135.89,
-        "a5": 1244.38,
+        "a2": 701.93,
+        "a3": -810.42,
+        "a4": 918.91,
+        "a5": 1027.4,
         "a6": 130683.06
        },
        "origin": "171, 180, 181, 185, 189, 173, 526, 528, 555, 556, 569, 523, 475, 476, 477, 465, 466, 175, 560, 561, 568",
@@ -8540,10 +8524,10 @@
        "label": "Deudas con partes vinculadas",
        "values": {
         "a1": 111544.48,
-        "a2": 199.86,
-        "a3": 308.35,
-        "a4": 416.84,
-        "a5": -525.33,
+        "a2": -1352.88,
+        "a3": 91.37,
+        "a4": 199.86,
+        "a5": 308.35,
         "a6": 63128.6
        },
        "origin": "160, 161, 162, 163, 510, 511, 512, 403, 404, 513, 514, 550, 551, 552, 554",
@@ -8563,12 +8547,12 @@
        "label": "Total ejercicio 2025",
        "style": "total",
        "values": {
-        "a1": 417595.48,
-        "a2": 2173.92,
-        "a3": 1061.27,
-        "a4": 2688.62,
-        "a5": 3286.55,
-        "a6": 247291.34
+        "a1": 456776.56,
+        "a2": 289.2,
+        "a3": 546.57,
+        "a4": 2173.92,
+        "a5": 1061.27,
+        "a6": 301843.03
        }
       }
      ]
@@ -8590,10 +8574,10 @@
        "label": "Valores representativos de deuda",
        "values": {
         "a1": 26324.25,
-        "a2": 959.29,
-        "a3": -1067.78,
-        "a4": 1176.27,
-        "a5": 1284.76,
+        "a2": 742.31,
+        "a3": 850.8,
+        "a4": 959.29,
+        "a5": -1067.78,
         "a6": 66352.74
        },
        "origin": "177, 179, 500, 505, 506",
@@ -8613,11 +8597,11 @@
        "label": "Deudas con entidades de crédito",
        "values": {
         "a1": 35921.77,
-        "a2": -240.23,
-        "a3": 348.72,
-        "a4": 457.21,
-        "a5": 565.7,
-        "a6": 51051.22
+        "a2": 23.25,
+        "a3": 131.74,
+        "a4": -240.23,
+        "a5": 348.72,
+        "a6": 457.21
        },
        "origin": "170, 174, 520, 527, 524",
        "cells": {
@@ -8636,10 +8620,10 @@
        "label": "Acreedores comerciales",
        "values": {
         "a1": 52023.88,
-        "a2": 891.17,
-        "a3": 999.66,
-        "a4": 1108.15,
-        "a5": 1216.64,
+        "a2": 674.19,
+        "a3": -782.68,
+        "a4": 891.17,
+        "a5": 999.66,
         "a6": 0
        },
        "origin": "400, 401, 405, 406, 410, 411, 438",
@@ -8658,12 +8642,12 @@
        "key": "alt",
        "label": "Otros acreedores",
        "values": {
-        "a1": 216491.47,
-        "a2": 172.11,
-        "a3": 280.6,
-        "a4": 389.09,
-        "a5": -497.58,
-        "a6": 606.07
+        "a1": 1216.64,
+        "a2": -1325.13,
+        "a3": 63.62,
+        "a4": 172.11,
+        "a5": 280.6,
+        "a6": 128499.89
        },
        "origin": "171, 180, 181, 185, 189, 173, 526, 528, 555, 556, 569, 523, 475, 476, 477, 465, 466, 175, 560, 561, 568",
        "cells": {
@@ -8682,10 +8666,10 @@
        "label": "Deudas con partes vinculadas",
        "values": {
         "a1": 74138.13,
-        "a2": 823.05,
-        "a3": 931.55,
-        "a4": -1040.04,
-        "a5": 1148.53,
+        "a2": 606.07,
+        "a3": 714.56,
+        "a4": 823.05,
+        "a5": 931.55,
         "a6": 70861.57
        },
        "origin": "160, 161, 162, 163, 510, 511, 512, 403, 404, 513, 514, 550, 551, 552, 554",
@@ -8705,12 +8689,12 @@
        "label": "Total ejercicio 2024",
        "style": "total",
        "values": {
-        "a1": 404899.5,
-        "a2": 2605.39,
-        "a3": 1492.75,
-        "a4": 2090.68,
-        "a5": 3718.05,
-        "a6": 188871.6
+        "a1": 189624.67,
+        "a2": 720.69,
+        "a3": 978.04,
+        "a4": 2605.39,
+        "a5": 1492.75,
+        "a6": 266171.41
        }
       }
      ]
@@ -8736,7 +8720,7 @@
        "key": "a700",
        "label": "Grup 700",
        "values": {
-        "n": -1956.78,
+        "n": 1365.51,
         "n1": 970.76
        },
        "origin": "700",
@@ -8775,7 +8759,7 @@
        "label": "Grup 702",
        "values": {
         "n": -9065.38,
-        "n1": -754.94
+        "n1": -14176.3
        },
        "origin": "702",
        "cells": {
@@ -8794,7 +8778,7 @@
        "label": "Grup 703",
        "values": {
         "n": -12363.03,
-        "n1": 219.93
+        "n1": -754.94
        },
        "origin": "703",
        "cells": {
@@ -8850,7 +8834,7 @@
        "key": "a706",
        "label": "Grup 706",
        "values": {
-        "n": 144.37,
+        "n": -449.22,
         "n1": -5501.64
        },
        "origin": "706",
@@ -8869,7 +8853,7 @@
        "key": "a708",
        "label": "Grup 708",
        "values": {
-        "n": -7222.41,
+        "n": 144.37,
         "n1": -12192.52
        },
        "origin": "708",
@@ -8908,7 +8892,7 @@
        "label": "Grup 752",
        "values": {
         "n": -8433.07,
-        "n1": 903.8
+        "n1": -14466.48
        },
        "origin": "752",
        "cells": {
@@ -8927,7 +8911,7 @@
        "label": "Grup 753",
        "values": {
         "n": 75.19,
-        "n1": -6098.93
+        "n1": 903.8
        },
        "origin": "753",
        "cells": {
@@ -8983,7 +8967,7 @@
        "key": "a759",
        "label": "Grup 759",
        "values": {
-        "n": 293.23,
+        "n": -8005.36,
         "n1": 1811.18
        },
        "origin": "759",
@@ -9003,8 +8987,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": -77316.6,
-        "n1": -85891.51
+        "n": -75519.71,
+        "n1": -108655.29
        }
       }
      ]
@@ -9040,8 +9024,8 @@
        "key": "est",
        "label": "Extranjero",
        "values": {
-        "n": 835.69,
-        "n1": 944.18
+        "n": 618.71,
+        "n1": -727.2
        }
       },
       {
@@ -9049,8 +9033,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": -85373.09,
-        "n1": -113738.97
+        "n": -85590.07,
+        "n1": -115410.35
        }
       }
      ]
@@ -9070,7 +9054,7 @@
        "key": "mer",
        "label": "Compra de mercaderías",
        "values": {
-        "n": -53202.89,
+        "n": 1052.67,
         "n1": -38745.45
        },
        "origin": "600, 610, 606, 607, 608, 609",
@@ -9109,7 +9093,7 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": -96203.61,
+        "n": -41948.05,
         "n1": -36905.38
        }
       }
@@ -9127,7 +9111,7 @@
        "key": "a620",
        "label": "620. Gastos en investigación y desarrollo del ejercicio",
        "values": {
-        "n": -442.1,
+        "n": -2411.05,
         "n1": -2449.38
        },
        "origin": "620",
@@ -9146,7 +9130,7 @@
        "key": "a621",
        "label": "621. Arrendamientos y cánones",
        "values": {
-        "n": 5477.16,
+        "n": -442.1,
         "n1": -13743.64
        },
        "origin": "621",
@@ -9185,7 +9169,7 @@
        "label": "623. Servicios de profesionales independientes",
        "values": {
         "n": -13131.9,
-        "n1": 1201.53
+        "n1": -6560.37
        },
        "origin": "623",
        "cells": {
@@ -9204,7 +9188,7 @@
        "label": "624. Transportes",
        "values": {
         "n": -1816.1,
-        "n1": -3956.52
+        "n1": 1201.53
        },
        "origin": "624",
        "cells": {
@@ -9260,7 +9244,7 @@
        "key": "a627",
        "label": "627. Publicidad, propaganda y relaciones públicas",
        "values": {
-        "n": 590.96,
+        "n": -9324.27,
         "n1": -13208.57
        },
        "origin": "627",
@@ -9279,7 +9263,7 @@
        "key": "a628",
        "label": "628. Suministros",
        "values": {
-        "n": -10918.73,
+        "n": 590.96,
         "n1": -1438.02
        },
        "origin": "628",
@@ -9318,7 +9302,7 @@
        "label": "631. Impuestos",
        "values": {
         "n": 760.47,
-        "n1": 1350.4
+        "n1": 2225.35
        },
        "origin": "631",
        "cells": {
@@ -9337,8 +9321,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": -41076.13,
-        "n1": -72476.77
+        "n": -47369.88,
+        "n1": -74205.67
        }
       }
      ]
@@ -9355,7 +9339,7 @@
        "key": "s640",
        "label": "Sueldos y salarios de asalariados",
        "values": {
-        "n": -4031.26,
+        "n": 1350.4,
         "n1": -3712.31
        },
        "origin": "640",
@@ -9394,7 +9378,7 @@
        "label": "Cargas sociales obligatorias (CASS) de asalariados",
        "values": {
         "n": -774.18,
-        "n1": 739.83
+        "n1": -11939.36
        },
        "origin": "642",
        "cells": {
@@ -9413,7 +9397,7 @@
        "label": "Cargas sociales privadas de asalariados",
        "values": {
         "n": -7278.8,
-        "n1": 1447.13
+        "n1": 739.83
        },
        "origin": "643",
        "cells": {
@@ -9451,8 +9435,8 @@
        "label": "Total asalariados",
        "style": "subtotal",
        "values": {
-        "n": -26362.4,
-        "n1": -8097.34
+        "n": -20980.74,
+        "n1": -21483.83
        }
       },
       {
@@ -9478,7 +9462,7 @@
        "key": "p646",
        "label": "Cargas sociales obligatorias (CASS) del personal por cuenta propia",
        "values": {
-        "n": -129.26,
+        "n": -9360.23,
         "n1": 369.79
        },
        "origin": "646",
@@ -9497,16 +9481,16 @@
        "key": "p643",
        "label": "Cargas sociales privadas del personal por cuenta propia",
        "values": {
-        "n": 346.24,
-        "n1": 454.73
+        "n": -129.26,
+        "n1": 237.75
        }
       },
       {
        "key": "p649",
        "label": "Otras cargas sociales del personal por cuenta propia",
        "values": {
-        "n": 563.22,
-        "n1": -671.71
+        "n": 346.24,
+        "n1": 454.73
        }
       },
       {
@@ -9514,8 +9498,8 @@
        "label": "Total no asalariados",
        "style": "subtotal",
        "values": {
-        "n": -1291.53,
-        "n1": -8009.75
+        "n": -11214.98,
+        "n1": -7100.29
        }
       }
      ]
@@ -9532,32 +9516,32 @@
        "key": "r1",
        "label": "Personal asalariado a tiempo completo",
        "values": {
-        "n": 13,
-        "n1": 14
+        "n": 11,
+        "n1": 12
        }
       },
       {
        "key": "r2",
        "label": "Personal asalariado a tiempo parcial",
        "values": {
-        "n": 15,
-        "n1": 16
+        "n": 13,
+        "n1": 14
        }
       },
       {
        "key": "r3",
        "label": "Personal ocupado por cuenta propia a tiempo completo",
        "values": {
-        "n": 17,
-        "n1": 18
+        "n": 15,
+        "n1": 16
        }
       },
       {
        "key": "r4",
        "label": "Personal ocupado por cuenta propia a tiempo parcial",
        "values": {
-        "n": 19,
-        "n1": 20
+        "n": 17,
+        "n1": 18
        }
       },
       {
@@ -9565,8 +9549,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 64,
-        "n1": 68
+        "n": 56,
+        "n1": 60
        }
       }
      ]
@@ -9583,40 +9567,40 @@
        "key": "r1",
        "label": "Personal directivo / gerencia",
        "values": {
-        "n": 22,
-        "n1": 23
+        "n": 20,
+        "n1": 21
        }
       },
       {
        "key": "r2",
        "label": "Técnicos / expertos",
        "values": {
-        "n": 24,
-        "n1": 25
+        "n": 22,
+        "n1": 23
        }
       },
       {
        "key": "r3",
        "label": "Trabajadores cualificados",
        "values": {
-        "n": 26,
-        "n1": 27
+        "n": 24,
+        "n1": 25
        }
       },
       {
        "key": "r4",
        "label": "Operadores y trabajadores no cualificados",
        "values": {
-        "n": 28,
-        "n1": 29
+        "n": 26,
+        "n1": 27
        }
       },
       {
        "key": "r5",
        "label": "Otros trabajadores",
        "values": {
-        "n": 30,
-        "n1": 31
+        "n": 28,
+        "n1": 29
        }
       },
       {
@@ -9624,8 +9608,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 130,
-        "n1": 135
+        "n": 120,
+        "n1": 125
        }
       }
      ]
@@ -9645,7 +9629,7 @@
        "key": "r1",
        "label": "Ingresos no recurrentes",
        "values": {
-        "n": 426.99,
+        "n": -10661.29,
         "n1": 342.04
        },
        "origin": "778",
@@ -9664,16 +9648,16 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "n": -643.97,
-        "n1": 752.46
+        "n": 426.99,
+        "n1": 535.48
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "n": 860.95,
-        "n1": 969.44
+        "n": -643.97,
+        "n1": 752.46
        }
       },
       {
@@ -9681,8 +9665,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": 643.97,
-        "n1": 2063.94
+        "n": -10878.27,
+        "n1": 1629.98
        }
       }
      ]
@@ -9699,7 +9683,7 @@
        "key": "r1",
        "label": "Gastos no recurrentes",
        "values": {
-        "n": -1186.42,
+        "n": -16116.9,
         "n1": -12651.5
        },
        "origin": "678",
@@ -9718,16 +9702,16 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "n": 33.4,
-        "n1": 141.89
+        "n": -1186.42,
+        "n1": 1294.91
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "n": 250.38,
-        "n1": -358.87
+        "n": 33.4,
+        "n1": 141.89
        }
       },
       {
@@ -9735,8 +9719,8 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "n": -902.64,
-        "n1": -12868.48
+        "n": -17269.92,
+        "n1": -11214.7
        }
       }
      ]
@@ -9766,10 +9750,10 @@
        "label": "Etiqueta prov",
        "values": {
         "ini": -77271.85,
-        "ent": 16282.32,
+        "ent": 575.85,
         "sor": -60048.87,
         "tra": 0,
-        "fin": -121038.4
+        "fin": -136744.87
        },
        "origin": "141, 143, 145, 146, 499, 529, 585",
        "cells": {
@@ -9795,22 +9779,22 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "ini": 1118.3,
-        "ent": 1226.79,
-        "sor": 1335.28,
-        "tra": -73.77,
-        "fin": 3606.6
+        "ini": -901.32,
+        "ent": 1009.81,
+        "sor": 1118.3,
+        "tra": 1226.79,
+        "fin": 2453.58
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "ini": 182.26,
-        "ent": 290.76,
-        "sor": 399.25,
-        "tra": 507.74,
-        "fin": 1380.01
+        "ini": 1335.28,
+        "ent": -73.77,
+        "sor": 182.26,
+        "tra": 290.76,
+        "fin": 1734.53
        }
       },
       {
@@ -9818,11 +9802,11 @@
        "label": "Total ejercicio 2025",
        "style": "total",
        "values": {
-        "ini": -75971.29,
-        "ent": 17799.87,
-        "sor": -58314.34,
-        "tra": 433.97,
-        "fin": -116051.79
+        "ini": -76837.89,
+        "ent": 1511.89,
+        "sor": -58748.31,
+        "tra": 1517.55,
+        "fin": -132556.76
        }
       }
      ]
@@ -9842,11 +9826,11 @@
        "key": "prov",
        "label": "Etiqueta prov",
        "values": {
-        "ini": 724.72,
+        "ini": -15001.21,
         "ent": 32696.94,
-        "sor": -94967.58,
+        "sor": 724.72,
         "tra": 0,
-        "fin": -61545.92
+        "fin": 18420.45
        },
        "origin": "141, 143, 145, 146, 499, 529, 585",
        "cells": {
@@ -9872,22 +9856,22 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "ini": -1158.68,
-        "ent": 1267.17,
-        "sor": 5.66,
-        "tra": 114.15,
-        "fin": 228.3
+        "ini": 941.7,
+        "ent": 1050.19,
+        "sor": -1158.68,
+        "tra": 1267.17,
+        "fin": 2100.38
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "ini": 222.64,
-        "ent": -331.13,
-        "sor": 439.62,
-        "tra": 548.11,
-        "fin": 879.24
+        "ini": 5.66,
+        "ent": 114.15,
+        "sor": 222.64,
+        "tra": -331.13,
+        "fin": 11.32
        }
       },
       {
@@ -9895,11 +9879,11 @@
        "label": "Total ejercicio 2024",
        "style": "total",
        "values": {
-        "ini": -211.32,
-        "ent": 33632.98,
-        "sor": -94522.3,
-        "tra": 662.26,
-        "fin": -60438.38
+        "ini": -14053.85,
+        "ent": 33861.28,
+        "sor": -211.32,
+        "tra": 936.04,
+        "fin": 20532.15
        }
       }
      ]
@@ -9935,7 +9919,7 @@
        "key": "rca",
        "label": "Resultado contable antes de impuestos",
        "values": {
-        "n": -729615.65,
+        "n": -873.58,
         "n1": -557983.2
        },
        "origin": "Grupos 6 y 7 excepto 630, 633, 638",
@@ -9954,40 +9938,40 @@
        "key": "dts",
        "label": "Diferencias temporarias a sumar",
        "values": {
-        "n": 1307.54,
-        "n1": -46.03
+        "n": 1090.56,
+        "n1": 1199.05
        }
       },
       {
        "key": "dtm",
        "label": "Diferencias temporarias a minorar",
        "values": {
-        "n": 154.52,
-        "n1": 263.01
+        "n": 1307.54,
+        "n1": -46.03
        }
       },
       {
        "key": "dps",
        "label": "Diferencias permanentes a sumar",
        "values": {
-        "n": 371.5,
-        "n1": 479.99
+        "n": 154.52,
+        "n1": 263.01
        }
       },
       {
        "key": "dpm",
        "label": "Diferencias permanentes a minorar",
        "values": {
-        "n": -588.48,
-        "n1": 696.97
+        "n": 371.5,
+        "n1": 479.99
        }
       },
       {
        "key": "bin",
        "label": "Compensación de Bases Imponibles Negativas",
        "values": {
-        "n": 805.46,
-        "n1": 913.95
+        "n": -588.48,
+        "n1": 696.97
        }
       },
       {
@@ -9995,15 +9979,15 @@
        "label": "Resultado ajustado",
        "style": "subtotal",
        "values": {
-        "n": -728308.11,
-        "n1": -559423.17
+        "n": -719.06,
+        "n1": -557652.07
        }
       },
       {
        "key": "tip",
        "label": "Tipo impositivo (%)",
        "values": {
-        "n": 1022.44,
+        "n": 10,
         "n1": 10
        },
        "cells": {
@@ -10030,8 +10014,8 @@
        "key": "ded",
        "label": "Deducciones y bonificaciones",
        "values": {
-        "n": 1239.43,
-        "n1": 1347.92
+        "n": 1022.44,
+        "n1": -1130.94
        }
       },
       {
@@ -10039,8 +10023,8 @@
        "label": "Impuesto devengado",
        "style": "total",
        "values": {
-        "n": -1239.43,
-        "n1": -1347.92
+        "n": -1022.44,
+        "n1": -1130.94
        }
       }
      ]
@@ -10062,20 +10046,20 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "na": -303.39,
-        "nb": 411.88,
-        "n1a": 520.37,
-        "n1b": 628.86
+        "na": 86.41,
+        "nb": 194.9,
+        "n1a": -303.39,
+        "n1b": 411.88
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "na": 737.35,
-        "nb": -845.84,
-        "n1a": 954.33,
-        "n1b": 1062.82
+        "na": 520.37,
+        "nb": 628.86,
+        "n1a": 737.35,
+        "n1b": -845.84
        }
       },
       {
@@ -10083,10 +10067,10 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "na": 433.96,
-        "nb": -433.96,
-        "n1a": 1474.7,
-        "n1b": 1691.68
+        "na": 606.78,
+        "nb": 823.76,
+        "n1a": 433.96,
+        "n1b": -433.96
        }
       }
      ]
@@ -10105,20 +10089,20 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "na": 1279.8,
-        "nb": "Text 1465",
-        "n1a": 126.78,
-        "n1b": "Text 1467"
+        "na": 1062.82,
+        "nb": "Text 1463",
+        "n1a": 1279.8,
+        "n1b": "Text 1465"
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "na": 343.76,
-        "nb": "Text 1469",
-        "n1a": -560.74,
-        "n1b": "Text 1471"
+        "na": 126.78,
+        "nb": "Text 1467",
+        "n1a": 343.76,
+        "n1b": "Text 1469"
        }
       },
       {
@@ -10126,9 +10110,9 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "na": 1623.56,
+        "na": 1189.6,
         "nb": "",
-        "n1a": -433.96,
+        "n1a": 1623.56,
         "n1b": ""
        }
       }
@@ -10151,70 +10135,70 @@
        "key": "r1",
        "label": "Otros ajustes de amortización (precisarlos: )",
        "values": {
-        "na": 994.7,
-        "nb": -1103.19,
-        "n1a": 1211.68,
-        "n1b": 1320.17
+        "na": 777.72,
+        "nb": 886.21,
+        "n1a": 994.7,
+        "n1b": -1103.19
        }
       },
       {
        "key": "r2",
        "label": "Impuesto comunal sobre los rendimientos arrendaticios",
        "values": {
-        "na": 58.66,
-        "nb": 167.15,
-        "n1a": -275.64,
-        "n1b": 384.13
+        "na": 1211.68,
+        "nb": 1320.17,
+        "n1a": 58.66,
+        "n1b": 167.15
        }
       },
       {
        "key": "r3",
        "label": "Impuesto comunal de radicación de actividades comerciales, empresariales y profesionales",
        "values": {
-        "na": 492.62,
-        "nb": 601.11,
-        "n1a": 709.61,
-        "n1b": -818.1
+        "na": -275.64,
+        "nb": 384.13,
+        "n1a": 492.62,
+        "n1b": 601.11
        }
       },
       {
        "key": "r4",
        "label": "Multas y sanciones penales y administrativas, recargos por presentación extemporánea y recargos ejecutivos (art. 13.1d LIS)",
        "values": {
-        "na": 926.59,
-        "nb": 1035.08,
-        "n1a": 1143.57,
-        "n1b": 1252.06
+        "na": 709.61,
+        "nb": -818.1,
+        "n1a": 926.59,
+        "n1b": 1035.08
        }
       },
       {
        "key": "r5",
        "label": "Gastos no deducibles",
        "values": {
-        "na": -1360.55,
-        "nb": 99.04,
-        "n1a": 207.53,
-        "n1b": 316.02
+        "na": 1143.57,
+        "nb": 1252.06,
+        "n1a": -1360.55,
+        "n1b": 99.04
        }
       },
       {
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "na": 424.51,
-        "nb": -533,
-        "n1a": 641.49,
-        "n1b": 749.98
+        "na": 207.53,
+        "nb": 316.02,
+        "n1a": 424.51,
+        "n1b": -533
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "na": 858.47,
-        "nb": 966.96,
-        "n1a": -1075.45,
-        "n1b": 1183.94
+        "na": 641.49,
+        "nb": 749.98,
+        "n1a": 858.47,
+        "n1b": 966.96
        }
       },
       {
@@ -10222,10 +10206,10 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "na": 2395,
-        "nb": 1233.15,
-        "n1a": 2562.79,
-        "n1b": 4388.2
+        "na": 4415.96,
+        "nb": 4090.47,
+        "n1a": 2395,
+        "n1b": 1233.15
        }
       }
      ]
@@ -10247,20 +10231,20 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "gen": 139.41,
-        "com": -247.9,
-        "pen": 356.39,
-        "act": 464.88
+        "gen": 1292.43,
+        "com": 30.92,
+        "pen": 139.41,
+        "act": -247.9
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "gen": 573.37,
-        "com": 681.86,
-        "pen": -790.35,
-        "act": 898.84
+        "gen": 356.39,
+        "com": 464.88,
+        "pen": 573.37,
+        "act": 681.86
        }
       },
       {
@@ -10268,10 +10252,10 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "gen": 712.78,
-        "com": 433.96,
-        "pen": -433.96,
-        "act": 1363.72
+        "gen": 1648.82,
+        "com": 495.8,
+        "pen": 712.78,
+        "act": 433.96
        }
       }
      ]
@@ -10293,60 +10277,60 @@
        "key": "r1",
        "label": "Impuesto comunal sobre rendimientos arrendaticios",
        "values": {
-        "na": 1224.31,
-        "nb": -1332.8,
-        "n1a": 71.29,
-        "n1b": 179.79
+        "na": 1007.33,
+        "nb": 1115.82,
+        "n1a": 1224.31,
+        "n1b": -1332.8
        }
       },
       {
        "key": "r2",
        "label": "Impuesto comunal sobre la radicación de actividades comerciales, empresariales y profesionales",
        "values": {
-        "na": 288.28,
-        "nb": 396.77,
-        "n1a": -505.26,
-        "n1b": 613.75
+        "na": 71.29,
+        "nb": 179.79,
+        "n1a": 288.28,
+        "n1b": 396.77
        }
       },
       {
        "key": "r3",
        "label": "Deducción por creación de puestos de trabajo",
        "values": {
-        "na": 722.24,
-        "nb": 830.73,
-        "n1a": 939.22,
-        "n1b": -1047.71
+        "na": -505.26,
+        "nb": 613.75,
+        "n1a": 722.24,
+        "n1b": 830.73
        }
       },
       {
        "key": "r4",
        "label": "Deducción por nuevas inversiones",
        "values": {
-        "na": 1156.2,
-        "nb": 1264.69,
-        "n1a": 3.18,
-        "n1b": 111.67
+        "na": 939.22,
+        "nb": -1047.71,
+        "n1a": 1156.2,
+        "n1b": 1264.69
        }
       },
       {
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "na": -220.16,
-        "nb": 328.65,
-        "n1a": 437.14,
-        "n1b": 545.63
+        "na": 3.18,
+        "nb": 111.67,
+        "n1a": -220.16,
+        "n1b": 328.65
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "na": 654.12,
-        "nb": -762.61,
-        "n1a": 871.1,
-        "n1b": 979.59
+        "na": 437.14,
+        "nb": 545.63,
+        "n1a": 654.12,
+        "n1b": -762.61
        }
       },
       {
@@ -10354,10 +10338,10 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "na": 3824.99,
-        "nb": 725.43,
-        "n1a": 1816.67,
-        "n1b": 1382.72
+        "na": 1952.9,
+        "nb": 1518.95,
+        "n1a": 3824.99,
+        "n1b": 725.43
        }
       }
      ]
@@ -10379,20 +10363,20 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "gen": -1305.06,
-        "apl": 43.55,
-        "pen": 152.04,
-        "act": 260.53
+        "gen": 1088.08,
+        "apl": 1196.57,
+        "pen": -1305.06,
+        "act": 43.55
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "gen": 369.02,
-        "apl": -477.51,
-        "pen": 586,
-        "act": 694.49
+        "gen": 152.04,
+        "apl": 260.53,
+        "pen": 369.02,
+        "act": -477.51
        }
       },
       {
@@ -10400,10 +10384,10 @@
        "label": "Total",
        "style": "total",
        "values": {
-        "gen": -936.04,
-        "apl": -433.96,
-        "pen": 738.04,
-        "act": 955.02
+        "gen": 1240.12,
+        "apl": 1457.1,
+        "pen": -936.04,
+        "act": -433.96
        }
       }
      ]
@@ -10443,20 +10427,20 @@
        "key": "m1",
        "label": "Fila afegida 1",
        "values": {
-        "rel": "Text 1552",
-        "op": "Text 1553",
-        "imp": 83.93,
-        "saldo": -192.42
+        "rel": "Text 1550",
+        "op": "Text 1551",
+        "imp": 1236.95,
+        "saldo": 1345.44
        }
       },
       {
        "key": "m2",
        "label": "Fila afegida 2",
        "values": {
-        "rel": "Text 1556",
-        "op": "Text 1557",
-        "imp": 517.89,
-        "saldo": 626.38
+        "rel": "Text 1554",
+        "op": "Text 1555",
+        "imp": 300.91,
+        "saldo": 409.4
        }
       },
       {
@@ -10466,8 +10450,8 @@
        "values": {
         "rel": "",
         "op": "",
-        "imp": 601.82,
-        "saldo": 433.96
+        "imp": 1537.86,
+        "saldo": 1754.84
        }
       }
      ]

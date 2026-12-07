@@ -32,6 +32,7 @@ export type Cell = {
 export type Formula =
   | { op: "sum"; terms: string[] } // "-clave" resta
   | { op: "taxbase"; a: string; rate: string } // max(a, 0) × rate %
+  /** a − |b|: b es una minoración y se resta con cualquier signo. */
   | { op: "sub"; a: string; b: string };
 
 export type Row = {

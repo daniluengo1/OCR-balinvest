@@ -258,8 +258,8 @@ function nota2(c: Ctx): Note {
         detail: {
           id: "n2.imatge.obs", label: OBS(c),
           def: c.t(
-            "La societat ha formulat els presents comptes anuals abreujats seguint l’aplicació dels principis comptables obligatoris previstos a la Llei 30/2007, del 20 de desembre de la comptabilitat dels empresaris, modificada per la Llei 8/2010, del 22 d’abril i per la Llei 26/2011, del 29 de desembre, i per la Llei 37/2022 del 16 de desembre i pel Decret 479/2025 del 23 de desembre, pel qual s’aprova la modificació del Pla general de comptabilitat, i els indicats en la nota 4 dels presents comptes anuals.",
-            "La sociedad ha formulado las presentes cuentas anuales abreviadas siguiendo la aplicación de los principios contables obligatorios previstos en la Ley 30/2007, de 20 de diciembre, de la contabilidad de los empresarios, modificada por la Ley 8/2010, de 22 de abril, por la Ley 26/2011, de 29 de diciembre, y por la Ley 37/2022, de 16 de diciembre, y por el Decreto 479/2025, de 23 de diciembre, por el que se aprueba la modificación del Plan general de contabilidad, y los indicados en la nota 4 de las presentes cuentas anuales.",
+            "La societat ha formulat els presents comptes anuals abreujats seguint l’aplicació dels principis comptables obligatoris previstos a la Llei 30/2007, del 20 de desembre de la comptabilitat dels empresaris, modificada per la Llei 8/2010, del 22 d’abril i per la Llei 26/2011, del 29 de desembre, i per la Llei 37/2021 del 16 de desembre i pel Decret 479/2025 del 23 de desembre, pel qual s’aprova la modificació del Pla general de comptabilitat, i els indicats en la nota 4 dels presents comptes anuals.",
+            "La sociedad ha formulado las presentes cuentas anuales abreviadas siguiendo la aplicación de los principios contables obligatorios previstos en la Ley 30/2007, de 20 de diciembre, de la contabilidad de los empresarios, modificada por la Ley 8/2010, de 22 de abril, por la Ley 26/2011, de 29 de diciembre, y por la Ley 37/2021, de 16 de diciembre, y por el Decreto 479/2025, de 23 de diciembre, por el que se aprueba la modificación del Plan general de contabilidad, y los indicados en la nota 4 de las presentes cuentas anuales.",
           ),
         },
       },
@@ -575,14 +575,14 @@ function nota8(c: Ctx): Note {
     { key: "nc_com", label: L.com, style: "indent" },
     { key: "nc_der", label: L.der, style: "indent" },
     { key: "nc_alt", label: L.alt, acc: ["242", "252", "253", "254", "295", "298", "258", "260", "265"], col: "est", style: "indent" },
-    { key: "c", label: L.cur, style: "subtotal", sumOf: ["c_pat", "c_fons", "c_deute", "c_com", "c_der", "c_efec", "c_alt"] },
+    // El model de Govern no té «Altres actius» als corrents: els seus comptes van a «Crèdits comercials».
+    { key: "c", label: L.cur, style: "subtotal", sumOf: ["c_pat", "c_fons", "c_deute", "c_com", "c_der", "c_efec"] },
     { key: "c_pat", label: L.pat, acc: ["530", "593"], col: "est", style: "indent" },
     { key: "c_fons", label: L.fons, acc: ["540"], col: "cot", style: "indent" },
     { key: "c_deute", label: L.deute, acc: ["531", "533", "541", "594", "597"], col: "est", style: "indent" },
-    { key: "c_com", label: L.com, acc: ["430", "431", "432", "433", "434", "435", "436", "437", "440", "441", "446", "490", "493", "410", "411"], col: "est", how: "pos", style: "indent" },
+    { key: "c_com", label: L.com, acc: ["430", "431", "432", "433", "434", "435", "436", "437", "440", "441", "446", "490", "493", "410", "411", "535", "543", "544", "545", "546", "548", "565", "566", "460", "470", "472", "473", "550", "551", "552", "554"], col: "est", how: "pos", style: "indent" },
     { key: "c_der", label: L.der, style: "indent" },
     { key: "c_efec", label: L.efec, acc: ["570", "571", "572", "573", "574", "575", "576"], col: "est", how: "pos", style: "indent" },
-    { key: "c_alt", label: L.alt, acc: ["535", "543", "544", "545", "546", "548", "565", "566", "460", "470", "472", "473", "550", "551", "552", "554"], col: "est", how: "pos", style: "indent" },
   ];
   const grupCols: Col[] = [
     { key: "pais", label: c.t("País de residència", "País de residencia"), kind: "country" },
@@ -614,6 +614,11 @@ function nota8(c: Ctx): Note {
         detail: {
           id: "n8.estimacions.obs",
           label: c.t("Detallar els principals supòsits en què es basen els models i les técniques de valoració:", "Detallar los principales supuestos en que se basan los modelos y las técnicas de valoración:"),
+          // Text genèric demanat per Strategos (editable).
+          def: c.t(
+            "Aquests actius financers es valoren inicialment pel cost, que equival al valor raonable de la contraprestació lliurada més els costos de transacció que els siguin directament atribuïbles.",
+            "Estos activos financieros se valoran inicialmente por el coste, que equivale al valor razonable de la contraprestación entregada más los costes de transacción que les sean directamente atribuibles.",
+          ),
         },
       },
     ],

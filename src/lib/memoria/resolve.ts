@@ -68,7 +68,8 @@ export function makeResolver(doc: MemoriaDoc, saved: SavedValues) {
     if (row.formula) {
       const f = row.formula;
       if (f.op === "sum") return r2(f.terms.reduce((a, k) => (k.startsWith("-") ? a - num(tid, k.slice(1), ck) : a + num(tid, k, ck)), 0));
-      if (f.op === "sub") return r2(num(tid, f.a, ck) - num(tid, f.b, ck));
+      // b es una minoración: se resta su importe tanto si se informa en positivo como en negativo (deduccions del Excel: −1.561,45).
+      if (f.op === "sub") return r2(num(tid, f.a, ck) - Math.abs(num(tid, f.b, ck)));
       if (f.op === "taxbase") return r2((Math.max(num(tid, f.a, ck), 0) * num(tid, f.rate, ck)) / 100);
     }
     if (col.sumOf) return r2(col.sumOf.reduce((a, k) => a + num(tid, rk, k), 0));
