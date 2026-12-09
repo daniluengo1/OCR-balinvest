@@ -14,6 +14,7 @@ import {
   FileCheck,
   FileMinus,
   FileText,
+  Mail,
   Paperclip,
   Plus,
   Receipt,
@@ -34,6 +35,7 @@ import type { BcItem } from '@/app/api/items/route';
 import type { BcDeferralsResponse } from '@/lib/bcDeferrals';
 import { useCompany } from '@/contexts/CompanyContext';
 import { ACCEPT, droppedFiles, expandFiles, isPdf, pickInvoice } from '@/app/ocr/emailFiles';
+import { OutlookMailboxModal } from '@/components/OutlookMailboxModal';
 import OcrFeedbackButton from '@/components/OcrFeedbackButton';
 import { trimRawText } from '@/lib/feedback/shared';
 
@@ -115,6 +117,7 @@ export default function OcrVentasPage() {
   const [viewing, setViewing] = useState<Record<string, boolean>>({});
   const [previewUrls, setPreviewUrls] = useState<Record<string, string>>({});
   const [notice, setNotice] = useState<string | null>(null);
+  const [showOutlookModal, setShowOutlookModal] = useState<boolean>(false);
 
   // Catálogos auxiliares de BC
   const [accounts, setAccounts] = useState<BcAccount[]>([]);
@@ -350,10 +353,30 @@ export default function OcrVentasPage() {
     setAttachments(l => l.filter(a => a.target !== file));
   };
 
+  // Permitir pegar PDFs directamente con Ctrl+V desde el explorador de archivos
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const pasted = Array.from(e.clipboardData?.files || []);
+      if (pasted.length > 0) {
+        e.preventDefault();
+        void toBatch(pasted);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
   const addBatch = (list: File[]) => setBatch(b => [...b, ...list.filter(f => isPdf(f) && !b.some(x => x.name === f.name))]);
   const expand = async (list: File[], types: string[] = []) => {
     if (!list.length) {
-      setNotice(`No ha llegado ningún fichero${types.length ? ` (el navegador ha recibido: ${types.join(', ')})` : ''}.`);
+      const isOutlookWeb = types.some(t => /attachment|outlook|ms-office/i.test(t));
+      setNotice(
+        isOutlookWeb
+          ? 'Nuevo Outlook / Outlook Web no permite entregar el PDF al arrastrarlo fuera de Outlook. Usa el botón «Leer Outlook» para importar el PDF directamente desde tu buzón (o descárgalo y pégalo con Ctrl+V).'
+          : `No ha llegado ningún fichero${types.length ? ` (el navegador ha recibido: ${types.join(', ')})` : ''}. Puedes usar «Leer Outlook», elegir el PDF o pegarlo con Ctrl+V.`
+      );
       return [];
     }
     const { pdfs, notes } = await expandFiles(list);
@@ -510,28 +533,50 @@ export default function OcrVentasPage() {
           </div>
         </div>
 
-        {/* Pestañas de cambio rápido Compra / Venta */}
-        <div className="flex items-center bg-gray-100 p-1 rounded-xl text-xs font-semibold">
-          <Link
-            href="/ocr"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 hover:text-gray-900 transition-colors"
+        {/* Pestañas de cambio rápido Compra / Venta + Leer Outlook */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => setShowOutlookModal(true)}
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border shadow-2xs transition-all cursor-pointer bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100"
+            title="Leer correos con facturas PDF directamente desde un buzón de Outlook (Microsoft 365)"
           >
-            <ShoppingCart size={14} /> Facturas Compra
-          </Link>
-          <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-emerald-800 shadow-sm border border-gray-200 font-bold">
-            <TrendingUp size={14} className="text-emerald-600" /> Facturas Venta
-          </span>
+            <Mail size={14} className="text-sky-600" />
+            <span>Leer Outlook</span>
+          </button>
+          <div className="flex items-center bg-gray-100 p-1 rounded-xl text-xs font-semibold">
+            <Link
+              href="/ocr"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-gray-600 hover:text-gray-900 transition-colors"
+            >
+              <ShoppingCart size={14} /> Facturas Compra
+            </Link>
+            <span className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white text-emerald-800 shadow-sm border border-gray-200 font-bold">
+              <TrendingUp size={14} className="text-emerald-600" /> Facturas Venta
+            </span>
+          </div>
         </div>
       </div>
 
       {notice && (
-        <div className={`rounded-lg border p-3 text-xs flex items-center justify-between shadow-xs ${
+        <div className={`rounded-lg border p-3 text-xs flex items-center justify-between gap-3 shadow-xs ${
           notice.startsWith('✅')
             ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-medium'
-            : 'bg-blue-50 border-blue-200 text-blue-800'
+            : 'bg-amber-50 border-amber-200 text-amber-800'
         }`}>
           <span>{notice}</span>
-          <button onClick={() => setNotice(null)} className="text-gray-400 hover:text-gray-700 font-bold ml-2"><X size={14} /></button>
+          <div className="flex items-center gap-2 shrink-0">
+            {notice.includes('Outlook') && (
+              <button
+                type="button"
+                onClick={() => { setNotice(null); setShowOutlookModal(true); }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
+              >
+                <Mail size={12} /> Abrir buzón de Outlook
+              </button>
+            )}
+            <button onClick={() => setNotice(null)} className="text-gray-400 hover:text-gray-700 font-bold ml-1"><X size={14} /></button>
+          </div>
         </div>
       )}
 
@@ -569,6 +614,13 @@ export default function OcrVentasPage() {
               <Upload size={13} /> Elegir facturas de venta
               <input type="file" multiple accept={ACCEPT} onChange={e => { if (e.target.files) toBatch(Array.from(e.target.files)); }} className="hidden" />
             </label>
+            <button
+              type="button"
+              onClick={() => setShowOutlookModal(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-sky-50 border border-sky-200 hover:bg-sky-100 text-sky-900 shadow-sm cursor-pointer"
+            >
+              <Mail size={13} className="text-sky-600" /> Desde Outlook
+            </button>
             {batch.length > 0 && (
               <button
                 onClick={processBatch}
@@ -1234,6 +1286,19 @@ export default function OcrVentasPage() {
           })}
         </div>
       )}
+
+      <OutlookMailboxModal
+        open={showOutlookModal}
+        onClose={() => setShowOutlookModal(false)}
+        onImportFiles={(imported, processNow) => {
+          if (processNow) {
+            void read(imported);
+          } else {
+            addBatch(imported);
+            setNotice(`✅ ${imported.length} PDF(s) importado(s) desde Outlook a la cola. Pulsa «Procesar» para leerlos.`);
+          }
+        }}
+      />
     </div>
   );
 }

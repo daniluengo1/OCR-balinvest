@@ -4,12 +4,13 @@ import { VendorCombobox, type BcVendor } from '@/components/VendorCombobox';
 
 import { Fragment, useState, useEffect } from 'react';
 import Link from 'next/link';
-import { AlertCircle, AlertTriangle, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Sparkles, Tag, Trash2, TrendingUp, Upload, X } from 'lucide-react';
+import { AlertCircle, AlertTriangle, CalendarClock, CheckCircle2, ChevronDown, ChevronRight, ExternalLink, Eye, EyeOff, FileText, Lock, Mail, Paperclip, Plus, RefreshCw, RotateCcw, ScanText, Search, ShoppingCart, Sparkles, Tag, Trash2, TrendingUp, Upload, X } from 'lucide-react';
 import DocPdfLink from '@/components/DocPdfLink';
 import { AccountCombobox, BcAccount } from '@/components/AccountCombobox';
 import { ItemCombobox } from '@/components/ItemCombobox';
 import { NewVendorModal } from '@/components/NewVendorModal';
 import { GeminiConfigModal } from '@/components/GeminiConfigModal';
+import { OutlookMailboxModal } from '@/components/OutlookMailboxModal';
 import ReceiptsMatchingSection from '@/components/ReceiptsMatchingSection';
 import OcrFeedbackButton from '@/components/OcrFeedbackButton';
 import { trimRawText } from '@/lib/feedback/shared';
@@ -170,6 +171,7 @@ export default function OcrPage() {
   const [isRefreshingVendors, setIsRefreshingVendors] = useState<boolean>(false);
   const [showGeminiModal, setShowGeminiModal] = useState<boolean>(false);
   const [geminiConfigured, setGeminiConfigured] = useState<boolean>(false);
+  const [showOutlookModal, setShowOutlookModal] = useState<boolean>(false);
 
   useEffect(() => {
     const localKey = typeof window !== 'undefined' ? localStorage.getItem('ocr:gemini_api_key') || '' : '';
@@ -520,12 +522,32 @@ export default function OcrPage() {
     setAttachments(l => l.filter(a => a.target !== file));
   };
 
+  // Permitir pegar PDFs directamente con Ctrl+V desde el explorador de archivos
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      const pasted = Array.from(e.clipboardData?.files || []);
+      if (pasted.length > 0) {
+        e.preventDefault();
+        void toBatch(pasted);
+      }
+    };
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
+
   // Opción 1: cada PDF es una factura
   const addBatch = (list: File[]) => setBatch(b => [...b, ...list.filter(f => isPdf(f) && !b.some(x => x.name === f.name))]);
   // Ficheros elegidos o soltados: PDFs, o correos de Outlook (.msg/.eml) de los que se sacan sus PDFs
   const expand = async (list: File[], types: string[] = []) => {
     if (!list.length) {
-      setNotice(`No ha llegado ningún fichero${types.length ? ` (el navegador ha recibido: ${types.join(', ')})` : ''}. Si arrastras desde Outlook y no funciona, guarda el PDF en el escritorio y arrástralo desde ahí.`);
+      const isOutlookWeb = types.some(t => /attachment|outlook|ms-office/i.test(t));
+      setNotice(
+        isOutlookWeb
+          ? 'Nuevo Outlook / Outlook Web no permite entregar el PDF al arrastrarlo fuera de Outlook. Usa el botón «Leer Outlook» para importar el PDF directamente desde tu buzón (o descárgalo y pégalo con Ctrl+V).'
+          : `No ha llegado ningún fichero${types.length ? ` (el navegador ha recibido: ${types.join(', ')})` : ''}. Puedes usar «Leer Outlook», elegir el PDF o pegarlo con Ctrl+V.`
+      );
       return [];
     }
     const { pdfs, notes } = await expandFiles(list);
@@ -707,6 +729,15 @@ export default function OcrPage() {
           <div className="flex items-center gap-2 flex-wrap shrink-0">
             <button
               type="button"
+              onClick={() => setShowOutlookModal(true)}
+              className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border shadow-2xs transition-all cursor-pointer bg-sky-50 text-sky-800 border-sky-200 hover:bg-sky-100"
+              title="Leer correos con facturas PDF directamente desde un buzón de Outlook (Microsoft 365)"
+            >
+              <Mail size={14} className="text-sky-600" />
+              <span>Leer Outlook</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setShowGeminiModal(true)}
               className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold border shadow-2xs transition-all cursor-pointer ${
                 geminiConfigured
@@ -750,6 +781,13 @@ export default function OcrPage() {
                   <Upload size={16} /> Elegir facturas PDF
                   <input type="file" accept={ACCEPT} multiple className="hidden" onChange={e => { toBatch(Array.from(e.target.files || [])); e.target.value = ''; }} />
                 </label>
+                <button
+                  type="button"
+                  onClick={() => setShowOutlookModal(true)}
+                  className="inline-flex items-center gap-2 bg-sky-50 border border-sky-200 text-sky-900 text-sm font-semibold px-3.5 py-2 rounded-lg hover:bg-sky-100 cursor-pointer"
+                >
+                  <Mail size={16} className="text-sky-600" /> Desde Outlook
+                </button>
                 <button onClick={processBatch} disabled={!batch.length}
                   className="ml-auto inline-flex items-center gap-2 bg-black text-white text-sm font-semibold px-4 py-2 rounded-lg hover:bg-gray-800 disabled:opacity-40">
                   <ScanText size={16} /> Procesar{batch.length ? ` (${batch.length})` : ''}
@@ -805,13 +843,24 @@ export default function OcrPage() {
         )}
 
         {notice && (
-          <div className={`rounded-lg border px-4 py-2.5 text-sm flex items-center justify-between shadow-xs ${
+          <div className={`rounded-lg border px-4 py-2.5 text-sm flex items-center justify-between gap-3 shadow-xs ${
             notice.startsWith('✅')
               ? 'bg-emerald-50 border-emerald-300 text-emerald-900 font-medium'
               : 'bg-amber-50 border-amber-200 text-amber-800'
           }`}>
             <span>{notice}</span>
-            <button onClick={() => setNotice(null)} className="ml-3 text-gray-400 hover:text-gray-700 font-bold">✕</button>
+            <div className="flex items-center gap-2 shrink-0">
+              {notice.includes('Outlook') && (
+                <button
+                  type="button"
+                  onClick={() => { setNotice(null); setShowOutlookModal(true); }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-sky-600 hover:bg-sky-700 text-white text-xs font-semibold cursor-pointer"
+                >
+                  <Mail size={13} /> Abrir buzón de Outlook
+                </button>
+              )}
+              <button onClick={() => setNotice(null)} className="ml-1 text-gray-400 hover:text-gray-700 font-bold">✕</button>
+            </div>
           </div>
         )}
         {(docs.some(d => d.loading) || valid.length > 1) && (
@@ -893,6 +942,19 @@ export default function OcrPage() {
               if (scannedDoc) {
                 reprocessFile(scannedDoc.file);
               }
+            }
+          }}
+        />
+
+        <OutlookMailboxModal
+          open={showOutlookModal}
+          onClose={() => setShowOutlookModal(false)}
+          onImportFiles={(imported, processNow) => {
+            if (processNow) {
+              read(imported);
+            } else {
+              addBatch(imported);
+              setNotice(`✅ ${imported.length} PDF(s) importado(s) desde Outlook a la cola. Pulsa «Procesar» para leerlos.`);
             }
           }}
         />
