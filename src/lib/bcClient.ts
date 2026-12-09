@@ -40,6 +40,65 @@ export interface ActiveScopeInfo {
   isAdminPanel: boolean;
 }
 
+export interface SharedPortalBcConfig {
+  tenantId: string;
+  clientId: string;
+  clientSecret: string;
+  environment: string;
+  companyId?: string;
+  updatedAt?: string;
+}
+
+/**
+ * Identificador estable del portal/despliegue actual para aislar datos cuando varios
+ * proyectos Vercel comparten una misma base de datos Neon (MEMORIA_DATABASE_URL).
+ */
+export async function getPortalScopeId(): Promise<string> {
+  const fromEnv = (
+    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
+    process.env.VERCEL_PROJECT_ID ||
+    process.env.NEXT_PUBLIC_SITE_URL ||
+    ''
+  )
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '');
+  if (fromEnv) return fromEnv;
+
+  try {
+    const { headers } = await import('next/headers');
+    const h = await headers();
+    const host = (h.get('x-forwarded-host') || h.get('host') || '').trim().toLowerCase().replace(/\/.*$/, '');
+    if (host) return host;
+  } catch {}
+
+  return 'local';
+}
+
+export async function getSharedPortalBcConfig(): Promise<SharedPortalBcConfig | null> {
+  try {
+    const portalId = await getPortalScopeId();
+    const stored = await readSetting<SharedPortalBcConfig | null>(`bc_config:portal:${portalId}`, null);
+    if (stored && stored.tenantId && stored.clientId && stored.clientSecret) {
+      return stored;
+    }
+  } catch {}
+  return null;
+}
+
+export async function saveSharedPortalBcConfig(cfg: SharedPortalBcConfig): Promise<void> {
+  const portalId = await getPortalScopeId();
+  await writeSetting(`bc_config:portal:${portalId}`, {
+    tenantId: cfg.tenantId.trim(),
+    clientId: cfg.clientId.trim(),
+    clientSecret: cfg.clientSecret.trim(),
+    environment: (cfg.environment || DEFAULT_ENVIRONMENT).trim(),
+    companyId: (cfg.companyId || '').trim(),
+    updatedAt: new Date().toISOString(),
+  });
+}
+
 // Caché en memoria de tokens OAuth (~45 min) por tenantId+clientId para acelerar multi-subtenant
 const tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
@@ -216,6 +275,12 @@ export async function getSubtenantsForScope(scope?: ActiveScopeInfo): Promise<Bc
     if (Array.isArray(list) && list.length > 0) return list;
   }
 
+  if (!s.activeClientId) {
+    const portalId = await getPortalScopeId();
+    const byPortal = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:portal:${portalId}`, null);
+    if (Array.isArray(byPortal) && byPortal.length > 0) return byPortal;
+  }
+
   if (s.tenantId) {
     const byTenant = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:tenant:${s.tenantId}`, null);
     if (Array.isArray(byTenant) && byTenant.length > 0) return byTenant;
@@ -232,13 +297,12 @@ export async function getSubtenantsForScope(scope?: ActiveScopeInfo): Promise<Bc
 
 export async function saveSubtenantsForScope(list: BcSubtenantConfig[], scope?: ActiveScopeInfo): Promise<void> {
   const s = scope || (await resolveActiveScope());
+  const portalId = !s.activeClientId ? await getPortalScopeId() : null;
   const primaryKey = s.activeClientId
     ? `bc_subtenants:${s.scopeKey}`
-    : s.tenantId
-      ? `bc_subtenants:tenant:${s.tenantId}`
-      : 'bc_subtenants:global';
+    : `bc_subtenants:portal:${portalId}`;
   await writeSetting(primaryKey, list);
-  if (s.tenantId && s.activeClientId) {
+  if (s.tenantId) {
     await writeSetting(`bc_subtenants:tenant:${s.tenantId}`, list);
   }
   if (!s.activeClientId) {
@@ -403,6 +467,11 @@ export async function getEffectiveBcConfig() {
     }
   } catch {}
 
+  let portalConfig: SharedPortalBcConfig | null = null;
+  try {
+    portalConfig = await getSharedPortalBcConfig();
+  } catch {}
+
   let config: any = null;
   try {
     config = await prisma.businessCentralConfig.findUnique({ where: { id: 1 } });
@@ -410,11 +479,13 @@ export async function getEffectiveBcConfig() {
     console.warn('Advertencia leyendo config de BC de la BD:', err.message);
   }
 
-  const tenantId = (process.env.BC_TENANT_ID || cookieTenant || config?.tenantId || fileConfig?.tenantId || DEFAULT_TENANT_ID).trim();
-  const clientId = (process.env.BC_CLIENT_ID || cookieClient || config?.clientId || fileConfig?.clientId || DEFAULT_CLIENT_ID).trim();
-  const clientSecret = (process.env.BC_CLIENT_SECRET || cookieSecret || config?.clientSecret || fileConfig?.clientSecret || '').trim();
-  const environment = (process.env.BC_ENVIRONMENT || cookieEnv || config?.environment || fileConfig?.environment || DEFAULT_ENVIRONMENT).trim();
-  const companyId = (cookieCompany || process.env.BC_COMPANY_ID || config?.companyId || fileConfig?.companyId || '').trim();
+  // Prioridad: configuración compartida del portal en BD (guardada una vez en Setup para todos los usuarios)
+  // -> variables de entorno -> cookies del navegador -> tabla SQLite/Postgres local -> archivo JSON -> defaults
+  const tenantId = (portalConfig?.tenantId || process.env.BC_TENANT_ID || cookieTenant || config?.tenantId || fileConfig?.tenantId || DEFAULT_TENANT_ID).trim();
+  const clientId = (portalConfig?.clientId || process.env.BC_CLIENT_ID || cookieClient || config?.clientId || fileConfig?.clientId || DEFAULT_CLIENT_ID).trim();
+  const clientSecret = (portalConfig?.clientSecret || process.env.BC_CLIENT_SECRET || cookieSecret || config?.clientSecret || fileConfig?.clientSecret || '').trim();
+  const environment = (portalConfig?.environment || process.env.BC_ENVIRONMENT || cookieEnv || config?.environment || fileConfig?.environment || DEFAULT_ENVIRONMENT).trim();
+  const companyId = (cookieCompany || process.env.BC_COMPANY_ID || portalConfig?.companyId || config?.companyId || fileConfig?.companyId || '').trim();
 
   return { tenantId, clientId, clientSecret, environment, companyId, isDedicated: false };
 }

@@ -5,6 +5,9 @@ import {
   getBcCompanies,
   getEffectiveBcConfig,
   saveBcConfigLocally,
+  saveSharedPortalBcConfig,
+  resolveActiveScope,
+  invalidateBcCompaniesCache,
   DEFAULT_TENANT_ID,
   DEFAULT_CLIENT_ID,
   DEFAULT_ENVIRONMENT,
@@ -72,8 +75,40 @@ export async function POST(req: Request) {
       }, { status: 400 });
     }
 
-    // Helper para guardar configuración en todos los soportes (Base de datos y archivo JSON persistente)
+    // Helper para guardar configuración compartida en todos los soportes (BD compartida Neon/Postgres, cliente activo y archivo local)
     const persistConfig = async (assignedCompany?: string) => {
+      const effectiveCompany = assignedCompany || companyId || (current?.companyId ?? '');
+
+      // 1. Guardar en el cliente activo (entorno multi-cliente) o en el portal compartido (entorno single-tenant/Vercel)
+      // para que TODOS los usuarios que entren al portal queden conectados automáticamente sin volver a meter conectores.
+      try {
+        const scope = await resolveActiveScope();
+        const p = prisma as any;
+        if (scope.activeClientId && p.user) {
+          await p.user.update({
+            where: { id: scope.activeClientId },
+            data: {
+              bcTenantId: finalTenant,
+              bcClientId: finalClient,
+              bcClientSecret: finalSecret,
+              bcEnvironment: activeEnv,
+              ...(effectiveCompany ? { bcCompanyId: effectiveCompany } : {}),
+            },
+          });
+        } else {
+          await saveSharedPortalBcConfig({
+            tenantId: finalTenant,
+            clientId: finalClient,
+            clientSecret: finalSecret,
+            environment: activeEnv,
+            companyId: effectiveCompany,
+          });
+        }
+      } catch (sharedErr: any) {
+        console.warn('Aviso guardando configuración compartida de BC:', sharedErr?.message);
+      }
+
+      // 2. Guardar también en tabla BusinessCentralConfig y archivo local como respaldo
       try {
         await prisma.businessCentralConfig.upsert({
           where: { id: 1 },
@@ -82,7 +117,7 @@ export async function POST(req: Request) {
             clientId: finalClient,
             clientSecret: finalSecret,
             environment: activeEnv,
-            companyId: assignedCompany || companyId || (current?.companyId ?? ''),
+            companyId: effectiveCompany,
           },
           create: {
             id: 1,
@@ -90,14 +125,15 @@ export async function POST(req: Request) {
             clientId: finalClient,
             clientSecret: finalSecret,
             environment: activeEnv,
-            companyId: assignedCompany || companyId || '',
+            companyId: effectiveCompany,
           }
         });
       } catch (dbErr: any) {
         console.warn('Aviso: no se pudo escribir en SQLite en entorno serverless (Vercel):', dbErr.message);
       }
 
-      await saveBcConfigLocally(finalTenant, finalClient, finalSecret, activeEnv, assignedCompany || companyId);
+      await saveBcConfigLocally(finalTenant, finalClient, finalSecret, activeEnv, effectiveCompany);
+      invalidateBcCompaniesCache();
     };
 
     // Helper para adjuntar cookies duraderas (10 años) a la respuesta

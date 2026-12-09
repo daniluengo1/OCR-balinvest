@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readSetting, writeSetting } from '@/lib/cache';
+import { resolveActiveScope, getPortalScopeId } from '@/lib/bcClient';
 import fs from 'fs';
 import path from 'path';
 
 export const dynamic = 'force-dynamic';
+
+async function getModuleScopePrefix(): Promise<string> {
+  try {
+    const scope = await resolveActiveScope();
+    if (scope.activeClientId) return `client:${scope.activeClientId}:`;
+  } catch {}
+  const portalId = await getPortalScopeId();
+  return `portal:${portalId}:`;
+}
 
 interface LocalModulesConfig {
   enable_ordenes_pago?: boolean;
@@ -73,31 +83,37 @@ export async function GET(req: NextRequest) {
     // 2. Mirar en archivo local
     const fromFile = getLocalConfigFile();
 
-    // 3. Mirar en base de datos
+    // 3. Mirar en base de datos compartida (aislada por cliente/portal, con fallback a claves anteriores)
+    const prefix = await getModuleScopePrefix();
     let fromDb: boolean | null = null;
     let fromDbComptes: boolean | null = null;
+    let fromDbExtractos: boolean | null = null;
     try {
-      [fromDb, fromDbComptes] = await Promise.all([
-        readSetting<boolean | null>('enable_ordenes_pago', null),
-        readSetting<boolean | null>('enable_comptes_anuals', null),
+      const [sOrd, sComp, sExt] = await Promise.all([
+        readSetting<boolean | null>(`${prefix}enable_ordenes_pago`, null),
+        readSetting<boolean | null>(`${prefix}enable_comptes_anuals`, null),
+        readSetting<boolean | null>(`${prefix}enable_extractos_bancarios`, null),
       ]);
+      fromDb = sOrd !== null ? sOrd : await readSetting<boolean | null>('enable_ordenes_pago', null);
+      fromDbComptes = sComp !== null ? sComp : await readSetting<boolean | null>('enable_comptes_anuals', null);
+      fromDbExtractos = sExt !== null ? sExt : await readSetting<boolean | null>('enable_extractos_bancarios', null);
     } catch {}
 
-    // Resolver valor efectivo
+    // Resolver valor efectivo (prioridad a la BD compartida del portal/empresa para que todos los usuarios vean lo mismo)
     let enableOrdenesPago = false;
-    if (fromCookie !== null) {
-      enableOrdenesPago = fromCookie;
-    } else if (fromDb !== null) {
+    if (fromDb !== null) {
       enableOrdenesPago = fromDb;
+    } else if (fromCookie !== null) {
+      enableOrdenesPago = fromCookie;
     } else if (typeof fromFile.enable_ordenes_pago === 'boolean') {
       enableOrdenesPago = fromFile.enable_ordenes_pago;
     }
 
     let enableComptesAnuals = false;
-    if (fromCookieComptes !== null) {
-      enableComptesAnuals = fromCookieComptes;
-    } else if (fromDbComptes !== null) {
+    if (fromDbComptes !== null) {
       enableComptesAnuals = fromDbComptes;
+    } else if (fromCookieComptes !== null) {
+      enableComptesAnuals = fromCookieComptes;
     } else if (typeof fromFile.enable_comptes_anuals === 'boolean') {
       enableComptesAnuals = fromFile.enable_comptes_anuals;
     }
@@ -105,13 +121,8 @@ export async function GET(req: NextRequest) {
     // Extractos bancarios: activado por defecto (ya estaba en el menú antes de ser opcional)
     const cookieExtractos = req.cookies.get('enable_extractos_bancarios')?.value;
     let enableExtractos = true;
-    if (cookieExtractos === 'true' || cookieExtractos === 'false') enableExtractos = cookieExtractos === 'true';
-    else {
-      try {
-        const v = await readSetting<boolean | null>('enable_extractos_bancarios', null);
-        if (typeof v === 'boolean') enableExtractos = v;
-      } catch {}
-    }
+    if (fromDbExtractos !== null) enableExtractos = fromDbExtractos;
+    else if (cookieExtractos === 'true' || cookieExtractos === 'false') enableExtractos = cookieExtractos === 'true';
 
     const res = NextResponse.json({
       ok: true,
@@ -144,18 +155,19 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
+    const prefix = await getModuleScopePrefix();
     const patch: LocalModulesConfig = {};
 
     if (typeof body.enableOrdenesPago === 'boolean') {
       patch.enable_ordenes_pago = body.enableOrdenesPago;
-      await writeSetting('enable_ordenes_pago', body.enableOrdenesPago);
+      await writeSetting(`${prefix}enable_ordenes_pago`, body.enableOrdenesPago);
     }
     if (typeof body.enableComptesAnuals === 'boolean') {
       patch.enable_comptes_anuals = body.enableComptesAnuals;
-      await writeSetting('enable_comptes_anuals', body.enableComptesAnuals);
+      await writeSetting(`${prefix}enable_comptes_anuals`, body.enableComptesAnuals);
     }
     const extractos = typeof body.enableExtractos === 'boolean' ? (body.enableExtractos as boolean) : undefined;
-    if (extractos !== undefined) await writeSetting('enable_extractos_bancarios', extractos);
+    if (extractos !== undefined) await writeSetting(`${prefix}enable_extractos_bancarios`, extractos);
 
     saveLocalConfigFile(patch);
     const current = getLocalConfigFile();

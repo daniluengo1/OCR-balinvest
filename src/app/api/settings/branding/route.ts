@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readSetting, writeSetting } from '@/lib/cache';
-import { resolveActiveScope } from '@/lib/bcClient';
+import { resolveActiveScope, getPortalScopeId } from '@/lib/bcClient';
 
 export const dynamic = 'force-dynamic';
 
@@ -74,6 +74,7 @@ export async function GET() {
   try {
     // Misma resolución que los IDs de conexión de BC: todos los usuarios de una empresa/cliente comparten el mismo logo y apariencia
     const scope = await resolveActiveScope();
+    const portalId = !scope.activeClientId ? await getPortalScopeId() : null;
     let stored: BrandingSettings | null = null;
 
     if (scope.activeClientId) {
@@ -81,6 +82,8 @@ export async function GET() {
         (await readSetting<BrandingSettings | null>(`branding:client:${scope.activeClientId}`, null)) ||
         // Compatibilidad con la clave anterior basada en cookie
         (await readSetting<BrandingSettings | null>(`branding:${scope.activeClientId}`, null));
+    } else if (portalId) {
+      stored = await readSetting<BrandingSettings | null>(`branding:portal:${portalId}`, null);
     }
 
     if (!stored && scope.tenantId) {
@@ -118,12 +121,11 @@ export async function POST(req: NextRequest) {
     }
 
     const scope = await resolveActiveScope();
-    // En despliegues single-tenant con Neon compartido (MEMORIA_DATABASE_URL), aislar por tenantId para que cada despliegue tenga su propio logo
+    const portalId = !scope.activeClientId ? await getPortalScopeId() : null;
+    // En despliegues single-tenant con Neon compartido (MEMORIA_DATABASE_URL), aislar por portalId para que cada portal tenga su propio logo y tema compartido por todos sus usuarios
     const primaryKey = scope.activeClientId
       ? `branding:client:${scope.activeClientId}`
-      : scope.tenantId
-        ? `branding:tenant:${scope.tenantId}`
-        : 'branding:global';
+      : `branding:portal:${portalId}`;
     const current =
       (await readSetting<BrandingSettings | null>(primaryKey, null)) ||
       (scope.tenantId ? await readSetting<BrandingSettings | null>(`branding:tenant:${scope.tenantId}`, null) : null) ||
@@ -134,9 +136,9 @@ export async function POST(req: NextRequest) {
       ...body,
     });
 
-    // Guardar en la configuración de la empresa/cliente para que TODOS sus usuarios lo reciban automáticamente
+    // Guardar en la configuración de la empresa/portal para que TODOS sus usuarios lo reciban automáticamente
     await writeSetting(primaryKey, merged);
-    if (scope.tenantId && scope.activeClientId) {
+    if (scope.tenantId) {
       await writeSetting(`branding:tenant:${scope.tenantId}`, merged);
     }
     if (!scope.activeClientId) {
