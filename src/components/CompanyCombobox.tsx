@@ -8,6 +8,8 @@ export interface CompanyItem {
   id: string;
   name: string;
   displayName?: string;
+  subtenantId?: string;
+  subtenantLabel?: string;
 }
 
 interface CompanyComboboxProps {
@@ -123,14 +125,15 @@ export function CompanyCombobox({
 
   const currentLabel = current ? current.displayName || current.name : selectedCompany || '— Elige empresa —';
 
-  // Filtro de búsqueda
+  // Filtro de búsqueda (por nombre, displayName o subtenant)
   const filtered = useMemo(() => {
     if (!search.trim()) return companies;
     const q = normalizeStr(search);
     return companies.filter((c) => {
       const n = normalizeStr(c.name || '');
       const d = normalizeStr(c.displayName || '');
-      return n.includes(q) || d.includes(q);
+      const s = normalizeStr(c.subtenantLabel || '');
+      return n.includes(q) || d.includes(q) || s.includes(q);
     });
   }, [companies, search]);
 
@@ -246,6 +249,14 @@ export function CompanyCombobox({
                           className={`shrink-0 ${isSelected ? 'text-cyan-600' : 'text-slate-400 group-hover:text-slate-600'}`}
                         />
                         <span className="truncate">{label}</span>
+                        {c.subtenantLabel && (
+                          <span
+                            className="text-[9px] px-1.5 py-0.2 rounded font-semibold bg-cyan-50 text-cyan-800 border border-cyan-200 shrink-0"
+                            title={`Subtenant: ${c.subtenantLabel}`}
+                          >
+                            {c.subtenantLabel}
+                          </span>
+                        )}
                         {isAndorra && (
                           <span
                             className="text-[9px] px-1 py-0.2 rounded font-bold bg-amber-100 text-amber-800 border border-amber-200 shrink-0"

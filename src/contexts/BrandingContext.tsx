@@ -1,6 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { usePathname } from 'next/navigation';
 import type { BrandingSettings, ThemeMode } from '@/app/api/settings/branding/route';
 
 export type { BrandingSettings, ThemeMode };
@@ -18,16 +19,20 @@ interface BrandingContextValue {
   branding: BrandingSettings;
   saving: boolean;
   loaded: boolean;
+  clientName: string | null;
   updateBranding: (patch: Partial<BrandingSettings>) => Promise<{ ok: boolean; error?: string }>;
   resetBranding: () => Promise<{ ok: boolean; error?: string }>;
+  refreshBranding: () => Promise<void>;
 }
 
 const BrandingContext = createContext<BrandingContextValue>({
   branding: DEFAULT_BRANDING,
   saving: false,
   loaded: false,
+  clientName: null,
   updateBranding: async () => ({ ok: false }),
   resetBranding: async () => ({ ok: false }),
+  refreshBranding: async () => {},
 });
 
 function hexToRgb(hex: string): string {
@@ -49,9 +54,36 @@ function applyBrandingToDom(b: BrandingSettings) {
 }
 
 export function BrandingProvider({ children }: { children: React.ReactNode }) {
+  const pathname = usePathname();
   const [branding, setBranding] = useState<BrandingSettings>(DEFAULT_BRANDING);
+  const [clientName, setClientName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+
+  const fetchServerBranding = useCallback(async () => {
+    try {
+      const res = await fetch('/api/settings/branding', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!data?.ok || !data.branding) return;
+      const next: BrandingSettings = {
+        logoDataUrl: data.branding.logoDataUrl ?? null,
+        logoInvertDark: Boolean(data.branding.logoInvertDark),
+        topBarColor: data.branding.topBarColor || DEFAULT_BRANDING.topBarColor,
+        themeMode: data.branding.themeMode === 'night' || data.branding.themeMode === 'bam' ? data.branding.themeMode : 'day',
+      };
+      setBranding(next);
+      setClientName(data.clientName || null);
+      applyBrandingToDom(next);
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+      } catch {}
+    } catch {
+      // mantener estado actual
+    } finally {
+      setLoaded(true);
+    }
+  }, []);
 
   useEffect(() => {
     try {
@@ -61,7 +93,10 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
         const merged: BrandingSettings = {
           logoDataUrl: typeof parsed.logoDataUrl === 'string' ? parsed.logoDataUrl : null,
           logoInvertDark: Boolean(parsed.logoInvertDark),
-          topBarColor: typeof parsed.topBarColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.topBarColor) ? parsed.topBarColor : DEFAULT_BRANDING.topBarColor,
+          topBarColor:
+            typeof parsed.topBarColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.topBarColor)
+              ? parsed.topBarColor
+              : DEFAULT_BRANDING.topBarColor,
           themeMode: parsed.themeMode === 'night' || parsed.themeMode === 'bam' ? parsed.themeMode : 'day',
         };
         setBranding(merged);
@@ -72,33 +107,12 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
     } catch {
       applyBrandingToDom(DEFAULT_BRANDING);
     }
-
-    let alive = true;
-    fetch('/api/settings/branding', { cache: 'no-store' })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!alive || !data?.ok || !data.branding) return;
-        const next: BrandingSettings = {
-          logoDataUrl: data.branding.logoDataUrl ?? null,
-          logoInvertDark: Boolean(data.branding.logoInvertDark),
-          topBarColor: data.branding.topBarColor || DEFAULT_BRANDING.topBarColor,
-          themeMode: data.branding.themeMode === 'night' || data.branding.themeMode === 'bam' ? data.branding.themeMode : 'day',
-        };
-        setBranding(next);
-        applyBrandingToDom(next);
-        try {
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-        } catch {}
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (alive) setLoaded(true);
-      });
-
-    return () => {
-      alive = false;
-    };
   }, []);
+
+  // Sincronizar siempre con el servidor al cargar o tras iniciar sesión / cambiar de vista
+  useEffect(() => {
+    void fetchServerBranding();
+  }, [pathname === '/login', fetchServerBranding]);
 
   const updateBranding = useCallback(
     async (patch: Partial<BrandingSettings>): Promise<{ ok: boolean; error?: string }> => {
@@ -140,7 +154,9 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
   const resetBranding = useCallback(() => updateBranding(DEFAULT_BRANDING), [updateBranding]);
 
   return (
-    <BrandingContext.Provider value={{ branding, saving, loaded, updateBranding, resetBranding }}>
+    <BrandingContext.Provider
+      value={{ branding, saving, loaded, clientName, updateBranding, resetBranding, refreshBranding: fetchServerBranding }}
+    >
       {children}
     </BrandingContext.Provider>
   );

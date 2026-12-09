@@ -26,6 +26,7 @@ import {
 import { useCompany } from '@/contexts/CompanyContext';
 import { MailSettingsCard } from '@/app/_informe/mail-settings';
 import { BrandingSettingsCard } from '@/components/BrandingSettingsCard';
+import { SubtenantsSettingsCard } from '@/components/SubtenantsSettingsCard';
 
 export default function SettingsPage() {
   const { companies: ctxCompanies, refreshCompanies } = useCompany();
@@ -750,6 +751,9 @@ export default function SettingsPage() {
           </div>
         </div>
       </div>
+
+      {/* Subtenants / Entornos BC Adicionales (Multi-Tenant Gestoría) */}
+      <SubtenantsSettingsCard primaryTenantId={tenantId} primaryClientId={clientId} />
 
       {/* Tarjeta de Inteligencia Artificial (Google Gemini Vision) */}
       <div className="bg-white border border-purple-200/80 rounded-xl shadow-sm p-6 space-y-5">

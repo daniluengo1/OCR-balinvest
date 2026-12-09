@@ -1,4 +1,5 @@
 import prisma from '@/lib/prisma';
+import { readSetting, writeSetting } from '@/lib/cache';
 
 export type BcContext = {
   token: string;
@@ -10,12 +11,48 @@ export type BcContext = {
   customApiBase: string;        // API custom si existe
   odataCompanyBase: string;     // ODataV4, con /Company('nombre')
   root: string;
+  subtenantId?: string;
+  subtenantLabel?: string;
 };
+
+export interface BcSubtenantConfig {
+  id: string;
+  label: string;
+  tenantId: string;
+  clientId: string;
+  clientSecret: string;
+  environment: string;
+}
+
+export interface BcCompanyRecord {
+  id: string;
+  name: string;
+  displayName: string;
+  subtenantId?: string;
+  subtenantLabel?: string;
+}
+
+export interface ActiveScopeInfo {
+  scopeKey: string;          // 'client:<id>' o 'global'
+  activeClientId?: string;
+  activeClientName?: string;
+  tenantId?: string;
+  isAdminPanel: boolean;
+}
+
+// Caché en memoria de tokens OAuth (~45 min) por tenantId+clientId para acelerar multi-subtenant
+const tokenCache = new Map<string, { token: string; expiresAt: number }>();
 
 // Obtiene el token OAuth 2.0 mediante Microsoft Entra ID
 export async function getAccessToken(tenantId: string, clientId: string, clientSecret: string): Promise<string> {
-  const tokenEndpoint = `https://login.microsoftonline.com/${tenantId}/oauth2/v2.0/token`;
-  
+  const cacheKey = `${tenantId.trim()}|${clientId.trim()}|${clientSecret.trim().slice(0, 8)}`;
+  const cachedTok = tokenCache.get(cacheKey);
+  if (cachedTok && Date.now() < cachedTok.expiresAt) {
+    return cachedTok.token;
+  }
+
+  const tokenEndpoint = `https://login.microsoftonline.com/${tenantId.trim()}/oauth2/v2.0/token`;
+
   const params = new URLSearchParams();
   params.append('client_id', clientId.trim());
   params.append('client_secret', clientSecret.trim());
@@ -39,7 +76,166 @@ export async function getAccessToken(tenantId: string, clientId: string, clientS
   }
 
   const data = await res.json();
+  const expiresInSec = Math.max(300, Number(data.expires_in || 3600) - 300);
+  tokenCache.set(cacheKey, { token: data.access_token, expiresAt: Date.now() + expiresInSec * 1000 });
   return data.access_token;
+}
+
+/**
+ * Resuelve el ámbito activo (cliente dedicado en BeCentis o instancia global en Balinvest)
+ * SIN lanzar error si falta el Client Secret, para que Setup, Logo/Branding y Subtenants
+ * funcionen de forma idéntica a los IDs de conexión para TODOS los usuarios de la empresa.
+ */
+export async function resolveActiveScope(): Promise<ActiveScopeInfo> {
+  try {
+    // @ts-ignore
+    const authMod = await import('@/lib/auth').catch(() => null);
+    const user = authMod && typeof authMod.getCurrentUser === 'function' ? await authMod.getCurrentUser() : null;
+    const p = prisma as any;
+
+    if (user?.role === 'ADMIN' && p.user) {
+      const { cookies } = await import('next/headers');
+      const cookieStore = await cookies();
+      const adminActiveClientId = cookieStore.get('admin_active_client_id')?.value;
+      if (adminActiveClientId && adminActiveClientId !== 'GLOBAL') {
+        const clientUser = await p.user.findUnique({ where: { id: adminActiveClientId } });
+        if (clientUser) {
+          return {
+            scopeKey: `client:${clientUser.id}`,
+            activeClientId: clientUser.id,
+            activeClientName: clientUser.name,
+            tenantId: clientUser.bcTenantId?.trim() || undefined,
+            isAdminPanel: false,
+          };
+        }
+      }
+      return { scopeKey: 'global', isAdminPanel: true };
+    }
+
+    if (user && user.role !== 'ADMIN' && p.user) {
+      const allowedClients: any[] = [];
+      const seenIds = new Set<string>();
+      const pushClient = (c: any) => {
+        if (c && c.id && !seenIds.has(c.id)) {
+          seenIds.add(c.id);
+          allowedClients.push(c);
+        }
+      };
+
+      if (user.bcTenantId && user.bcClientId) pushClient(user);
+      if (p.userClientAccess) {
+        try {
+          const accesses = await p.userClientAccess.findMany({
+            where: { userId: user.id },
+            include: { client: true },
+            orderBy: { createdAt: 'asc' },
+          });
+          for (const a of accesses || []) {
+            if (a.client) pushClient(a.client);
+          }
+        } catch {}
+      }
+      if (user.clientAccountId && !seenIds.has(user.clientAccountId)) {
+        const parent = await p.user.findUnique({ where: { id: user.clientAccountId } });
+        if (parent) pushClient(parent);
+      }
+
+      if (allowedClients.length > 0) {
+        let selectedClient = allowedClients[0];
+        try {
+          const { cookies } = await import('next/headers');
+          const cookieStore = await cookies();
+          const preferredId = cookieStore.get('user_active_client_id')?.value;
+          if (preferredId) {
+            const matched = allowedClients.find((c) => c.id === preferredId);
+            if (matched) selectedClient = matched;
+          }
+        } catch {}
+        return {
+          scopeKey: `client:${selectedClient.id}`,
+          activeClientId: selectedClient.id,
+          activeClientName: selectedClient.name,
+          tenantId: selectedClient.bcTenantId?.trim() || undefined,
+          isAdminPanel: false,
+        };
+      }
+
+      return {
+        scopeKey: `client:${user.id}`,
+        activeClientId: user.id,
+        activeClientName: user.name,
+        tenantId: user.bcTenantId?.trim() || undefined,
+        isAdminPanel: false,
+      };
+    }
+  } catch {}
+
+  let fallbackTenant = process.env.BC_TENANT_ID?.trim() || undefined;
+  if (!fallbackTenant) {
+    try {
+      const cfg = await prisma.businessCentralConfig.findUnique({ where: { id: 1 } });
+      if (cfg?.tenantId) fallbackTenant = cfg.tenantId.trim();
+    } catch {}
+  }
+  return { scopeKey: 'global', tenantId: fallbackTenant, isAdminPanel: false };
+}
+
+function readLocalSubtenants(): BcSubtenantConfig[] {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+    const fp = path.join(process.cwd(), 'src', 'config', 'bcSubtenants.json');
+    if (fs.existsSync(fp)) {
+      const parsed = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+      if (Array.isArray(parsed)) return parsed;
+    }
+  } catch {}
+  return [];
+}
+
+function saveLocalSubtenants(list: BcSubtenantConfig[]) {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+    const dir = path.join(process.cwd(), 'src', 'config');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'bcSubtenants.json'), JSON.stringify(list, null, 2), 'utf-8');
+  } catch {}
+}
+
+export async function getSubtenantsForScope(scope?: ActiveScopeInfo): Promise<BcSubtenantConfig[]> {
+  const s = scope || (await resolveActiveScope());
+  if (s.isAdminPanel) return [];
+
+  const list = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:${s.scopeKey}`, null);
+  if (Array.isArray(list) && list.length > 0) return list;
+
+  if (s.tenantId && s.scopeKey !== 'global') {
+    const byTenant = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:tenant:${s.tenantId}`, null);
+    if (Array.isArray(byTenant) && byTenant.length > 0) return byTenant;
+  }
+
+  if (s.scopeKey === 'global') {
+    const local = readLocalSubtenants();
+    if (local.length > 0) return local;
+  }
+  return [];
+}
+
+export async function saveSubtenantsForScope(list: BcSubtenantConfig[], scope?: ActiveScopeInfo): Promise<void> {
+  const s = scope || (await resolveActiveScope());
+  await writeSetting(`bc_subtenants:${s.scopeKey}`, list);
+  if (s.tenantId && s.scopeKey !== 'global') {
+    await writeSetting(`bc_subtenants:tenant:${s.tenantId}`, list);
+  }
+  if (s.scopeKey === 'global') {
+    saveLocalSubtenants(list);
+  }
+  invalidateBcCompaniesCache();
 }
 
 export const DEFAULT_TENANT_ID = 'e9cf8bf3-1d78-4f23-94f9-9a494d01dc4e';
@@ -214,66 +410,123 @@ export async function getEffectiveBcConfig() {
   return { tenantId, clientId, clientSecret, environment, companyId, isDedicated: false };
 }
 
-let cachedCompanies: { data: Array<{ id: string; name: string; displayName: string }>; timestamp: number; tenantId: string } | null = null;
+type BcPool = {
+  tenantId: string;
+  clientId: string;
+  clientSecret: string;
+  environment: string;
+  subtenantId?: string;
+  subtenantLabel?: string;
+};
 
-// Obtiene la lista de empresas registradas en Business Central (con caché en memoria de 5 min)
-export async function getBcCompanies(forceRefresh = false): Promise<Array<{ id: string; name: string; displayName: string }>> {
-  const config = await getEffectiveBcConfig();
-  if (!config.tenantId || !config.clientId || !config.clientSecret) {
-    return [];
-  }
+type CachedPoolCompany = BcCompanyRecord & { pool: BcPool };
 
-  const now = Date.now();
-  if (!forceRefresh && cachedCompanies && cachedCompanies.tenantId === config.tenantId && (now - cachedCompanies.timestamp < 5 * 60 * 1000)) {
-    return cachedCompanies.data;
-  }
+const cachedDirectories = new Map<string, { items: CachedPoolCompany[]; timestamp: number }>();
 
-  const token = await getAccessToken(config.tenantId, config.clientId, config.clientSecret);
-  const environment = config.environment || DEFAULT_ENVIRONMENT;
-  const root = `https://api.businesscentral.dynamics.com/v2.0/${config.tenantId}/${environment}`;
+export function invalidateBcCompaniesCache() {
+  cachedDirectories.clear();
+}
 
+async function fetchPoolCompanies(pool: BcPool): Promise<CachedPoolCompany[]> {
+  const token = await getAccessToken(pool.tenantId, pool.clientId, pool.clientSecret);
+  const environment = pool.environment || DEFAULT_ENVIRONMENT;
+  const root = `https://api.businesscentral.dynamics.com/v2.0/${pool.tenantId}/${environment}`;
   const res = await fetch(`${root}/api/v2.0/companies`, {
     headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
     cache: 'no-store',
   });
-
   if (!res.ok) {
     throw new Error(`No se pudieron obtener las empresas de BC (${res.status}): ${await res.text()}`);
   }
-
   const data = await res.json();
-  const list = (data.value || []).map((c: any) => ({
+  return (data.value || []).map((c: any) => ({
     id: c.id,
     name: c.name,
     displayName: c.displayName || c.name,
+    ...(pool.subtenantId ? { subtenantId: pool.subtenantId, subtenantLabel: pool.subtenantLabel } : {}),
+    pool,
   }));
-
-  cachedCompanies = { data: list, timestamp: now, tenantId: config.tenantId };
-  return list;
 }
 
-// Prepara token y URLs base de BC para la empresa seleccionada
-export async function getBcContext(companyName?: string): Promise<BcContext> {
+async function getAllPoolCompanies(forceRefresh = false): Promise<{
+  config: Awaited<ReturnType<typeof getEffectiveBcConfig>>;
+  items: CachedPoolCompany[];
+}> {
   const config = await getEffectiveBcConfig();
+  if (!config.tenantId || !config.clientId || !config.clientSecret) {
+    return { config, items: [] };
+  }
+
+  const scope = await resolveActiveScope();
+  const subtenants = await getSubtenantsForScope(scope);
+  const pools: BcPool[] = [
+    {
+      tenantId: config.tenantId,
+      clientId: config.clientId,
+      clientSecret: config.clientSecret,
+      environment: config.environment || DEFAULT_ENVIRONMENT,
+    },
+    ...subtenants
+      .filter((s) => s.tenantId && s.clientId && s.clientSecret)
+      .map((s) => ({
+        tenantId: s.tenantId.trim(),
+        clientId: s.clientId.trim(),
+        clientSecret: s.clientSecret.trim(),
+        environment: (s.environment || DEFAULT_ENVIRONMENT).trim(),
+        subtenantId: s.id,
+        subtenantLabel: s.label || s.environment || 'Subtenant',
+      })),
+  ];
+
+  const dirKey = `${scope.scopeKey}|${pools.map((p) => `${p.tenantId}:${p.environment}:${p.subtenantId || 'main'}`).join('|')}`;
+  const now = Date.now();
+  const hit = cachedDirectories.get(dirKey);
+  if (!forceRefresh && hit && now - hit.timestamp < 5 * 60 * 1000) {
+    return { config, items: hit.items };
+  }
+
+  const settled = await Promise.allSettled(pools.map((pool) => fetchPoolCompanies(pool)));
+  const primaryResult = settled[0];
+  if (primaryResult && primaryResult.status === 'rejected') {
+    // Si falla el tenant principal y tampoco hay ningún subtenant sano, propagar el error
+    const anySubOk = settled.slice(1).some((r) => r.status === 'fulfilled');
+    if (!anySubOk) {
+      throw primaryResult.reason;
+    }
+    console.warn('Aviso: falló lectura de empresas del tenant principal:', primaryResult.reason?.message);
+  }
+
+  const items: CachedPoolCompany[] = [];
+  for (let i = 0; i < settled.length; i++) {
+    const r = settled[i];
+    if (r.status === 'fulfilled') {
+      items.push(...r.value);
+    } else if (i > 0) {
+      console.warn(`Aviso: falló lectura de empresas del subtenant "${pools[i].subtenantLabel}":`, r.reason?.message);
+    }
+  }
+
+  cachedDirectories.set(dirKey, { items, timestamp: now });
+  return { config, items };
+}
+
+// Obtiene la lista unificada de empresas registradas en Business Central (tenant principal + subtenants, caché 5 min)
+export async function getBcCompanies(forceRefresh = false): Promise<BcCompanyRecord[]> {
+  const { items } = await getAllPoolCompanies(forceRefresh);
+  return items.map(({ id, name, displayName, subtenantId, subtenantLabel }) => ({
+    id,
+    name,
+    displayName,
+    ...(subtenantId ? { subtenantId, subtenantLabel } : {}),
+  }));
+}
+
+// Prepara token y URLs base de BC para la empresa seleccionada (enrutando automáticamente al tenant o subtenant correcto)
+export async function getBcContext(companyName?: string): Promise<BcContext> {
+  const { config, items: companies } = await getAllPoolCompanies(false);
   if (!config.tenantId || !config.clientId || !config.clientSecret) {
     throw new Error('La configuración de Business Central está incompleta. Por favor, introduce el Client ID y Client Secret en Ajustes o Variables de Entorno.');
   }
-
-  const token = await getAccessToken(config.tenantId, config.clientId, config.clientSecret);
-  const environment = config.environment || DEFAULT_ENVIRONMENT;
-  const root = `https://api.businesscentral.dynamics.com/v2.0/${config.tenantId}/${environment}`;
-
-  const compRes = await fetch(`${root}/api/v2.0/companies`, {
-    headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-    cache: 'no-store',
-  });
-
-  if (!compRes.ok) {
-    throw new Error(`No se pudieron obtener las empresas de BC (${compRes.status}): ${await compRes.text()}`);
-  }
-
-  const compData = await compRes.json();
-  const companies: any[] = compData.value || [];
   if (!companies.length) {
     throw new Error('No se encontraron empresas en este entorno de Business Central.');
   }
@@ -302,39 +555,32 @@ export async function getBcContext(companyName?: string): Promise<BcContext> {
   const norm = (s: string) => (s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/g, '');
   const searchNorm = targetName ? norm(targetName) : '';
 
-  let company: any = null;
+  let company: CachedPoolCompany | undefined;
 
   if (targetName) {
-    // 1. Coincidencia EXACTA por name, displayName o ID (insensible a mayúsculas/minúsculas)
-    company = companies.find((c: any) =>
-      c.name.toLowerCase() === targetName.toLowerCase() ||
-      c.displayName?.toLowerCase() === targetName.toLowerCase() ||
-      c.id.toLowerCase() === targetName.toLowerCase()
-    );
+    // 1. Coincidencia EXACTA por ID, name o displayName (insensible a mayúsculas/minúsculas)
+    company =
+      companies.find((c) => c.id.toLowerCase() === targetName.toLowerCase()) ||
+      companies.find((c) => c.name.toLowerCase() === targetName.toLowerCase() || c.displayName?.toLowerCase() === targetName.toLowerCase());
 
     // 2. Coincidencia EXACTA normalizada (sin tildes ni símbolos)
     if (!company) {
-      company = companies.find((c: any) =>
-        norm(c.name) === searchNorm ||
-        norm(c.displayName || '') === searchNorm
-      );
+      company = companies.find((c) => norm(c.name) === searchNorm || norm(c.displayName || '') === searchNorm);
     }
 
     // 3. Coincidencia por subcadena bidireccional (ej. 'hereu' en 'HEREUS VILA AMIGO')
     if (!company && searchNorm.length >= 3) {
-      company = companies.find((c: any) =>
-        norm(c.name).includes(searchNorm) ||
-        searchNorm.includes(norm(c.name)) ||
-        norm(c.displayName || '').includes(searchNorm)
+      company = companies.find(
+        (c) =>
+          norm(c.name).includes(searchNorm) ||
+          searchNorm.includes(norm(c.name)) ||
+          norm(c.displayName || '').includes(searchNorm)
       );
     }
 
     // 4. Coincidencia por prefijo (startsWith)
     if (!company) {
-      company = companies.find((c: any) =>
-        norm(c.name).startsWith(searchNorm) ||
-        searchNorm.startsWith(norm(c.name))
-      );
+      company = companies.find((c) => norm(c.name).startsWith(searchNorm) || searchNorm.startsWith(norm(c.name)));
     }
   }
 
@@ -343,13 +589,14 @@ export async function getBcContext(companyName?: string): Promise<BcContext> {
     const configTarget = config.companyId ? config.companyId.trim() : '';
     const configNorm = norm(configTarget);
     if (configTarget) {
-      company = companies.find((c: any) =>
-        c.name.toLowerCase() === configTarget.toLowerCase() ||
-        c.displayName?.toLowerCase() === configTarget.toLowerCase() ||
-        c.id.toLowerCase() === configTarget.toLowerCase() ||
-        norm(c.name) === configNorm ||
-        norm(c.displayName || '') === configNorm ||
-        (configNorm.length >= 3 && norm(c.name).includes(configNorm))
+      company = companies.find(
+        (c) =>
+          c.name.toLowerCase() === configTarget.toLowerCase() ||
+          c.displayName?.toLowerCase() === configTarget.toLowerCase() ||
+          c.id.toLowerCase() === configTarget.toLowerCase() ||
+          norm(c.name) === configNorm ||
+          norm(c.displayName || '') === configNorm ||
+          (configNorm.length >= 3 && norm(c.name).includes(configNorm))
       );
     }
   }
@@ -359,10 +606,14 @@ export async function getBcContext(companyName?: string): Promise<BcContext> {
     company = companies[0];
   }
 
+  const pool = company.pool;
+  const token = await getAccessToken(pool.tenantId, pool.clientId, pool.clientSecret);
+  const environment = pool.environment || DEFAULT_ENVIRONMENT;
+  const root = `https://api.businesscentral.dynamics.com/v2.0/${pool.tenantId}/${environment}`;
   const escapedName = company.name.replace(/'/g, "''");
   return {
     token,
-    tenantId: config.tenantId,
+    tenantId: pool.tenantId,
     environment,
     companyId: company.id,
     companyName: company.name,
@@ -370,6 +621,7 @@ export async function getBcContext(companyName?: string): Promise<BcContext> {
     customApiBase: `${root}/api/craze/integrations/v1.0/companies(${company.id})`,
     odataCompanyBase: `${root}/ODataV4/Company('${encodeURIComponent(escapedName).replace(/%2C/gi, ',')}')`,
     root,
+    ...(pool.subtenantId ? { subtenantId: pool.subtenantId, subtenantLabel: pool.subtenantLabel } : {}),
   };
 }
 

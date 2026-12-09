@@ -9,6 +9,8 @@ export type CompanyItem = {
   id: string;
   name: string;
   displayName: string;
+  subtenantId?: string;
+  subtenantLabel?: string;
 };
 
 type CompanyContextType = {

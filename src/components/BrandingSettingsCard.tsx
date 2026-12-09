@@ -81,7 +81,7 @@ async function fileToOptimizedDataUrl(file: File): Promise<string> {
 }
 
 export function BrandingSettingsCard() {
-  const { branding, saving, updateBranding, resetBranding } = useBranding();
+  const { branding, saving, clientName, updateBranding, resetBranding } = useBranding();
   const fileRef = useRef<HTMLInputElement>(null);
   const [hexInput, setHexInput] = useState(branding.topBarColor);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -212,9 +212,16 @@ export function BrandingSettingsCard() {
             <Palette size={20} />
           </div>
           <div>
-            <h2 className="text-base font-semibold text-gray-900">Apariencia y Marca de la Plataforma</h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-base font-semibold text-gray-900">Apariencia y Marca de la Plataforma</h2>
+              {clientName && (
+                <span className="text-[11px] px-2 py-0.5 rounded-full font-semibold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                  {clientName}
+                </span>
+              )}
+            </div>
             <p className="text-xs text-gray-500 mt-0.5">
-              Personaliza el logotipo de la cabecera, el color de la línea superior principal y el modo Día / Barra Negra / Noche.
+              Se guarda en el Setup de la empresa (igual que los IDs de conexión) para que todos sus usuarios reciban directamente el logotipo, el color superior y el modo de pantalla.
             </p>
           </div>
         </div>

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readSetting, writeSetting } from '@/lib/cache';
+import { resolveActiveScope } from '@/lib/bcClient';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,19 +24,39 @@ const VALID_HEX = /^#[0-9a-fA-F]{6}$/;
 const VALID_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
 const MAX_LOGO_CHARS = 450_000;
 
-function scopeKey(req: NextRequest): string {
-  const adminClient = req.cookies.get('admin_active_client_id')?.value?.trim();
-  const userClient = req.cookies.get('user_active_client_id')?.value?.trim();
-  const id = (adminClient && adminClient !== 'GLOBAL' ? adminClient : null) || userClient || null;
-  return id ? `branding:${id}` : 'branding:global';
+function readLocalBranding(): BrandingSettings | null {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+    const fp = path.join(process.cwd(), 'src', 'config', 'brandingConfig.json');
+    if (fs.existsSync(fp)) {
+      return JSON.parse(fs.readFileSync(fp, 'utf-8'));
+    }
+  } catch {}
+  return null;
+}
+
+function saveLocalBranding(b: BrandingSettings) {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const fs = require('fs');
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const path = require('path');
+    const dir = path.join(process.cwd(), 'src', 'config');
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'brandingConfig.json'), JSON.stringify(b, null, 2), 'utf-8');
+  } catch {}
 }
 
 function sanitize(raw: unknown): BrandingSettings {
   const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const mode = obj.themeMode === 'night' || obj.themeMode === 'bam' || obj.themeMode === 'day' ? obj.themeMode : DEFAULT_BRANDING.themeMode;
-  const color = typeof obj.topBarColor === 'string' && VALID_HEX.test(obj.topBarColor.trim())
-    ? obj.topBarColor.trim().toLowerCase()
-    : DEFAULT_BRANDING.topBarColor;
+  const color =
+    typeof obj.topBarColor === 'string' && VALID_HEX.test(obj.topBarColor.trim())
+      ? obj.topBarColor.trim().toLowerCase()
+      : DEFAULT_BRANDING.topBarColor;
   const logo =
     typeof obj.logoDataUrl === 'string' && obj.logoDataUrl.length <= MAX_LOGO_CHARS && VALID_DATA_URL.test(obj.logoDataUrl)
       ? obj.logoDataUrl
@@ -49,15 +70,37 @@ function sanitize(raw: unknown): BrandingSettings {
   };
 }
 
-export async function GET(req: NextRequest) {
+export async function GET() {
   try {
-    const key = scopeKey(req);
-    let stored = await readSetting<BrandingSettings | null>(key, null);
-    if (!stored && key !== 'branding:global') {
-      stored = await readSetting<BrandingSettings | null>('branding:global', null);
+    // Misma resolución que los IDs de conexión de BC: todos los usuarios de una empresa/cliente comparten el mismo logo y apariencia
+    const scope = await resolveActiveScope();
+    let stored: BrandingSettings | null = null;
+
+    if (scope.activeClientId) {
+      stored =
+        (await readSetting<BrandingSettings | null>(`branding:client:${scope.activeClientId}`, null)) ||
+        // Compatibilidad con la clave anterior basada en cookie
+        (await readSetting<BrandingSettings | null>(`branding:${scope.activeClientId}`, null));
     }
+
+    if (!stored && scope.tenantId) {
+      stored = await readSetting<BrandingSettings | null>(`branding:tenant:${scope.tenantId}`, null);
+    }
+
+    if (!stored) {
+      stored = (await readSetting<BrandingSettings | null>('branding:global', null)) || readLocalBranding();
+    }
+
     const branding = sanitize(stored);
-    return NextResponse.json({ ok: true, branding }, { headers: { 'Cache-Control': 'no-store' } });
+    return NextResponse.json(
+      {
+        ok: true,
+        branding,
+        scopeKey: scope.scopeKey,
+        clientName: scope.activeClientName || null,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (err: any) {
     return NextResponse.json({ ok: true, branding: DEFAULT_BRANDING, warning: err?.message });
   }
@@ -72,14 +115,34 @@ export async function POST(req: NextRequest) {
     if (typeof body?.logoDataUrl === 'string' && body.logoDataUrl.length > 0 && !VALID_DATA_URL.test(body.logoDataUrl)) {
       return NextResponse.json({ ok: false, error: 'Formato de imagen no admitido. Usa PNG, SVG, JPG o WebP.' }, { status: 400 });
     }
-    const key = scopeKey(req);
-    const current = await readSetting<BrandingSettings | null>(key, null);
+
+    const scope = await resolveActiveScope();
+    const primaryKey = scope.activeClientId ? `branding:client:${scope.activeClientId}` : 'branding:global';
+    const current =
+      (await readSetting<BrandingSettings | null>(primaryKey, null)) ||
+      (scope.tenantId ? await readSetting<BrandingSettings | null>(`branding:tenant:${scope.tenantId}`, null) : null) ||
+      (await readSetting<BrandingSettings | null>('branding:global', null));
+
     const merged = sanitize({
       ...(current || DEFAULT_BRANDING),
       ...body,
     });
-    await writeSetting(key, merged);
-    return NextResponse.json({ ok: true, branding: merged });
+
+    // Guardar en la configuración de la empresa/cliente para que TODOS sus usuarios lo reciban automáticamente
+    await writeSetting(primaryKey, merged);
+    if (scope.tenantId && scope.activeClientId) {
+      await writeSetting(`branding:tenant:${scope.tenantId}`, merged);
+    }
+    if (!scope.activeClientId) {
+      saveLocalBranding(merged);
+    }
+
+    return NextResponse.json({
+      ok: true,
+      branding: merged,
+      scopeKey: scope.scopeKey,
+      clientName: scope.activeClientName || null,
+    });
   } catch (err: any) {
     return NextResponse.json({ ok: false, error: err?.message || 'Error guardando la apariencia' }, { status: 500 });
   }
