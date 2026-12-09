@@ -117,9 +117,10 @@ html[data-theme="night"] aside.app-sidebar .app-sidebar-user-email {
   color: #a1a1aa !important;
 }
 
-/* Estilo BAM: fondo principal cálido crema como la referencia */
+/* Estilo BAM: fondo principal cálido crema uniforme en todas las pantallas */
 html[data-theme="bam"] body,
-html[data-theme="bam"] main.app-main {
+html[data-theme="bam"] main.app-main,
+html[data-theme="bam"] main .app-page-canvas {
   background-color: #f5f3ef !important;
 }
 
@@ -133,33 +134,52 @@ html[data-theme="night"] {
 }
 
 html[data-theme="night"] body,
-html[data-theme="night"] main.app-main {
+html[data-theme="night"] main.app-main,
+html[data-theme="night"] main .app-page-canvas {
   background-color: #0e0e11 !important;
   color: #f4f4f5 !important;
 }
 
-/* Superficies principales en modo noche */
+/* Superficies principales en modo noche (incluye zinc, portales y barras traslúcidas) */
 html[data-theme="night"] main .bg-white,
+html[data-theme="night"] main .bg-white\/95,
+html[data-theme="night"] main .bg-white\/90,
+html[data-theme="night"] main .bg-white\/80,
 html[data-theme="night"] .app-night-portal.bg-white,
+html[data-theme="night"] .app-night-portal .bg-white,
+html[data-theme="night"] [role="dialog"].bg-white,
 html[data-theme="night"] [role="dialog"] .bg-white {
   background-color: #17171b !important;
 }
 
 html[data-theme="night"] main .bg-slate-50,
 html[data-theme="night"] main .bg-gray-50,
+html[data-theme="night"] main .bg-zinc-50,
+html[data-theme="night"] main .bg-slate-50\/80,
 html[data-theme="night"] main .bg-slate-50\/70,
+html[data-theme="night"] main .bg-gray-50\/80,
 html[data-theme="night"] main .bg-gray-50\/70,
 html[data-theme="night"] main .bg-gray-50\/50,
 html[data-theme="night"] main .bg-gray-50\/40,
 html[data-theme="night"] main .bg-slate-100,
-html[data-theme="night"] main .bg-gray-100 {
+html[data-theme="night"] main .bg-gray-100,
+html[data-theme="night"] main .bg-zinc-100,
+html[data-theme="night"] main .bg-gray-200\/80,
+html[data-theme="night"] .app-night-portal .bg-slate-50,
+html[data-theme="night"] .app-night-portal .bg-slate-50\/70,
+html[data-theme="night"] .app-night-portal .bg-zinc-50,
+html[data-theme="night"] [role="dialog"] .bg-zinc-50 {
   background-color: #121216 !important;
 }
 
 html[data-theme="night"] main .hover\:bg-gray-50:hover,
 html[data-theme="night"] main .hover\:bg-slate-50:hover,
+html[data-theme="night"] main .hover\:bg-zinc-50:hover,
 html[data-theme="night"] main .hover\:bg-slate-100:hover,
-html[data-theme="night"] main .hover\:bg-gray-100:hover {
+html[data-theme="night"] main .hover\:bg-gray-100:hover,
+html[data-theme="night"] main .hover\:bg-zinc-100:hover,
+html[data-theme="night"] .app-night-portal .hover\:bg-slate-100\/80:hover,
+html[data-theme="night"] .app-night-portal .hover\:bg-zinc-50:hover {
   background-color: #202026 !important;
 }
 
@@ -171,44 +191,91 @@ html[data-theme="night"] main .border-gray-300,
 html[data-theme="night"] main .border-slate-100,
 html[data-theme="night"] main .border-slate-200,
 html[data-theme="night"] main .border-slate-300,
+html[data-theme="night"] main .border-zinc-100,
+html[data-theme="night"] main .border-zinc-200,
+html[data-theme="night"] main .border-zinc-300,
+html[data-theme="night"] main .ring-zinc-200,
+html[data-theme="night"] main .ring-zinc-300,
 html[data-theme="night"] main .divide-gray-100 > :not(:first-child),
 html[data-theme="night"] main .divide-gray-200 > :not(:first-child),
-html[data-theme="night"] main .divide-slate-100 > :not(:first-child) {
+html[data-theme="night"] main .divide-slate-100 > :not(:first-child),
+html[data-theme="night"] main .divide-zinc-100 > :not(:first-child),
+html[data-theme="night"] main .divide-zinc-200 > :not(:first-child),
+html[data-theme="night"] .app-night-portal.border-gray-200,
+html[data-theme="night"] .app-night-portal .border-gray-100,
+html[data-theme="night"] .app-night-portal .border-gray-200,
+html[data-theme="night"] .app-night-portal .border-zinc-200,
+html[data-theme="night"] .app-night-portal .border-zinc-300,
+html[data-theme="night"] .app-night-portal .divide-slate-50 > :not(:first-child),
+html[data-theme="night"] [role="dialog"] .border-zinc-200,
+html[data-theme="night"] [role="dialog"] .border-zinc-300 {
   border-color: #27272d !important;
+  --tw-ring-color: #27272d !important;
 }
 
 /* Textos en modo noche */
+html[data-theme="night"] main .text-black,
 html[data-theme="night"] main .text-gray-900,
 html[data-theme="night"] main .text-slate-900,
+html[data-theme="night"] main .text-zinc-900,
 html[data-theme="night"] main .text-gray-800,
-html[data-theme="night"] main .text-slate-800 {
+html[data-theme="night"] main .text-slate-800,
+html[data-theme="night"] main .text-zinc-800,
+html[data-theme="night"] .app-night-portal .text-slate-900,
+html[data-theme="night"] .app-night-portal .text-slate-800,
+html[data-theme="night"] .app-night-portal .text-zinc-900,
+html[data-theme="night"] .app-night-portal .text-zinc-800,
+html[data-theme="night"] [role="dialog"] .text-zinc-900,
+html[data-theme="night"] [role="dialog"] .text-zinc-800 {
   color: #f4f4f5 !important;
 }
 
 html[data-theme="night"] main .text-gray-700,
-html[data-theme="night"] main .text-slate-700 {
+html[data-theme="night"] main .text-slate-700,
+html[data-theme="night"] main .text-zinc-700,
+html[data-theme="night"] .app-night-portal .text-slate-700,
+html[data-theme="night"] .app-night-portal .text-zinc-700,
+html[data-theme="night"] [role="dialog"] .text-zinc-700 {
   color: #e4e4e7 !important;
 }
 
 html[data-theme="night"] main .text-gray-600,
-html[data-theme="night"] main .text-slate-600 {
+html[data-theme="night"] main .text-slate-600,
+html[data-theme="night"] main .text-zinc-600,
+html[data-theme="night"] .app-night-portal .text-slate-600,
+html[data-theme="night"] .app-night-portal .text-zinc-600,
+html[data-theme="night"] [role="dialog"] .text-zinc-600 {
   color: #c4c4cc !important;
 }
 
 html[data-theme="night"] main .text-gray-500,
-html[data-theme="night"] main .text-slate-500 {
+html[data-theme="night"] main .text-slate-500,
+html[data-theme="night"] main .text-zinc-500,
+html[data-theme="night"] .app-night-portal .text-slate-500,
+html[data-theme="night"] .app-night-portal .text-zinc-500,
+html[data-theme="night"] [role="dialog"] .text-zinc-500 {
   color: #a1a1aa !important;
 }
 
 html[data-theme="night"] main .text-gray-400,
-html[data-theme="night"] main .text-slate-400 {
+html[data-theme="night"] main .text-slate-400,
+html[data-theme="night"] main .text-zinc-400,
+html[data-theme="night"] .app-night-portal .text-slate-400,
+html[data-theme="night"] .app-night-portal .text-zinc-400,
+html[data-theme="night"] [role="dialog"] .text-zinc-400 {
   color: #71717a !important;
 }
 
 /* Inputs, selects y textareas en modo noche */
 html[data-theme="night"] main input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
 html[data-theme="night"] main select,
-html[data-theme="night"] main textarea {
+html[data-theme="night"] main textarea,
+html[data-theme="night"] .app-night-portal input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+html[data-theme="night"] .app-night-portal select,
+html[data-theme="night"] .app-night-portal textarea,
+html[data-theme="night"] [role="dialog"] input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+html[data-theme="night"] [role="dialog"] select,
+html[data-theme="night"] [role="dialog"] textarea {
   background-color: #111115 !important;
   border-color: #32323a !important;
   color: #f4f4f5 !important;

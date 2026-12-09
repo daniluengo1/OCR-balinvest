@@ -689,11 +689,11 @@ export default function OcrPage() {
   const allSelected = valid.length > 0 && valid.every(d => selected.has(d.file));
 
   return (
-    <div className="min-h-screen bg-[#F3F4F7] pb-24">
-      <main className="w-full px-3 sm:px-6 lg:px-8 pt-6 space-y-4 max-w-[1850px] mx-auto">
+    <div className="app-page-canvas min-h-full pb-24">
+      <div className="w-full px-3 sm:px-6 lg:px-8 pt-6 space-y-4 max-w-[1850px] mx-auto">
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
-            <h1 className="text-3xl font-black text-black tracking-tight flex items-center gap-2">
+            <h1 className="text-3xl font-black text-gray-900 tracking-tight flex items-center gap-2">
               <ScanText /> OCR Facturas Compra
               <span className="text-xs px-2.5 py-0.5 rounded-full font-semibold bg-indigo-100 text-indigo-800 border border-indigo-200">
                 Proveedores
@@ -989,7 +989,7 @@ export default function OcrPage() {
             </div>
           </div>
         )}
-      </main>
+      </div>
     </div>
   );
 }

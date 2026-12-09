@@ -183,7 +183,7 @@ export function CompanyCombobox({
               width: `${coords.width}px`,
               zIndex: 99999,
             }}
-            className="bg-white rounded-xl shadow-xl border border-gray-200 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-100 max-h-[380px]"
+            className="app-night-portal bg-white rounded-xl shadow-xl border border-gray-200 flex flex-col overflow-hidden animate-in fade-in zoom-in-95 duration-100 max-h-[380px]"
           >
             {/* Cabecera con Buscador */}
             <div className="p-2 border-b border-gray-100 bg-slate-50/70">

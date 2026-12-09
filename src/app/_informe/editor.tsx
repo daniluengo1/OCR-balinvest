@@ -203,7 +203,18 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
     () => doc.forms.flatMap((f) => f.blocks).flatMap((b) => (b.t === "table" ? (checkIssue(b, R, doc.lang as Lang) ?? []) : [])),
     [doc, R],
   );
-  // Acción que queda en espera (descarga o correo) mientras se muestra el error.
+  const unmappedWarns = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          doc.forms
+            .flatMap((f) => f.blocks)
+            .filter((b): b is Extract<Block, { t: "p" }> => b.t === "p" && b.style === "muted" && b.text.startsWith("⚠"))
+            .map((b) => b.text),
+        ),
+      ),
+    [doc],
+  );
   const [blocked, setBlocked] = useState<(() => void) | null>(null);
   const ifBalanced = (go: () => void) => (issues.length ? setBlocked(() => go) : go());
   const guard = (e: React.MouseEvent<HTMLAnchorElement>) => {
@@ -287,6 +298,11 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
               {issues.map((m) => (
                 <p key={m} className="text-sm font-medium">
                   {m}
+                </p>
+              ))}
+              {unmappedWarns.map((w) => (
+                <p key={w} className="text-xs font-normal opacity-90 pt-1">
+                  {w}
                 </p>
               ))}
             </div>
@@ -1250,7 +1266,7 @@ function Modal({ title, onClose, children, footer }: { title: string; onClose: (
   // Se pinta directamente en <body>: dentro de la barra fija (con desenfoque) «fixed» se fijaría a la barra y no a la pantalla.
   return createPortal(
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-zinc-900/40 p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div role="dialog" aria-modal="true" aria-label={title} className="flex max-h-[min(90vh,52rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white font-sans shadow-2xl">
+      <div role="dialog" aria-modal="true" aria-label={title} className="app-night-portal flex max-h-[min(90vh,52rem)] w-full max-w-3xl flex-col overflow-hidden rounded-xl bg-white font-sans shadow-2xl">
         <div className="flex items-center justify-between gap-4 border-b border-zinc-200 px-5 py-3">
           <h2 className="text-base font-semibold text-zinc-900">{title}</h2>
           <button type="button" onClick={onClose} className="text-xl leading-none text-zinc-400 hover:text-zinc-700" aria-label={t("close")}>

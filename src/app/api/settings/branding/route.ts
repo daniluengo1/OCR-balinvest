@@ -95,6 +95,7 @@ export async function GET() {
     return NextResponse.json(
       {
         ok: true,
+        hasStored: Boolean(stored),
         branding,
         scopeKey: scope.scopeKey,
         clientName: scope.activeClientName || null,
@@ -102,7 +103,7 @@ export async function GET() {
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err: any) {
-    return NextResponse.json({ ok: true, branding: DEFAULT_BRANDING, warning: err?.message });
+    return NextResponse.json({ ok: true, hasStored: false, branding: DEFAULT_BRANDING, warning: err?.message });
   }
 }
 
@@ -117,7 +118,12 @@ export async function POST(req: NextRequest) {
     }
 
     const scope = await resolveActiveScope();
-    const primaryKey = scope.activeClientId ? `branding:client:${scope.activeClientId}` : 'branding:global';
+    // En despliegues single-tenant con Neon compartido (MEMORIA_DATABASE_URL), aislar por tenantId para que cada despliegue tenga su propio logo
+    const primaryKey = scope.activeClientId
+      ? `branding:client:${scope.activeClientId}`
+      : scope.tenantId
+        ? `branding:tenant:${scope.tenantId}`
+        : 'branding:global';
     const current =
       (await readSetting<BrandingSettings | null>(primaryKey, null)) ||
       (scope.tenantId ? await readSetting<BrandingSettings | null>(`branding:tenant:${scope.tenantId}`, null) : null) ||
@@ -139,6 +145,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({
       ok: true,
+      hasStored: true,
       branding: merged,
       scopeKey: scope.scopeKey,
       clientName: scope.activeClientName || null,

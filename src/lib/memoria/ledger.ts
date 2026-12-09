@@ -35,7 +35,7 @@ const isOpening = (e: GlEntry) =>
   e.date.endsWith("-01-01") && /OBERTURA|APERTURA|INICIAL|OPENING/i.test(e.doc);
 
 /** Código de origen de la regularización (cierre de la cuenta de resultados contra la 129). */
-const CLOSING_SRC = /REGUL|CIERR|TANCA|CLSINC|CLOSE/i;
+const CLOSING_SRC = /REGUL|CIERR|TANCA|TANC|CLSINC|CLOSING|CLOSE/i;
 
 const isPyg = (acc: string) => acc.startsWith("6") || acc.startsWith("7");
 
@@ -48,6 +48,23 @@ export class Ledger {
     private accounts: AccountInfo[] = [],
   ) {
     this.closingDocs = new Set(entries.filter((e) => CLOSING_SRC.test(e.src)).map((e) => `${e.date.slice(0, 4)}|${e.doc}`));
+    // También detectar regularizaciones registradas con código de origen genérico (p. ej. DIARIO/GENJNL):
+    // un documento del 31/12 que mueve simultáneamente la 129 y cuentas de los grupos 6 o 7.
+    const dec31 = new Map<string, { has129: boolean; hasPyg: boolean }>();
+    for (const e of entries) {
+      if (!e.date.endsWith("-12-31")) continue;
+      const k = `${e.date.slice(0, 4)}|${e.doc}`;
+      let st = dec31.get(k);
+      if (!st) {
+        st = { has129: false, hasPyg: false };
+        dec31.set(k, st);
+      }
+      if (e.acc.startsWith("129")) st.has129 = true;
+      else if (isPyg(e.acc)) st.hasPyg = true;
+    }
+    for (const [k, st] of dec31) {
+      if (st.has129 && st.hasPyg) this.closingDocs.add(k);
+    }
   }
 
   /** Asiento de regularización o retroceso de una regularización (mismo documento). */

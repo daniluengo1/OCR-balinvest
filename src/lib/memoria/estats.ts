@@ -1,13 +1,23 @@
 /*
  * Balanç abreujat (805-B2) i Compte de pèrdues i guanys abreujat (805-B1).
- * Mapeo PGC Andorra → líneas, validado contra MORFA, SL 2025/2024 (cuadra al céntimo).
- * Prefijos: "21" = cuentas que empiezan por 21; "!529" = excluir.
+ * Mapeo PGC Andorra (Decret 479/2025 / models 805-B1 i 805-B2) validado contra Notas_memoria_2025.xlsx.
+ * Prefijos: "21" = cuentas que empiezan por 21; "!438" = excluir.
  */
 import { matches, type Ledger } from "./ledger";
 import type { Block, Form, Row, TableBlock } from "./types";
 
 type T = (ca: string, es: string) => string;
-type Line = { key: string; ca: string; es: string; acc?: string[]; note?: string; style?: Row["style"]; sumOf?: string[] };
+type Line = {
+  key: string;
+  ca: string;
+  es: string;
+  acc?: string[];
+  /** Cuentas de doble sentido (550/551/552): saldo deudor en Actiu, saldo acreedor en Passiu. */
+  oneSide?: { acc: string[]; side: 1 | -1 };
+  note?: string;
+  style?: Row["style"];
+  sumOf?: string[];
+};
 
 const r2 = (x: number) => Math.round(x * 100) / 100;
 
@@ -18,13 +28,21 @@ const ACTIU: Line[] = [
   { key: "intang", ca: "Immobilitzat intangible", es: "Inmovilizado intangible", note: "5", acc: ["20", "280", "290"], style: "indent" },
   { key: "tang", ca: "Immobilitzat tangible", es: "Inmovilizado material", note: "6", acc: ["21", "23", "281", "291"], style: "indent" },
   { key: "invimm", ca: "Inversions immobiliàries", es: "Inversiones inmobiliarias", note: "7", acc: ["22", "282", "292"], style: "indent" },
-  { key: "immfin", ca: "Immobilitzat financer", es: "Inmovilizado financiero", note: "8", acc: ["24", "25", "26", "293", "294", "295", "296", "297", "298", "249", "259"], style: "indent" },
+  { key: "immfin", ca: "Immobilitzat financer", es: "Inmovilizado financiero", note: "8", acc: ["24", "25", "26", "293", "294", "295", "296", "297", "298"], style: "indent" },
   { key: "aid", ca: "Actius per impost diferit", es: "Activos por impuesto diferido", acc: ["474"], style: "indent" },
   { key: "ac", ca: "ACTIU CORRENT", es: "ACTIVO CORRIENTE", style: "subtotal", sumOf: ["anv", "exist", "credits", "invfinct", "treso", "periodA"] },
-  { key: "anv", ca: "Altres actius no corrents en venda", es: "Otros activos no corrientes en venta", acc: ["58"], style: "indent" },
+  { key: "anv", ca: "Altres actius no corrents en venda", es: "Otros activos no corrientes en venta", acc: ["580", "581", "582", "583", "584", "599"], style: "indent" },
   { key: "exist", ca: "Existències", es: "Existencias", note: "9", acc: ["3", "407"], style: "indent" },
-  { key: "credits", ca: "Crèdits i comptes per cobrar a curt termini", es: "Créditos y cuentas a cobrar a corto plazo", note: "8", acc: ["43", "44", "460", "470", "471", "472", "473", "544", "551"], style: "indent" },
-  { key: "invfinct", ca: "Inversions financeres a curt termini", es: "Inversiones financieras a corto plazo", note: "8", acc: ["53", "540", "541", "542", "543", "545", "546", "547", "548", "565", "566"], style: "indent" },
+  { key: "credits", ca: "Crèdits i comptes per cobrar a curt termini", es: "Créditos y cuentas a cobrar a corto plazo", note: "8", acc: ["43", "!438", "44", "460", "470", "471", "472", "473", "490", "493", "553", "558"], style: "indent" },
+  {
+    key: "invfinct",
+    ca: "Inversions financeres a curt termini",
+    es: "Inversiones financieras a corto plazo",
+    note: "8",
+    acc: ["53", "54", "565", "566", "593", "594", "595", "597", "598"],
+    oneSide: { acc: ["550", "551", "552"], side: 1 },
+    style: "indent",
+  },
   { key: "treso", ca: "Tresoreria", es: "Tesorería", note: "8", acc: ["57"], style: "indent" },
   { key: "periodA", ca: "Ajustaments per periodificació", es: "Ajustes por periodificación", acc: ["480", "567"], style: "indent" },
   { key: "total", ca: "TOTAL ACTIU", es: "TOTAL ACTIVO", style: "total", sumOf: ["anc", "ac"] },
@@ -48,9 +66,17 @@ const PASSIU: Line[] = [
   { key: "pc", ca: "PASSIU CORRENT", es: "PASIVO CORRIENTE", style: "subtotal", sumOf: ["pvenda", "provct", "deutesct", "grupsct", "creditors", "periodP"] },
   { key: "pvenda", ca: "Passius vinculats amb altres actius no corrents en venda", es: "Pasivos vinculados con otros activos no corrientes en venta", acc: ["585", "586", "587", "588", "589"], style: "indent" },
   { key: "provct", ca: "Provisions a curt termini", es: "Provisiones a corto plazo", note: "13", acc: ["499", "529"], style: "indent" },
-  { key: "deutesct", ca: "Deutes a curt termini", es: "Deudas a corto plazo", note: "11", acc: ["50", "52", "!529", "555", "560", "561", "475", "476", "477"], style: "indent" },
-  { key: "grupsct", ca: "Deutes amb empreses del grup i associades a curt termini", es: "Deudas con empresas del grupo y asociadas a corto plazo", note: "11", acc: ["51", "403", "404"], style: "indent" },
-  { key: "creditors", ca: "Creditors comercials i altres comptes a pagar", es: "Acreedores comerciales y otras cuentas a pagar", note: "11", acc: ["40", "41", "438", "465", "466", "!403", "!404", "!407"], style: "indent" },
+  {
+    key: "deutesct",
+    ca: "Deutes a curt termini",
+    es: "Deudas a corto plazo",
+    note: "11",
+    acc: ["19", "475", "476", "477", "50", "52", "!529", "554", "555", "556", "559", "560", "561", "569"],
+    oneSide: { acc: ["550", "551", "552"], side: -1 },
+    style: "indent",
+  },
+  { key: "grupsct", ca: "Deutes amb empreses del grup i associades a curt termini", es: "Deudas con empresas del grupo y asociadas a corto plazo", note: "11", acc: ["51"], style: "indent" },
+  { key: "creditors", ca: "Creditors comercials i altres comptes a pagar", es: "Acreedores comerciales y otras cuentas a pagar", note: "11", acc: ["40", "!407", "41", "438", "465", "466"], style: "indent" },
   { key: "periodP", ca: "Ajustaments per periodificació", es: "Ajustes por periodificación", acc: ["485", "568"], style: "indent" },
   { key: "total", ca: "TOTAL PATRIMONI NET I PASSIU", es: "TOTAL PATRIMONIO NETO Y PASIVO", style: "total", sumOf: ["pn", "pnc", "pc"] },
 ];
@@ -66,12 +92,12 @@ const PIG: Line[] = [
   { key: "subv", ca: "Subvencions", es: "Subvenciones", acc: ["74"], style: "indent" },
   { key: "despexp", ca: "Despeses d'explotació", es: "Gastos de explotación", style: "subtotal", sumOf: ["consum", "personal", "amort", "detcirc", "altres"] },
   { key: "consum", ca: "Consum de mercaderies, matèries primeres i altres materials", es: "Consumo de mercaderías, materias primas y otros materiales", note: "12", style: "header2", sumOf: ["consmerc", "consmat"] },
-  { key: "consmerc", ca: "- Consum de mercaderies", es: "- Consumo de mercaderías", acc: ["600", "606", "608", "609", "610"], style: "indent" },
-  { key: "consmat", ca: "- Consum de matèries primeres i altres aprovisionaments", es: "- Consumo de materias primas y otros aprovisionamientos", acc: ["601", "602", "607", "611", "612"], style: "indent" },
+  { key: "consmerc", ca: "- Consum de mercaderies", es: "- Consumo de mercaderías", acc: ["600", "606", "607", "608", "609", "610"], style: "indent" },
+  { key: "consmat", ca: "- Consum de matèries primeres i altres aprovisionaments", es: "- Consumo de materias primas y otros aprovisionamientos", acc: ["601", "602", "611", "612"], style: "indent" },
   { key: "personal", ca: "Despeses de personal", es: "Gastos de personal", note: "12", style: "header2", sumOf: ["sous", "carregues", "altrespers"] },
-  { key: "sous", ca: "- Sous i salaris i assimilats", es: "- Sueldos, salarios y asimilados", acc: ["640", "641"], style: "indent" },
-  { key: "carregues", ca: "- Càrregues socials", es: "- Cargas sociales", acc: ["642", "643"], style: "indent" },
-  { key: "altrespers", ca: "- Altres despeses de personal", es: "- Otros gastos de personal", acc: ["649"], style: "indent" },
+  { key: "sous", ca: "- Sous i salaris i assimilats", es: "- Sueldos, salarios y asimilados", acc: ["640", "641", "644"], style: "indent" },
+  { key: "carregues", ca: "- Càrregues socials", es: "- Cargas sociales", acc: ["642", "643", "646"], style: "indent" },
+  { key: "altrespers", ca: "- Altres despeses de personal", es: "- Otros gastos de personal", acc: ["645", "649"], style: "indent" },
   { key: "amort", ca: "Amortització, deteriorament i resultats per venda o baixa de l’immobilitzat intangible i de l’immobilitzat tangible", es: "Amortización, deterioro y resultados por enajenación o baja del inmovilizado intangible y material", note: "6", acc: ["68", "690", "691", "692", "670", "671", "672", "790", "791", "792", "770", "771", "772"], style: "header2" },
   { key: "detcirc", ca: "Deteriorament del circulant", es: "Deterioro del circulante", acc: ["65", "693", "694", "695", "793", "794", "795"], style: "header2" },
   { key: "altres", ca: "Altres despeses d’explotació", es: "Otros gastos de explotación", note: "12", style: "header2", sumOf: ["arrend", "repar", "serveis", "submin", "tributs", "altresexp"] },
@@ -106,13 +132,26 @@ const LEGISLACIO: [string, string][] = [
   ["Decret 45/2023, del 25-1-2023, d’aprovació del Reglament de modificació del Reglament d’aplicació de l’LQPD.", "Decreto 45/2023, de 25-1-2023, de aprobación del Reglamento de modificación del Reglamento de aplicación de la LQPD."],
 ];
 
-function lineTable(t: T, id: string, title: string, lines: Line[], value: (acc: string[], y: number) => number, N: number, how: (y: number) => string): TableBlock {
+function lineTable(
+  t: T,
+  id: string,
+  title: string,
+  lines: Line[],
+  value: (line: Line, y: number) => number,
+  N: number,
+  how: (y: number, line: Line) => string,
+): TableBlock {
   const rows: Row[] = lines.map((l) => {
     const row: Row = { key: l.key, label: t(l.ca, l.es), note: l.note, style: l.style, sumOf: l.sumOf };
-    if (l.acc) {
-      const src = l.acc.join(", ").replace(/!/g, t("excepte ", "excepto "));
+    if (l.acc || l.oneSide) {
+      const parts = [...(l.acc ?? [])];
+      if (l.oneSide) {
+        const tag = l.oneSide.side === 1 ? t("deutor", "deudor") : t("creditor", "acreedor");
+        parts.push(...l.oneSide.acc.map((a) => `${a} (${tag})`));
+      }
+      const src = parts.join(", ").replace(/!/g, t("excepte ", "excepto "));
       row.src = src;
-      row.cells = { n: { v: r2(value(l.acc, N)), src, how: how(N) }, n1: { v: r2(value(l.acc, N - 1)), src, how: how(N - 1) } };
+      row.cells = { n: { v: r2(value(l, N)), src, how: how(N, l) }, n1: { v: r2(value(l, N - 1)), src, how: how(N - 1, l) } };
     }
     return row;
   });
@@ -121,15 +160,24 @@ function lineTable(t: T, id: string, title: string, lines: Line[], value: (acc: 
 
 /** Cuentas con saldo (o movimiento de PiG) que no entran en ninguna línea. */
 function unmapped(L: Ledger, N: number): string[] {
-  const bs = [...ACTIU, ...PASSIU].filter((l) => l.acc && l.key !== "result").map((l) => l.acc!);
+  const bs = [...ACTIU, ...PASSIU]
+    .filter((l) => (l.acc || l.oneSide) && l.key !== "result")
+    .flatMap((l) => [l.acc, l.oneSide?.acc].filter((a): a is string[] => Boolean(a)));
   const pg = PIG.filter((l) => l.acc).map((l) => l.acc!);
   const out: string[] = [];
   for (const { no, name } of L.accountsWithActivity([N, N - 1])) {
     if (no.startsWith("129")) continue;
     const isPyg = no.startsWith("6") || no.startsWith("7");
     if (!(isPyg ? pg : bs).some((acc) => matches(no, acc))) {
-      const v = isPyg ? L.chg([no], N) || L.chg([no], N - 1) : L.bal([no], N) || L.bal([no], N - 1);
-      if (Math.abs(v) >= 0.005) out.push(`${no} ${name}`);
+      const vN = isPyg ? L.chg([no], N) : L.bal([no], N);
+      const vN1 = isPyg ? L.chg([no], N - 1) : L.bal([no], N - 1);
+      if (Math.abs(vN) >= 0.005 || Math.abs(vN1) >= 0.005) {
+        const vals = [
+          Math.abs(vN) >= 0.005 ? `${N}: ${vN.toFixed(2)} €` : "",
+          Math.abs(vN1) >= 0.005 ? `${N - 1}: ${vN1.toFixed(2)} €` : "",
+        ].filter(Boolean).join(", ");
+        out.push(`${no} ${name} (${vals})`);
+      }
     }
   }
   return out;
@@ -143,11 +191,29 @@ export function buildEstats(L: Ledger, N: number, t: T): Form[] {
     { t: "p", text: t("Exercici econòmic (dia / mes / any): del 01/01/{N} al 31/12/{N}", "Ejercicio económico (día / mes / año): del 01/01/{N} al 31/12/{N}") },
     { t: "h", text: title },
   ];
-  const actiu = lineTable(t, "b2.actiu", t("Actiu", "Activo"), ACTIU, (acc, y) => L.bal(acc, y), N, (y) => t(`Saldo al 31/12/${y}`, `Saldo a 31/12/${y}`));
-  // Patrimoni net i passiu: saldo acreedor en positivo. Resultat = 129 + PiG no regularitzada.
-  const passiu = lineTable(t, "b2.passiu", t("Patrimoni net i passiu", "Patrimonio neto y pasivo"), PASSIU, (acc, y) => -L.bal(acc, y), N, (y) => t(`Saldo al 31/12/${y} (creditor en positiu)`, `Saldo a 31/12/${y} (acreedor en positivo)`));
+
+  const actiuVal = (l: Line, y: number) =>
+    (l.acc ? L.bal(l.acc, y) : 0) + (l.oneSide ? L.balOneSide(l.oneSide.acc, y, l.oneSide.side) : 0);
+
+  // Patrimoni net i passiu: saldo acreedor en positivo.
+  // Si el ejercicio anterior aún no está cerrado/aplicado en BC, su resultado acumulado en 129/6/7
+  // se clasifica en «Resultats d'exercicis anteriors» y «Resultat de l'exercici» refleja exactamente
+  // el resultado del propio ejercicio y (coincidiendo al céntimo con la PiG y manteniendo el balance cuadrado).
+  const passiuVal = (l: Line, y: number) => {
+    if (l.key === "result" && L.hasPyg(y)) {
+      return -L.chg(["6", "7"], y);
+    }
+    if (l.key === "resant" && L.hasPyg(y)) {
+      const priorUndistributed = r2(L.bal(["129", "6", "7"], y) - L.chg(["6", "7"], y));
+      return -(L.bal(l.acc ?? [], y) + priorUndistributed);
+    }
+    return -((l.acc ? L.bal(l.acc, y) : 0) + (l.oneSide ? L.balOneSide(l.oneSide.acc, y, l.oneSide.side) : 0));
+  };
+
+  const actiu = lineTable(t, "b2.actiu", t("Actiu", "Activo"), ACTIU, actiuVal, N, (y) => t(`Saldo al 31/12/${y}`, `Saldo a 31/12/${y}`));
+  const passiu = lineTable(t, "b2.passiu", t("Patrimoni net i passiu", "Patrimonio neto y pasivo"), PASSIU, passiuVal, N, (y) => t(`Saldo al 31/12/${y} (creditor en positiu)`, `Saldo a 31/12/${y} (acreedor en positivo)`));
   actiu.check = { row: "total", equals: "b2.passiu.total", message: t("El balanç no quadra: el total actiu no coincideix amb el total patrimoni net i passiu.", "El balance no cuadra: el total activo no coincide con el total patrimonio neto y pasivo.") };
-  const pig = lineTable(t, "b1.pig", t("Compte de pèrdues i guanys", "Cuenta de pérdidas y ganancias"), PIG, (acc, y) => -L.chg(acc, y), N, (y) => t(`Moviment de l’exercici ${y} (sense regularització; ingressos en positiu)`, `Movimiento del ejercicio ${y} (sin regularización; ingresos en positivo)`));
+  const pig = lineTable(t, "b1.pig", t("Compte de pèrdues i guanys", "Cuenta de pérdidas y ganancias"), PIG, (l, y) => -L.chg(l.acc ?? [], y), N, (y) => t(`Moviment de l’exercici ${y} (sense regularització; ingressos en positiu)`, `Movimiento del ejercicio ${y} (sin regularización; ingresos en positivo)`));
   pig.check = { row: "rex", equals: "b2.passiu.result", message: t("El resultat de la PiG no coincideix amb el «Resultat de l’exercici» del balanç.", "El resultado de la PyG no coincide con el «Resultado del ejercicio» del balance.") };
 
   const warn = unmapped(L, N);

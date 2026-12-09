@@ -293,7 +293,7 @@ export default function OrdenesPagoPage() {
   };
 
   return (
-    <div className="flex-1 flex flex-col min-w-0 bg-slate-50 min-h-screen">
+    <div className="app-page-canvas flex-1 flex flex-col min-w-0 min-h-full">
       {/* Header */}
       <header className="bg-white border-b border-gray-200 px-8 py-5 shadow-sm sticky top-0 z-20">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">

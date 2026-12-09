@@ -66,6 +66,22 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) return;
       const data = await res.json();
       if (!data?.ok || !data.branding) return;
+      setClientName(data.clientName || null);
+
+      // Si el servidor no tiene nada guardado todavía y el navegador sí tiene una marca local personalizada,
+      // no la sobrescribimos con valores por defecto.
+      if (data.hasStored === false) {
+        try {
+          const cached = localStorage.getItem(STORAGE_KEY);
+          if (cached) {
+            const parsed = JSON.parse(cached) as Partial<BrandingSettings>;
+            if (parsed.logoDataUrl || (parsed.themeMode && parsed.themeMode !== 'day') || (parsed.topBarColor && parsed.topBarColor !== DEFAULT_BRANDING.topBarColor)) {
+              return;
+            }
+          }
+        } catch {}
+      }
+
       const next: BrandingSettings = {
         logoDataUrl: data.branding.logoDataUrl ?? null,
         logoInvertDark: Boolean(data.branding.logoInvertDark),
@@ -73,7 +89,6 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
         themeMode: data.branding.themeMode === 'night' || data.branding.themeMode === 'bam' ? data.branding.themeMode : 'day',
       };
       setBranding(next);
-      setClientName(data.clientName || null);
       applyBrandingToDom(next);
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
@@ -109,7 +124,12 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Sincronizar siempre con el servidor al cargar o tras iniciar sesión / cambiar de vista
+  // Reaplicar atributos de tema al DOM en cada cambio de ruta (evita inconsistencias entre vistas)
+  useEffect(() => {
+    applyBrandingToDom(branding);
+  }, [branding, pathname]);
+
+  // Sincronizar siempre con el servidor al cargar o tras iniciar sesión
   useEffect(() => {
     void fetchServerBranding();
   }, [pathname === '/login', fetchServerBranding]);

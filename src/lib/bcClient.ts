@@ -211,15 +211,19 @@ export async function getSubtenantsForScope(scope?: ActiveScopeInfo): Promise<Bc
   const s = scope || (await resolveActiveScope());
   if (s.isAdminPanel) return [];
 
-  const list = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:${s.scopeKey}`, null);
-  if (Array.isArray(list) && list.length > 0) return list;
+  if (s.activeClientId) {
+    const list = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:${s.scopeKey}`, null);
+    if (Array.isArray(list) && list.length > 0) return list;
+  }
 
-  if (s.tenantId && s.scopeKey !== 'global') {
+  if (s.tenantId) {
     const byTenant = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:tenant:${s.tenantId}`, null);
     if (Array.isArray(byTenant) && byTenant.length > 0) return byTenant;
   }
 
   if (s.scopeKey === 'global') {
+    const list = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:global`, null);
+    if (Array.isArray(list) && list.length > 0) return list;
     const local = readLocalSubtenants();
     if (local.length > 0) return local;
   }
@@ -228,11 +232,16 @@ export async function getSubtenantsForScope(scope?: ActiveScopeInfo): Promise<Bc
 
 export async function saveSubtenantsForScope(list: BcSubtenantConfig[], scope?: ActiveScopeInfo): Promise<void> {
   const s = scope || (await resolveActiveScope());
-  await writeSetting(`bc_subtenants:${s.scopeKey}`, list);
-  if (s.tenantId && s.scopeKey !== 'global') {
+  const primaryKey = s.activeClientId
+    ? `bc_subtenants:${s.scopeKey}`
+    : s.tenantId
+      ? `bc_subtenants:tenant:${s.tenantId}`
+      : 'bc_subtenants:global';
+  await writeSetting(primaryKey, list);
+  if (s.tenantId && s.activeClientId) {
     await writeSetting(`bc_subtenants:tenant:${s.tenantId}`, list);
   }
-  if (s.scopeKey === 'global') {
+  if (!s.activeClientId) {
     saveLocalSubtenants(list);
   }
   invalidateBcCompaniesCache();

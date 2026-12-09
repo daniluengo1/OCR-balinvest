@@ -65,9 +65,10 @@ export function ReportSwitcherView({
                   i ? "border-l border-zinc-300" : ""
                 } ${
                   active
-                    ? "bg-indigo-600 text-white"
+                    ? "text-white"
                     : "bg-white text-zinc-600 hover:bg-zinc-50"
                 }`}
+                style={active ? { backgroundColor: "var(--brand-accent)" } : undefined}
               >
                 <span
                   className={`rounded px-1 text-[10px] ${
@@ -107,9 +108,10 @@ export function ReportSwitcherView({
             onClick={() => handleLang("ca")}
             className={`px-2.5 py-1 font-semibold transition ${
               lang === "ca"
-                ? "bg-indigo-600 text-white"
+                ? "text-white"
                 : "bg-white text-zinc-600 hover:bg-zinc-50"
             }`}
+            style={lang === "ca" ? { backgroundColor: "var(--brand-accent)" } : undefined}
           >
             CA
           </button>
@@ -119,9 +121,10 @@ export function ReportSwitcherView({
             onClick={() => handleLang("es")}
             className={`border-l border-zinc-300 px-2.5 py-1 font-semibold transition ${
               lang === "es"
-                ? "bg-indigo-600 text-white"
+                ? "text-white"
                 : "bg-white text-zinc-600 hover:bg-zinc-50"
             }`}
+            style={lang === "es" ? { backgroundColor: "var(--brand-accent)" } : undefined}
           >
             ES
           </button>
