@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
   getAccessToken,
+  getEffectiveBcConfig,
   getSubtenantsForScope,
   resolveActiveScope,
   saveSubtenantsForScope,
@@ -86,7 +87,24 @@ export async function POST(req: NextRequest) {
 
     const existingList = await getSubtenantsForScope(scope);
     const existing = existingList.find((s) => s.id === id);
-    const finalSecret = rawSecret || existing?.clientSecret || '';
+
+    // Si el subtenant comparte el mismo Tenant ID y Client ID que la conexión principal y el campo
+    // Client Secret se deja vacío, reutilizamos automáticamente el Client Secret principal guardado.
+    let inheritedPrimarySecret = '';
+    if (!rawSecret && !existing?.clientSecret) {
+      try {
+        const primary = await getEffectiveBcConfig();
+        if (
+          primary?.clientSecret &&
+          primary.tenantId.trim().toLowerCase() === tenantId.toLowerCase() &&
+          primary.clientId.trim().toLowerCase() === clientId.toLowerCase()
+        ) {
+          inheritedPrimarySecret = primary.clientSecret.trim();
+        }
+      } catch {}
+    }
+
+    const finalSecret = rawSecret || existing?.clientSecret || inheritedPrimarySecret || '';
 
     if (!label) {
       return NextResponse.json({ ok: false, error: 'Indica un nombre identificador para el subtenant (ej. «Subtenant 2»).' }, { status: 400 });

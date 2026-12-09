@@ -21,8 +21,8 @@ const DEFAULT_BRANDING: BrandingSettings = {
 };
 
 const VALID_HEX = /^#[0-9a-fA-F]{6}$/;
-const VALID_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$/;
-const MAX_LOGO_CHARS = 450_000;
+const VALID_DATA_URL = /^data:image\/(png|jpeg|jpg|webp|svg\+xml)(?:;charset=[^;,]+)?;base64,[A-Za-z0-9+/=\s]+$/;
+const MAX_LOGO_CHARS = 900_000;
 
 function readLocalBranding(): BrandingSettings | null {
   try {
