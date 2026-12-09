@@ -1,47 +1,39 @@
 import prisma from '@/lib/prisma';
+import { neon } from '@neondatabase/serverless';
 
 export const HOUR = 3600 * 1000;
 const CACHE_PREFIX = 'cache:';
 
-type NeonRunner = (strings: TemplateStringsArray, ...values: unknown[]) => Promise<Array<Record<string, unknown>>>;
-let neonCache: { url: string; sql: NeonRunner; ready: Promise<void> } | null = null;
+type NeonSql = ReturnType<typeof neon<false, false>>;
+let neonCache: { url: string; sql: NeonSql; ready: Promise<void> } | null = null;
 
-async function getNeonSettingsDb(): Promise<{ sql: NeonRunner; ready: Promise<void> } | null> {
+function getNeonSettingsDb(): { sql: NeonSql; ready: Promise<void> } | null {
   const url = process.env.MEMORIA_DATABASE_URL?.trim();
   if (!url) return null;
   if (neonCache?.url === url) return neonCache;
-  try {
-    // Carga dinámica para que funcione en despliegues con @neondatabase/serverless sin romper los que solo usan Prisma Postgres.
-    const modName = '@neondatabase/serverless';
-    const mod = await import(/* webpackIgnore: true */ modName);
-    const neonFn = mod?.neon;
-    if (typeof neonFn !== 'function') return null;
-    const sql: NeonRunner = neonFn(url);
-    const ready = (async () => {
-      await sql`
-        create table if not exists app_settings (
-          key        text primary key,
-          value      text not null,
-          updated_at timestamptz not null default now()
-        )`;
-    })();
-    ready.catch(() => {
-      if (neonCache?.ready === ready) neonCache = null;
-    });
-    neonCache = { url, sql, ready };
-    return neonCache;
-  } catch {
-    return null;
-  }
+  const sql = neon(url);
+  const ready = (async () => {
+    await sql`
+      create table if not exists app_settings (
+        key        text primary key,
+        value      text not null,
+        updated_at timestamptz not null default now()
+      )`;
+  })();
+  ready.catch(() => {
+    if (neonCache?.ready === ready) neonCache = null;
+  });
+  neonCache = { url, sql, ready };
+  return neonCache;
 }
 
 export async function readSetting<T>(key: string, fallback: T): Promise<T> {
   const dbKey = 'setting:' + key;
   try {
-    const db = await getNeonSettingsDb();
+    const db = getNeonSettingsDb();
     if (db) {
       await db.ready;
-      const rows = await db.sql`select value from app_settings where key = ${dbKey} limit 1`;
+      const rows = (await db.sql`select value from app_settings where key = ${dbKey} limit 1`) as Array<{ value?: unknown }>;
       const raw = rows?.[0]?.value;
       if (typeof raw === 'string') return JSON.parse(raw) as T;
     }
@@ -63,7 +55,7 @@ export async function writeSetting(key: string, value: unknown) {
   const config = JSON.stringify(value);
 
   try {
-    const db = await getNeonSettingsDb();
+    const db = getNeonSettingsDb();
     if (db) {
       await db.ready;
       await db.sql`
