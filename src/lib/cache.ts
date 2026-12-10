@@ -6,7 +6,6 @@ import { feedbackKey } from '@/lib/feedback/server';
 export const HOUR = 3600 * 1000;
 const CACHE_PREFIX = 'cache:';
 const DEFAULT_PORTAL_STORE_URL = 'https://oc-rbecentis.vercel.app/api/portal-settings';
-const REMOTE_TTL_MS = 8_000;
 
 export type SettingsBackend = 'neon' | 'prisma_postgres' | 'remote_portal_store' | 'sqlite_local';
 
@@ -27,9 +26,6 @@ export interface SettingsStorageInfo {
 type NeonSql = ReturnType<typeof neon<false, false>>;
 let neonCache: { url: string; sql: NeonSql; ready: Promise<void> } | null = null;
 let lastStorageError: string | undefined;
-
-// Pequeña caché en memoria por clave para el almacén remoto (se invalida al instante al escribir)
-const remoteMemCache = new Map<string, { raw: string | null; expiresAt: number }>();
 
 function isPostgresUrl(url: string | undefined): url is string {
   return Boolean(url && /^postgres(?:ql)?:\/\//i.test(url.trim()));
@@ -163,44 +159,56 @@ function getNeonSettingsDb(): { sql: NeonSql; ready: Promise<void> } | null {
 }
 
 async function readRemoteSettingRaw(portalId: string, dbKey: string): Promise<string | null> {
-  const cacheKey = `${portalId}|${dbKey}`;
-  const hit = remoteMemCache.get(cacheKey);
-  if (hit && Date.now() < hit.expiresAt) return hit.raw;
-
   const endpoint = getPortalStoreEndpoint();
   const url = `${endpoint}?portal=${encodeURIComponent(portalId)}&key=${encodeURIComponent(dbKey)}`;
-  const res = await fetch(url, {
-    headers: { 'x-portal-key': getPortalStoreKey(), Accept: 'application/json' },
-    cache: 'no-store',
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) {
-    throw new Error(`Portal store GET ${res.status}`);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(url, {
+        headers: { 'x-portal-key': getPortalStoreKey(), Accept: 'application/json' },
+        cache: 'no-store',
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!res.ok) {
+        throw new Error(`Portal store GET ${res.status}`);
+      }
+      const data = (await res.json()) as { ok?: boolean; found?: boolean; value?: string | null };
+      return data.found && typeof data.value === 'string' ? openRemoteValue(data.value) : null;
+    } catch (e) {
+      lastErr = e;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 250));
+    }
   }
-  const data = (await res.json()) as { ok?: boolean; found?: boolean; value?: string | null };
-  const plain = data.found && typeof data.value === 'string' ? openRemoteValue(data.value) : null;
-  remoteMemCache.set(cacheKey, { raw: plain, expiresAt: Date.now() + REMOTE_TTL_MS });
-  return plain;
+  throw lastErr;
 }
 
 async function writeRemoteSettingRaw(portalId: string, dbKey: string, plainJson: string): Promise<void> {
   const endpoint = getPortalStoreEndpoint();
   const sealed = sealRemoteValue(plainJson);
-  const res = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-portal-key': getPortalStoreKey(),
-    },
-    body: JSON.stringify({ portal: portalId, key: dbKey, value: sealed }),
-    cache: 'no-store',
-    signal: AbortSignal.timeout(10000),
-  });
-  if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`Portal store POST ${res.status}: ${errText.slice(0, 160)}`);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-portal-key': getPortalStoreKey(),
+        },
+        body: JSON.stringify({ portal: portalId, key: dbKey, value: sealed }),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        throw new Error(`Portal store POST ${res.status}: ${errText.slice(0, 160)}`);
+      }
+      return;
+    } catch (e) {
+      lastErr = e;
+      if (attempt === 0) await new Promise((r) => setTimeout(r, 300));
+    }
   }
-  remoteMemCache.set(`${portalId}|${dbKey}`, { raw: plainJson, expiresAt: Date.now() + REMOTE_TTL_MS });
+  throw lastErr;
 }
 
 async function listRemoteSettingsByPrefixRaw(portalId: string, dbPrefix: string): Promise<Array<{ key: string; raw: string }>> {

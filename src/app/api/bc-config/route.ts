@@ -342,8 +342,15 @@ export async function POST(req: Request) {
 
     // 3. Guardar en base de datos compartida y archivo JSON si no es solo test
     let persistRes: { sharedSaved: boolean; sharedError?: string } = { sharedSaved: false };
+    let unifiedCompanies = companies;
     if (!testOnly) {
       persistRes = await persistConfig(selectedCompName, detectedEnv);
+      try {
+        const all = await getBcCompanies(true);
+        if (Array.isArray(all) && all.length >= companies.length) {
+          unifiedCompanies = all;
+        }
+      } catch {}
     }
 
     const res = NextResponse.json({
@@ -355,7 +362,7 @@ export async function POST(req: Request) {
       message: detectedEnv !== environment?.trim()
         ? `Conexión verificada con éxito con Business Central (entorno detectado: "${detectedEnv}").`
         : 'Conexión verificada con éxito con Microsoft Dynamics 365 Business Central.',
-      companies,
+      companies: unifiedCompanies,
       config: {
         tenantId: finalTenant,
         clientId: finalClient,

@@ -155,12 +155,13 @@ export async function POST(req: NextRequest) {
       ? existingList.map((s) => (s.id === id ? record : s))
       : [...existingList, record];
 
-    await saveSubtenantsForScope(nextList, scope);
+    const saveRes = await saveSubtenantsForScope(nextList, scope);
 
     return NextResponse.json({
       ok: true,
       subtenants: publicView(nextList),
       savedId: id,
+      sharedSaved: saveRes.shared,
       companiesCount: testResult?.companiesCount,
       sampleCompanies: testResult?.sampleCompanies,
     });

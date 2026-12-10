@@ -261,13 +261,13 @@ export async function getSubtenantsForScope(scope?: ActiveScopeInfo): Promise<Bc
 
   if (s.activeClientId) {
     const list = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:${s.scopeKey}`, null);
-    if (Array.isArray(list) && list.length > 0) return list;
+    if (Array.isArray(list)) return list;
   }
 
   if (!s.activeClientId) {
     const portalId = await getPortalScopeId();
     const byPortal = await readSetting<BcSubtenantConfig[] | null>(`bc_subtenants:portal:${portalId}`, null);
-    if (Array.isArray(byPortal) && byPortal.length > 0) return byPortal;
+    if (Array.isArray(byPortal)) return byPortal;
   }
 
   if (s.tenantId) {
@@ -284,13 +284,13 @@ export async function getSubtenantsForScope(scope?: ActiveScopeInfo): Promise<Bc
   return [];
 }
 
-export async function saveSubtenantsForScope(list: BcSubtenantConfig[], scope?: ActiveScopeInfo): Promise<void> {
+export async function saveSubtenantsForScope(list: BcSubtenantConfig[], scope?: ActiveScopeInfo): Promise<WriteSettingResult> {
   const s = scope || (await resolveActiveScope());
   const portalId = !s.activeClientId ? await getPortalScopeId() : null;
   const primaryKey = s.activeClientId
     ? `bc_subtenants:${s.scopeKey}`
     : `bc_subtenants:portal:${portalId}`;
-  await writeSetting(primaryKey, list);
+  const result = await writeSetting(primaryKey, list);
   if (s.tenantId) {
     await writeSetting(`bc_subtenants:tenant:${s.tenantId}`, list);
   }
@@ -298,6 +298,7 @@ export async function saveSubtenantsForScope(list: BcSubtenantConfig[], scope?: 
     saveLocalSubtenants(list);
   }
   invalidateBcCompaniesCache();
+  return result;
 }
 
 export const DEFAULT_TENANT_ID = 'e9cf8bf3-1d78-4f23-94f9-9a494d01dc4e';
