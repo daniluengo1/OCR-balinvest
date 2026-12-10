@@ -5,10 +5,12 @@ import { resolveActiveScope, getPortalScopeId } from '@/lib/bcClient';
 export const dynamic = 'force-dynamic';
 
 export type ThemeMode = 'day' | 'night' | 'bam';
+export type LogoSize = 'md' | 'lg' | 'xl';
 
 export interface BrandingSettings {
   logoDataUrl: string | null;
   logoInvertDark: boolean;
+  logoSize: LogoSize;
   topBarColor: string;
   themeMode: ThemeMode;
 }
@@ -16,6 +18,7 @@ export interface BrandingSettings {
 const DEFAULT_BRANDING: BrandingSettings = {
   logoDataUrl: null,
   logoInvertDark: false,
+  logoSize: 'lg',
   topBarColor: '#4f46e5',
   themeMode: 'day',
 };
@@ -62,9 +65,11 @@ function sanitize(raw: unknown): BrandingSettings {
       ? obj.logoDataUrl
       : null;
   const logoInvertDark = Boolean(obj.logoInvertDark);
+  const logoSize: LogoSize = obj.logoSize === 'md' || obj.logoSize === 'xl' || obj.logoSize === 'lg' ? obj.logoSize : DEFAULT_BRANDING.logoSize;
   return {
     logoDataUrl: logo,
     logoInvertDark,
+    logoSize,
     topBarColor: color,
     themeMode: mode,
   };

@@ -124,15 +124,19 @@ export default function Sidebar() {
   return (
     <aside className="app-sidebar w-64 flex-shrink-0 border-r border-gray-200 bg-white flex flex-col h-full shadow-sm transition-colors duration-200">
       {/* Brand Header */}
-      <div className="app-sidebar-header p-5 border-b border-gray-100 flex flex-col justify-center">
+      <div className="app-sidebar-header px-4 py-4 border-b border-gray-100 flex flex-col justify-center">
         {branding.logoDataUrl ? (
-          <div className="flex items-center justify-between gap-2">
+          <div className="w-full flex items-center justify-center py-1.5">
             <img
               src={branding.logoDataUrl}
               alt="Logo"
-              className={`h-10 w-auto max-w-[190px] object-contain object-left transition-all ${
-                isDarkSidebar && branding.logoInvertDark ? 'brightness-0 invert' : ''
-              }`}
+              className={`w-full object-contain object-center transition-all ${
+                branding.logoSize === 'xl'
+                  ? 'max-h-24 max-w-[232px]'
+                  : branding.logoSize === 'md'
+                    ? 'max-h-12 max-w-[190px]'
+                    : 'max-h-[76px] max-w-[224px]'
+              } ${isDarkSidebar && branding.logoInvertDark ? 'brightness-0 invert' : ''}`}
             />
           </div>
         ) : (

@@ -2,13 +2,14 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
-import type { BrandingSettings, ThemeMode } from '@/app/api/settings/branding/route';
+import type { BrandingSettings, LogoSize, ThemeMode } from '@/app/api/settings/branding/route';
 
-export type { BrandingSettings, ThemeMode };
+export type { BrandingSettings, LogoSize, ThemeMode };
 
 export const DEFAULT_BRANDING: BrandingSettings = {
   logoDataUrl: null,
   logoInvertDark: false,
+  logoSize: 'lg',
   topBarColor: '#4f46e5',
   themeMode: 'day',
 };
@@ -85,6 +86,7 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
       const next: BrandingSettings = {
         logoDataUrl: data.branding.logoDataUrl ?? null,
         logoInvertDark: Boolean(data.branding.logoInvertDark),
+        logoSize: data.branding.logoSize === 'md' || data.branding.logoSize === 'xl' ? data.branding.logoSize : 'lg',
         topBarColor: data.branding.topBarColor || DEFAULT_BRANDING.topBarColor,
         themeMode: data.branding.themeMode === 'night' || data.branding.themeMode === 'bam' ? data.branding.themeMode : 'day',
       };
@@ -108,6 +110,7 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
         const merged: BrandingSettings = {
           logoDataUrl: typeof parsed.logoDataUrl === 'string' ? parsed.logoDataUrl : null,
           logoInvertDark: Boolean(parsed.logoInvertDark),
+          logoSize: parsed.logoSize === 'md' || parsed.logoSize === 'xl' ? parsed.logoSize : 'lg',
           topBarColor:
             typeof parsed.topBarColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.topBarColor)
               ? parsed.topBarColor
