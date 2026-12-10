@@ -15,6 +15,7 @@ import {
   Upload,
 } from 'lucide-react';
 import { useBranding, type LogoSize, type ThemeMode } from '@/contexts/BrandingContext';
+import { optimizeAndTrimImageUrl } from '@/lib/logoTrim';
 
 const COLOR_PRESETS: Array<{ label: string; hex: string }> = [
   { label: 'Índigo', hex: '#4f46e5' },
@@ -26,146 +27,6 @@ const COLOR_PRESETS: Array<{ label: string; hex: string }> = [
   { label: 'Carmesí', hex: '#e11d48' },
   { label: 'Violeta', hex: '#7c3aed' },
 ];
-
-async function optimizeAndTrimImageUrl(rawUrl: string, opts: { trimMargins?: boolean; removeWhiteBg?: boolean } = {}): Promise<string> {
-  const { trimMargins = true, removeWhiteBg = false } = opts;
-
-  const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-    const el = new Image();
-    el.onload = () => resolve(el);
-    el.onerror = () => reject(new Error('La imagen no es válida.'));
-    el.src = rawUrl;
-  });
-
-  const srcW = img.naturalWidth || img.width;
-  const srcH = img.naturalHeight || img.height;
-  if (!srcW || !srcH) return rawUrl;
-
-  const work = document.createElement('canvas');
-  work.width = srcW;
-  work.height = srcH;
-  const wCtx = work.getContext('2d', { willReadFrequently: true });
-  if (!wCtx) return rawUrl;
-  wCtx.clearRect(0, 0, srcW, srcH);
-  wCtx.drawImage(img, 0, 0, srcW, srcH);
-
-  const imgData = wCtx.getImageData(0, 0, srcW, srcH);
-  const d = imgData.data;
-
-  const isNearWhite = (idx: number) => d[idx + 3] >= 200 && d[idx] >= 242 && d[idx + 1] >= 242 && d[idx + 2] >= 242;
-  const isTransparent = (idx: number) => d[idx + 3] < 16;
-
-  // Detectar si las esquinas tienen fondo blanco sólido (caso típico de JPG con márgenes blancos)
-  const cornerCoords = [
-    [0, 0],
-    [srcW - 1, 0],
-    [0, srcH - 1],
-    [srcW - 1, srcH - 1],
-  ];
-  const whiteCorners = cornerCoords.filter(([x, y]) => isNearWhite((y * srcW + x) * 4)).length;
-  const hasWhiteBg = whiteCorners >= 3;
-
-  // Opcional: quitar fondo blanco exterior mediante flood-fill desde los bordes (respeta blancos interiores)
-  if (removeWhiteBg && hasWhiteBg) {
-    const visited = new Uint8Array(srcW * srcH);
-    const queue: number[] = [];
-    const pushIfWhite = (x: number, y: number) => {
-      const p = y * srcW + x;
-      if (visited[p]) return;
-      const idx = p * 4;
-      if (isNearWhite(idx) || isTransparent(idx)) {
-        visited[p] = 1;
-        queue.push(p);
-      }
-    };
-    for (let x = 0; x < srcW; x++) {
-      pushIfWhite(x, 0);
-      pushIfWhite(x, srcH - 1);
-    }
-    for (let y = 0; y < srcH; y++) {
-      pushIfWhite(0, y);
-      pushIfWhite(srcW - 1, y);
-    }
-    let head = 0;
-    while (head < queue.length) {
-      const p = queue[head++];
-      const idx = p * 4;
-      d[idx + 3] = 0;
-      const x = p % srcW;
-      const y = (p - x) / srcW;
-      if (x > 0) pushIfWhite(x - 1, y);
-      if (x + 1 < srcW) pushIfWhite(x + 1, y);
-      if (y > 0) pushIfWhite(x, y - 1);
-      if (y + 1 < srcH) pushIfWhite(x, y + 1);
-    }
-    wCtx.putImageData(imgData, 0, 0);
-  }
-
-  // Recorte automático de márgenes vacíos (transparentes o blancos) para que el logo llene bien el recuadro
-  let minX = 0;
-  let minY = 0;
-  let maxX = srcW - 1;
-  let maxY = srcH - 1;
-
-  if (trimMargins) {
-    let found = false;
-    let tMinX = srcW;
-    let tMinY = srcH;
-    let tMaxX = 0;
-    let tMaxY = 0;
-
-    for (let y = 0; y < srcH; y++) {
-      for (let x = 0; x < srcW; x++) {
-        const idx = (y * srcW + x) * 4;
-        const empty = isTransparent(idx) || (hasWhiteBg && isNearWhite(idx));
-        if (!empty) {
-          found = true;
-          if (x < tMinX) tMinX = x;
-          if (x > tMaxX) tMaxX = x;
-          if (y < tMinY) tMinY = y;
-          if (y > tMaxY) tMaxY = y;
-        }
-      }
-    }
-
-    if (found && tMaxX > tMinX && tMaxY > tMinY) {
-      const pad = Math.max(2, Math.round(Math.min(srcW, srcH) * 0.02));
-      minX = Math.max(0, tMinX - pad);
-      minY = Math.max(0, tMinY - pad);
-      maxX = Math.min(srcW - 1, tMaxX + pad);
-      maxY = Math.min(srcH - 1, tMaxY + pad);
-    }
-  }
-
-  const cropW = maxX - minX + 1;
-  const cropH = maxY - minY + 1;
-
-  const maxW = 640;
-  const maxH = 260;
-  let outW = cropW;
-  let outH = cropH;
-  if (outW > maxW || outH > maxH) {
-    const ratio = Math.min(maxW / outW, maxH / outH);
-    outW = Math.max(1, Math.round(outW * ratio));
-    outH = Math.max(1, Math.round(outH * ratio));
-  }
-
-  const canvas = document.createElement('canvas');
-  canvas.width = outW;
-  canvas.height = outH;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return rawUrl;
-  ctx.clearRect(0, 0, outW, outH);
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(work, minX, minY, cropW, cropH, 0, 0, outW, outH);
-
-  const pngUrl = canvas.toDataURL('image/png');
-  if (pngUrl.length <= 420_000) return pngUrl;
-  const webpUrl = canvas.toDataURL('image/webp', 0.92);
-  if (webpUrl.length <= 420_000) return webpUrl;
-  return canvas.toDataURL('image/jpeg', 0.88);
-}
 
 async function fileToOptimizedDataUrl(file: File): Promise<string> {
   // SVG: conservar vectorial tal cual si es pequeño
@@ -193,7 +54,7 @@ async function fileToOptimizedDataUrl(file: File): Promise<string> {
 }
 
 export function BrandingSettingsCard() {
-  const { branding, saving, clientName, updateBranding, resetBranding } = useBranding();
+  const { branding, displayLogoUrl, saving, clientName, updateBranding, resetBranding } = useBranding();
   const fileRef = useRef<HTMLInputElement>(null);
   const [hexInput, setHexInput] = useState(branding.topBarColor);
   const [notice, setNotice] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
@@ -394,8 +255,8 @@ export function BrandingSettingsCard() {
                 className="h-24 w-52 rounded-xl border border-gray-200 bg-white flex items-center justify-center p-2.5 overflow-hidden shadow-2xs"
                 title="Vista previa en fondo claro"
               >
-                {branding.logoDataUrl ? (
-                  <img src={branding.logoDataUrl} alt="Logo claro" className="max-h-20 w-full object-contain object-center" />
+                {displayLogoUrl ? (
+                  <img src={displayLogoUrl} alt="Logo claro" className="max-h-20 w-full object-contain object-center" />
                 ) : (
                   <span className="text-[11px] text-gray-400 flex items-center gap-1">
                     <ImagePlus size={14} /> Por defecto
@@ -406,9 +267,9 @@ export function BrandingSettingsCard() {
                 className="h-24 w-52 rounded-xl border border-zinc-700 bg-[#0b0b0c] flex items-center justify-center p-2.5 overflow-hidden shadow-2xs"
                 title="Vista previa en barra negra"
               >
-                {branding.logoDataUrl ? (
+                {displayLogoUrl ? (
                   <img
-                    src={branding.logoDataUrl}
+                    src={displayLogoUrl}
                     alt="Logo oscuro"
                     className={`max-h-20 w-full object-contain object-center ${branding.logoInvertDark ? 'brightness-0 invert' : ''}`}
                   />

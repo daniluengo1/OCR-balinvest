@@ -25,8 +25,13 @@ import { useState, useEffect } from 'react';
 
 export default function Sidebar() {
   const pathname = usePathname();
+<<<<<<< HEAD
   const { companies, selectedCompany, setSelectedCompany, isLoading } = useCompany();
   const { branding, updateBranding } = useBranding();
+=======
+  const { companies, selectedCompany, setSelectedCompany, isLoading, isAdminPanel } = useCompany();
+  const { branding, displayLogoUrl, updateBranding } = useBranding();
+>>>>>>> d4da02b (feat(branding): recortar automáticamente márgenes vacíos al mostrar el logo y ampliar cabecera)
   const isDarkSidebar = branding.themeMode === 'night' || branding.themeMode === 'bam';
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
   const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
@@ -124,18 +129,18 @@ export default function Sidebar() {
   return (
     <aside className="app-sidebar w-64 flex-shrink-0 border-r border-gray-200 bg-white flex flex-col h-full shadow-sm transition-colors duration-200">
       {/* Brand Header */}
-      <div className="app-sidebar-header px-4 py-4 border-b border-gray-100 flex flex-col justify-center">
-        {branding.logoDataUrl ? (
-          <div className="w-full flex items-center justify-center py-1.5">
+      <div className="app-sidebar-header px-3 pt-3 pb-3 border-b border-gray-100 flex flex-col justify-center">
+        {displayLogoUrl ? (
+          <div className="w-full flex items-center justify-center px-1 py-0.5">
             <img
-              src={branding.logoDataUrl}
+              src={displayLogoUrl}
               alt="Logo"
-              className={`w-full object-contain object-center transition-all ${
+              className={`w-full h-auto object-contain object-center transition-all ${
                 branding.logoSize === 'xl'
-                  ? 'max-h-24 max-w-[232px]'
+                  ? 'max-h-28 max-w-[236px]'
                   : branding.logoSize === 'md'
-                    ? 'max-h-12 max-w-[190px]'
-                    : 'max-h-[76px] max-w-[224px]'
+                    ? 'max-h-14 max-w-[196px]'
+                    : 'max-h-24 max-w-[228px]'
               } ${isDarkSidebar && branding.logoInvertDark ? 'brightness-0 invert' : ''}`}
             />
           </div>

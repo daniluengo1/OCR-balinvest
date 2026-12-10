@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import type { BrandingSettings, LogoSize, ThemeMode } from '@/app/api/settings/branding/route';
+import { getTrimmedDisplayLogo } from '@/lib/logoTrim';
 
 export type { BrandingSettings, LogoSize, ThemeMode };
 
@@ -18,6 +19,8 @@ const STORAGE_KEY = 'app_branding_v1';
 
 interface BrandingContextValue {
   branding: BrandingSettings;
+  /** Versión recortada automáticamente sin márgenes vacíos para mostrar el logo grande y nítido. */
+  displayLogoUrl: string | null;
   saving: boolean;
   loaded: boolean;
   clientName: string | null;
@@ -28,6 +31,7 @@ interface BrandingContextValue {
 
 const BrandingContext = createContext<BrandingContextValue>({
   branding: DEFAULT_BRANDING,
+  displayLogoUrl: null,
   saving: false,
   loaded: false,
   clientName: null,
@@ -57,9 +61,27 @@ function applyBrandingToDom(b: BrandingSettings) {
 export function BrandingProvider({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [branding, setBranding] = useState<BrandingSettings>(DEFAULT_BRANDING);
+  const [displayLogoUrl, setDisplayLogoUrl] = useState<string | null>(null);
   const [clientName, setClientName] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [loaded, setLoaded] = useState(false);
+
+  // Recorte automático en cliente de márgenes blancos/vacíos incluso para logotipos subidos anteriormente
+  useEffect(() => {
+    const raw = branding.logoDataUrl;
+    if (!raw) {
+      setDisplayLogoUrl(null);
+      return;
+    }
+    let cancelled = false;
+    setDisplayLogoUrl(raw);
+    void getTrimmedDisplayLogo(raw).then((trimmed) => {
+      if (!cancelled && trimmed) setDisplayLogoUrl(trimmed);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [branding.logoDataUrl]);
 
   const fetchServerBranding = useCallback(async () => {
     try {
@@ -178,7 +200,7 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <BrandingContext.Provider
-      value={{ branding, saving, loaded, clientName, updateBranding, resetBranding, refreshBranding: fetchServerBranding }}
+      value={{ branding, displayLogoUrl, saving, loaded, clientName, updateBranding, resetBranding, refreshBranding: fetchServerBranding }}
     >
       {children}
     </BrandingContext.Provider>
