@@ -25,13 +25,8 @@ import { useState, useEffect } from 'react';
 
 export default function Sidebar() {
   const pathname = usePathname();
-<<<<<<< HEAD
   const { companies, selectedCompany, setSelectedCompany, isLoading } = useCompany();
-  const { branding, updateBranding } = useBranding();
-=======
-  const { companies, selectedCompany, setSelectedCompany, isLoading, isAdminPanel } = useCompany();
   const { branding, displayLogoUrl, updateBranding } = useBranding();
->>>>>>> d4da02b (feat(branding): recortar automáticamente márgenes vacíos al mostrar el logo y ampliar cabecera)
   const isDarkSidebar = branding.themeMode === 'night' || branding.themeMode === 'bam';
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
   const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
