@@ -1,22 +1,27 @@
 import { NextResponse } from 'next/server';
 import { readSetting, writeSetting } from '@/lib/cache';
+import { getSharedSettingPrefix } from '@/lib/bcClient';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
+    const prefix = await getSharedSettingPrefix();
+    const scopedKey = await readSetting<string>(`${prefix}ocr:gemini_api_key`, '');
+    const legacyKey = scopedKey ? '' : await readSetting<string>('ocr:gemini_api_key', '');
     const key =
       process.env.GEMINI_API_KEY ||
       process.env.GOOGLE_API_KEY ||
-      (await readSetting<string>('ocr:gemini_api_key', ''));
+      scopedKey ||
+      legacyKey;
 
     const hasKey = Boolean(key && key.trim().length > 10);
     const keyMasked = hasKey
       ? `${key.slice(0, 6)}...${key.slice(-4)}`
       : '';
 
-    return NextResponse.json({ hasKey, keyMasked, apiKey: key || '' });
+    return NextResponse.json({ hasKey, keyMasked, apiKey: key || '' }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -49,7 +54,8 @@ export async function POST(req: Request) {
       }
     }
 
-    await writeSetting('ocr:gemini_api_key', cleanKey);
+    const prefix = await getSharedSettingPrefix();
+    await writeSetting(`${prefix}ocr:gemini_api_key`, cleanKey);
 
     return NextResponse.json({
       ok: true,

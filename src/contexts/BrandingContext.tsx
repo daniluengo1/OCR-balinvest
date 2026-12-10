@@ -92,13 +92,28 @@ export function BrandingProvider({ children }: { children: React.ReactNode }) {
       setClientName(data.clientName || null);
 
       // Si el servidor no tiene nada guardado todavía y el navegador sí tiene una marca local personalizada,
-      // no la sobrescribimos con valores por defecto.
+      // la promovemos automáticamente al almacén compartido del servidor para que el resto de usuarios la vean.
       if (data.hasStored === false) {
         try {
           const cached = localStorage.getItem(STORAGE_KEY);
           if (cached) {
             const parsed = JSON.parse(cached) as Partial<BrandingSettings>;
             if (parsed.logoDataUrl || (parsed.themeMode && parsed.themeMode !== 'day') || (parsed.topBarColor && parsed.topBarColor !== DEFAULT_BRANDING.topBarColor)) {
+              const promoted: BrandingSettings = {
+                logoDataUrl: typeof parsed.logoDataUrl === 'string' ? parsed.logoDataUrl : null,
+                logoInvertDark: Boolean(parsed.logoInvertDark),
+                logoSize: parsed.logoSize === 'md' || parsed.logoSize === 'xl' ? parsed.logoSize : 'lg',
+                topBarColor:
+                  typeof parsed.topBarColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.topBarColor)
+                    ? parsed.topBarColor
+                    : DEFAULT_BRANDING.topBarColor,
+                themeMode: parsed.themeMode === 'night' || parsed.themeMode === 'bam' ? parsed.themeMode : 'day',
+              };
+              void fetch('/api/settings/branding', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(promoted),
+              }).catch(() => {});
               return;
             }
           }

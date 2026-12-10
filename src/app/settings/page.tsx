@@ -42,6 +42,7 @@ export default function SettingsPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [savingOnly, setSavingOnly] = useState<boolean>(false);
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [persistenceInfo, setPersistenceInfo] = useState<{ shared: boolean; backend: string; portalId: string; lastError?: string } | null>(null);
 
   // Política de fecha de registro (Posting Date)
   const [postingPolicy, setPostingPolicy] = useState<'auto' | 'today' | 'document'>('auto');
@@ -75,12 +76,12 @@ export default function SettingsPage() {
     } catch {}
 
     // 2. Sincronizar con el servidor
-    fetch('/api/settings/modules')
+    fetch('/api/settings/modules', { cache: 'no-store' })
       .then(res => res.json())
       .then(data => {
         if (data.ok && typeof data.enableOrdenesPago === 'boolean') {
           const localStored = localStorage.getItem('enable_ordenes_pago');
-          if (data.enableOrdenesPago || localStored === null) {
+          if (data.hasStored || data.enableOrdenesPago || localStored === null) {
             setEnableOrdenesPago(data.enableOrdenesPago);
             try {
               localStorage.setItem('enable_ordenes_pago', String(data.enableOrdenesPago));
@@ -90,7 +91,7 @@ export default function SettingsPage() {
         if (data.ok && typeof data.enableExtractos === 'boolean') setEnableExtractos(data.enableExtractos);
         if (data.ok && typeof data.enableComptesAnuals === 'boolean') {
           const localStoredComptes = localStorage.getItem('enable_comptes_anuals');
-          if (data.enableComptesAnuals || localStoredComptes === null) {
+          if (data.hasStored || data.enableComptesAnuals || localStoredComptes === null) {
             setEnableComptesAnuals(data.enableComptesAnuals);
             try {
               localStorage.setItem('enable_comptes_anuals', String(data.enableComptesAnuals));
@@ -430,9 +431,12 @@ export default function SettingsPage() {
     }
 
     // 2. Cargar configuración efectiva del servidor
-    fetch('/api/bc-config')
+    fetch('/api/bc-config', { cache: 'no-store' })
       .then((res) => res.json())
       .then(async (data) => {
+        if (data.persistence) {
+          setPersistenceInfo(data.persistence);
+        }
         if (data.config) {
           if (data.config.tenantId) setTenantId(data.config.tenantId);
           if (data.config.clientId) setClientId(data.config.clientId);
@@ -445,6 +449,24 @@ export default function SettingsPage() {
           setMessage(`Conectado. Se han detectado ${data.companies.length} empresa(s) en Business Central.`);
           if (typeof window !== 'undefined') {
             try { localStorage.setItem('bc_companies_cache', JSON.stringify(data.companies)); } catch {}
+          }
+          // Si aún no estaba persistido en la BD compartida de la plataforma y este navegador tiene el secreto, subirlo ahora
+          if (data.sharedSaved === false && data.persistence?.shared === true && localSecret) {
+            try {
+              const syncRes = await fetch('/api/bc-config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  tenantId: data.config?.tenantId || localTenant || tenantId,
+                  clientId: data.config?.clientId || localClient || clientId,
+                  clientSecret: localSecret,
+                  environment: data.config?.environment || localEnv || environment,
+                  saveOnly: true,
+                }),
+              });
+              const syncData = await syncRes.json();
+              if (syncData?.persistence) setPersistenceInfo(syncData.persistence);
+            } catch {}
           }
           await refreshCompanies();
         } else if (data.errorMessage) {
@@ -464,6 +486,7 @@ export default function SettingsPage() {
               }),
             });
             const reData = await re.json();
+            if (reData?.persistence) setPersistenceInfo(reData.persistence);
             if (reData.companies && reData.companies.length > 0) {
               setCompanies(reData.companies);
               setStatus('success');
@@ -510,9 +533,14 @@ export default function SettingsPage() {
         }),
       });
       const data = await res.json();
+      if (data.persistence) setPersistenceInfo(data.persistence);
       if (data.ok || data.saved) {
         setSecretSet(true);
-        setSavedNotice('✅ Credenciales guardadas para siempre en la aplicación y navegador.');
+        setSavedNotice(
+          data.sharedSaved
+            ? '✅ Credenciales guardadas en la plataforma para todos los usuarios.'
+            : '✅ Credenciales guardadas en la aplicación y navegador.'
+        );
         setTimeout(() => setSavedNotice(null), 5000);
       }
     } catch (e: any) {
@@ -542,6 +570,7 @@ export default function SettingsPage() {
       });
 
       const data = await res.json();
+      if (data.persistence) setPersistenceInfo(data.persistence);
       if (data.ok) {
         setStatus('success');
         setMessage(data.message || 'Conexión completada con éxito.');
@@ -551,7 +580,11 @@ export default function SettingsPage() {
           saveToLocalStorage(tenantId, clientId, clientSecret, data.detectedEnvironment);
         }
         setSecretSet(true);
-        setSavedNotice('✅ Credenciales guardadas y verificadas con éxito.');
+        setSavedNotice(
+          data.sharedSaved
+            ? '✅ Credenciales verificadas y guardadas en la plataforma para todos los usuarios.'
+            : '✅ Credenciales guardadas y verificadas con éxito.'
+        );
         setTimeout(() => setSavedNotice(null), 5000);
         await refreshCompanies();
       } else {
@@ -599,11 +632,30 @@ export default function SettingsPage() {
   return (
     <div className="p-8 max-w-5xl mx-auto space-y-8">
       {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Setup</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Gestiona las credenciales de conexión API (OAuth 2.0) entre la plataforma y tu entorno de Microsoft Dynamics 365 Business Central, así como la apariencia de la aplicación.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-gray-900">Setup</h1>
+          <p className="text-sm text-gray-500 mt-1">
+            Gestiona las credenciales de conexión API (OAuth 2.0) entre la plataforma y tu entorno de Microsoft Dynamics 365 Business Central, así como la apariencia de la aplicación.
+          </p>
+        </div>
+        {persistenceInfo && (
+          <div
+            className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-lg border text-xs font-medium shrink-0 ${
+              persistenceInfo.shared
+                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                : 'bg-amber-50 border-amber-200 text-amber-800'
+            }`}
+            title={persistenceInfo.lastError || `Portal: ${persistenceInfo.portalId} (${persistenceInfo.backend})`}
+          >
+            <ShieldCheck size={14} className="shrink-0" />
+            <span>
+              {persistenceInfo.shared
+                ? 'Configuración compartida en la nube activa para todos los usuarios'
+                : 'Almacenamiento local (solo este equipo)'}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Personalización de apariencia: Logo, color superior y Modo Día / Noche */}

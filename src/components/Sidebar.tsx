@@ -60,12 +60,12 @@ export default function Sidebar() {
       if (storedExtractos !== null) setEnableExtractos(storedExtractos !== 'false');
     } catch {}
 
-    fetch('/api/settings/modules')
+    fetch('/api/settings/modules', { cache: 'no-store' })
       .then((res) => res.json())
       .then((data) => {
         if (data.ok && typeof data.enableOrdenesPago === 'boolean') {
           const localStored = localStorage.getItem('enable_ordenes_pago');
-          if (data.enableOrdenesPago || localStored === null) {
+          if (data.hasStored || data.enableOrdenesPago || localStored === null) {
             setEnableOrdenesPago(data.enableOrdenesPago);
             try {
               localStorage.setItem('enable_ordenes_pago', String(data.enableOrdenesPago));
@@ -80,7 +80,7 @@ export default function Sidebar() {
         }
         if (data.ok && typeof data.enableComptesAnuals === 'boolean') {
           const localStoredComptes = localStorage.getItem('enable_comptes_anuals');
-          if (data.enableComptesAnuals || localStoredComptes === null) {
+          if (data.hasStored || data.enableComptesAnuals || localStoredComptes === null) {
             setEnableComptesAnuals(data.enableComptesAnuals);
             try {
               localStorage.setItem('enable_comptes_anuals', String(data.enableComptesAnuals));

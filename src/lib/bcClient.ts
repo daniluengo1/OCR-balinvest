@@ -1,5 +1,5 @@
 import prisma from '@/lib/prisma';
-import { readSetting, writeSetting } from '@/lib/cache';
+import { readSetting, writeSetting, resolvePortalId, type WriteSettingResult } from '@/lib/cache';
 
 export type BcContext = {
   token: string;
@@ -51,29 +51,10 @@ export interface SharedPortalBcConfig {
 
 /**
  * Identificador estable del portal/despliegue actual para aislar datos cuando varios
- * proyectos Vercel comparten una misma base de datos Neon (MEMORIA_DATABASE_URL).
+ * proyectos Vercel comparten una misma base de datos Neon o el almacén compartido.
  */
 export async function getPortalScopeId(): Promise<string> {
-  const fromEnv = (
-    process.env.VERCEL_PROJECT_PRODUCTION_URL ||
-    process.env.VERCEL_PROJECT_ID ||
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    ''
-  )
-    .trim()
-    .toLowerCase()
-    .replace(/^https?:\/\//, '')
-    .replace(/\/.*$/, '');
-  if (fromEnv) return fromEnv;
-
-  try {
-    const { headers } = await import('next/headers');
-    const h = await headers();
-    const host = (h.get('x-forwarded-host') || h.get('host') || '').trim().toLowerCase().replace(/\/.*$/, '');
-    if (host) return host;
-  } catch {}
-
-  return 'local';
+  return resolvePortalId();
 }
 
 export async function getSharedPortalBcConfig(): Promise<SharedPortalBcConfig | null> {
@@ -87,9 +68,9 @@ export async function getSharedPortalBcConfig(): Promise<SharedPortalBcConfig | 
   return null;
 }
 
-export async function saveSharedPortalBcConfig(cfg: SharedPortalBcConfig): Promise<void> {
+export async function saveSharedPortalBcConfig(cfg: SharedPortalBcConfig): Promise<WriteSettingResult> {
   const portalId = await getPortalScopeId();
-  await writeSetting(`bc_config:portal:${portalId}`, {
+  return writeSetting(`bc_config:portal:${portalId}`, {
     tenantId: cfg.tenantId.trim(),
     clientId: cfg.clientId.trim(),
     clientSecret: cfg.clientSecret.trim(),
@@ -97,6 +78,14 @@ export async function saveSharedPortalBcConfig(cfg: SharedPortalBcConfig): Promi
     companyId: (cfg.companyId || '').trim(),
     updatedAt: new Date().toISOString(),
   });
+}
+
+/** Devuelve el prefijo de ámbito compartido (`client:<id>:` en multi-cliente o `portal:<host>:` en portal único). */
+export async function getSharedSettingPrefix(): Promise<string> {
+  const scope = await resolveActiveScope();
+  if (scope.activeClientId) return `client:${scope.activeClientId}:`;
+  const portalId = await getPortalScopeId();
+  return `portal:${portalId}:`;
 }
 
 // Caché en memoria de tokens OAuth (~45 min) por tenantId+clientId para acelerar multi-subtenant
@@ -436,6 +425,7 @@ export async function getEffectiveBcConfig() {
       environment: userEnv || DEFAULT_ENVIRONMENT,
       companyId: activeCookieCompany || userCompany || '',
       isDedicated: true,
+      hasSharedConfig: true,
       activeClientName: activeClientName || undefined,
     };
   }
@@ -487,7 +477,8 @@ export async function getEffectiveBcConfig() {
   const environment = (portalConfig?.environment || process.env.BC_ENVIRONMENT || cookieEnv || config?.environment || fileConfig?.environment || DEFAULT_ENVIRONMENT).trim();
   const companyId = (cookieCompany || process.env.BC_COMPANY_ID || portalConfig?.companyId || config?.companyId || fileConfig?.companyId || '').trim();
 
-  return { tenantId, clientId, clientSecret, environment, companyId, isDedicated: false };
+  const hasSharedConfig = Boolean(portalConfig?.clientSecret || process.env.BC_CLIENT_SECRET);
+  return { tenantId, clientId, clientSecret, environment, companyId, isDedicated: false, hasSharedConfig };
 }
 
 type BcPool = {

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/lib/prisma';
+import { getSettingsStorageInfo } from '@/lib/cache';
 import {
   getAccessToken,
   getBcCompanies,
@@ -17,34 +18,74 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    const config = await getEffectiveBcConfig();
+    const config: any = await getEffectiveBcConfig();
 
     let companies: any[] = [];
     let connectionStatus = 'pending';
     let errorMessage = '';
+    let sharedSaved = Boolean(config.hasSharedConfig);
 
     if (config.tenantId && config.clientId && config.clientSecret) {
       try {
         companies = await getBcCompanies();
         connectionStatus = 'connected';
+
+        // Migración automática: si un usuario ya estaba conectado por cookies/navegador pero la
+        // configuración todavía no estaba en el almacén compartido de la plataforma, promoverla
+        // ahora automáticamente para que el resto de usuarios ya la reciban sin configurar nada.
+        if (!sharedSaved && companies.length > 0) {
+          try {
+            const scope = await resolveActiveScope();
+            const p = prisma as any;
+            if (scope.activeClientId && p.user) {
+              await p.user.update({
+                where: { id: scope.activeClientId },
+                data: {
+                  bcTenantId: config.tenantId,
+                  bcClientId: config.clientId,
+                  bcClientSecret: config.clientSecret,
+                  bcEnvironment: config.environment,
+                  ...(config.companyId ? { bcCompanyId: config.companyId } : {}),
+                },
+              });
+              sharedSaved = true;
+            } else {
+              const saved = await saveSharedPortalBcConfig({
+                tenantId: config.tenantId,
+                clientId: config.clientId,
+                clientSecret: config.clientSecret,
+                environment: config.environment,
+                companyId: config.companyId || companies[0]?.name || '',
+              });
+              if (saved.shared) sharedSaved = true;
+            }
+          } catch (promoteErr: any) {
+            console.warn('Aviso promoviendo config BC a almacén compartido:', promoteErr?.message);
+          }
+        }
       } catch (err: any) {
         connectionStatus = 'error';
         errorMessage = err.message;
       }
     }
 
-    return NextResponse.json({
-      config: {
-        tenantId: config.tenantId,
-        clientId: config.clientId,
-        clientSecretSet: Boolean(config.clientSecret),
-        environment: config.environment,
-        companyId: config.companyId,
+    return NextResponse.json(
+      {
+        config: {
+          tenantId: config.tenantId,
+          clientId: config.clientId,
+          clientSecretSet: Boolean(config.clientSecret),
+          environment: config.environment,
+          companyId: config.companyId,
+        },
+        connectionStatus,
+        errorMessage,
+        companies,
+        sharedSaved,
+        persistence: await getSettingsStorageInfo(),
       },
-      connectionStatus,
-      errorMessage,
-      companies,
-    });
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
@@ -75,9 +116,12 @@ export async function POST(req: Request) {
       }, { status: 400 });
     }
 
-    // Helper para guardar configuración compartida en todos los soportes (BD compartida Neon/Postgres, cliente activo y archivo local)
-    const persistConfig = async (assignedCompany?: string) => {
+    // Helper para guardar configuración compartida en todos los soportes (BD compartida Neon/Postgres, almacén remoto, cliente activo y archivo local)
+    const persistConfig = async (assignedCompany?: string, resolvedEnv?: string) => {
       const effectiveCompany = assignedCompany || companyId || (current?.companyId ?? '');
+      const envToSave = (resolvedEnv || activeEnv).trim();
+      let sharedSaved = false;
+      let sharedError: string | undefined;
 
       // 1. Guardar en el cliente activo (entorno multi-cliente) o en el portal compartido (entorno single-tenant/Vercel)
       // para que TODOS los usuarios que entren al portal queden conectados automáticamente sin volver a meter conectores.
@@ -91,21 +135,25 @@ export async function POST(req: Request) {
               bcTenantId: finalTenant,
               bcClientId: finalClient,
               bcClientSecret: finalSecret,
-              bcEnvironment: activeEnv,
+              bcEnvironment: envToSave,
               ...(effectiveCompany ? { bcCompanyId: effectiveCompany } : {}),
             },
           });
+          sharedSaved = true;
         } else {
-          await saveSharedPortalBcConfig({
+          const resWrite = await saveSharedPortalBcConfig({
             tenantId: finalTenant,
             clientId: finalClient,
             clientSecret: finalSecret,
-            environment: activeEnv,
+            environment: envToSave,
             companyId: effectiveCompany,
           });
+          sharedSaved = resWrite.shared;
+          sharedError = resWrite.error;
         }
       } catch (sharedErr: any) {
-        console.warn('Aviso guardando configuración compartida de BC:', sharedErr?.message);
+        sharedError = sharedErr?.message;
+        console.warn('Aviso guardando configuración compartida de BC:', sharedError);
       }
 
       // 2. Guardar también en tabla BusinessCentralConfig y archivo local como respaldo
@@ -116,7 +164,7 @@ export async function POST(req: Request) {
             tenantId: finalTenant,
             clientId: finalClient,
             clientSecret: finalSecret,
-            environment: activeEnv,
+            environment: envToSave,
             companyId: effectiveCompany,
           },
           create: {
@@ -124,7 +172,7 @@ export async function POST(req: Request) {
             tenantId: finalTenant,
             clientId: finalClient,
             clientSecret: finalSecret,
-            environment: activeEnv,
+            environment: envToSave,
             companyId: effectiveCompany,
           }
         });
@@ -132,12 +180,14 @@ export async function POST(req: Request) {
         console.warn('Aviso: no se pudo escribir en SQLite en entorno serverless (Vercel):', dbErr.message);
       }
 
-      await saveBcConfigLocally(finalTenant, finalClient, finalSecret, activeEnv, effectiveCompany);
+      await saveBcConfigLocally(finalTenant, finalClient, finalSecret, envToSave, effectiveCompany);
       invalidateBcCompaniesCache();
+      return { sharedSaved, sharedError };
     };
 
     // Helper para adjuntar cookies duraderas (10 años) a la respuesta
-    const attachCookies = (res: NextResponse, assignedCompany?: string) => {
+    const attachCookies = (res: NextResponse, assignedCompany?: string, resolvedEnv?: string) => {
+      const envToSave = (resolvedEnv || activeEnv).trim();
       const cookieOpts = {
         httpOnly: true,
         sameSite: 'lax' as const,
@@ -149,7 +199,7 @@ export async function POST(req: Request) {
       if (finalSecret) {
         res.cookies.set('bc_client_secret', finalSecret, cookieOpts);
       }
-      res.cookies.set('bc_environment', activeEnv, cookieOpts);
+      res.cookies.set('bc_environment', envToSave, cookieOpts);
       if (assignedCompany || companyId) {
         const comp = assignedCompany || companyId;
         res.cookies.set('bc_company_id', comp, cookieOpts);
@@ -160,11 +210,15 @@ export async function POST(req: Request) {
 
     // Si solo se solicitó guardar sin probar
     if (saveOnly) {
-      await persistConfig();
+      const persistRes = await persistConfig();
       const res = NextResponse.json({
         ok: true,
         saved: true,
-        message: 'Configuración guardada permanentemente en la aplicación y navegador.',
+        sharedSaved: persistRes.sharedSaved,
+        persistence: await getSettingsStorageInfo(),
+        message: persistRes.sharedSaved
+          ? 'Configuración guardada en la plataforma para todos los usuarios.'
+          : 'Configuración guardada localmente en este navegador.',
         config: {
           tenantId: finalTenant,
           clientId: finalClient,
@@ -286,14 +340,17 @@ export async function POST(req: Request) {
 
     const selectedCompName = companyId || (companies[0]?.name ?? '');
 
-    // 3. Guardar en base de datos y archivo JSON si no es solo test
+    // 3. Guardar en base de datos compartida y archivo JSON si no es solo test
+    let persistRes: { sharedSaved: boolean; sharedError?: string } = { sharedSaved: false };
     if (!testOnly) {
-      await persistConfig(selectedCompName);
+      persistRes = await persistConfig(selectedCompName, detectedEnv);
     }
 
     const res = NextResponse.json({
       ok: true,
       saved: true,
+      sharedSaved: persistRes.sharedSaved,
+      persistence: await getSettingsStorageInfo(),
       detectedEnvironment: detectedEnv !== environment?.trim() ? detectedEnv : undefined,
       message: detectedEnv !== environment?.trim()
         ? `Conexión verificada con éxito con Business Central (entorno detectado: "${detectedEnv}").`
@@ -309,7 +366,7 @@ export async function POST(req: Request) {
     });
 
     if (!testOnly) {
-      attachCookies(res, selectedCompName);
+      attachCookies(res, selectedCompName, detectedEnv);
     }
 
     return res;

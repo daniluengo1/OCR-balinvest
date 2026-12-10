@@ -38,8 +38,9 @@ export function CompanyProvider({ children }: { children: React.ReactNode }) {
         let data = await res.json();
         let list: CompanyItem[] = data.companies || [];
 
-        // Si el servidor no tiene empresas conectadas (ej. tras reinicio en Vercel), rehidratar desde localStorage
-        if (list.length === 0 && typeof window !== 'undefined') {
+        // Si el servidor no tiene empresas conectadas (o aún no está guardado en el almacén compartido de la plataforma),
+        // rehidratar/promover automáticamente desde localStorage para que todos los usuarios de la plataforma queden conectados.
+        if ((list.length === 0 || (data.sharedSaved === false && data.persistence?.shared === true)) && typeof window !== 'undefined') {
           try {
             const raw = localStorage.getItem('bc_app_credentials');
             if (raw) {

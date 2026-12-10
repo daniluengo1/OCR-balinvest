@@ -1,5 +1,5 @@
-import { BcContext } from './bcClient';
-import prisma from './prisma';
+import { BcContext, getSharedSettingPrefix } from './bcClient';
+import { readSetting, writeSetting } from './cache';
 
 export type PostingDatePolicy = 'auto' | 'today' | 'document';
 
@@ -22,12 +22,21 @@ export interface PostingDateResult {
   policy: PostingDatePolicy;
 }
 
-// Obtiene la política configurada en la BD (por defecto 'auto')
+// Obtiene la política configurada en la BD compartida (por defecto 'auto')
 export async function getPostingPolicy(): Promise<{ policy: PostingDatePolicy; customPostingFrom: string | null }> {
   try {
-    const record = await prisma.apiConfig.findUnique({ where: { key: 'posting_date_policy' } });
-    if (record?.config) {
-      const parsed = JSON.parse(record.config);
+    const prefix = await getSharedSettingPrefix();
+    const scoped = await readSetting<{ policy?: PostingDatePolicy; customPostingFrom?: string | null } | null>(
+      `${prefix}posting_date_policy`,
+      null
+    );
+    const parsed =
+      scoped ||
+      (await readSetting<{ policy?: PostingDatePolicy; customPostingFrom?: string | null } | null>(
+        'posting_date_policy',
+        null
+      ));
+    if (parsed) {
       return {
         policy: (parsed.policy as PostingDatePolicy) || 'auto',
         customPostingFrom: parsed.customPostingFrom || null,
@@ -39,13 +48,12 @@ export async function getPostingPolicy(): Promise<{ policy: PostingDatePolicy; c
   return { policy: 'auto', customPostingFrom: null };
 }
 
-// Guarda la política configurada
+// Guarda la política configurada en la BD compartida del portal/empresa
 export async function savePostingPolicy(policy: PostingDatePolicy, customPostingFrom?: string | null): Promise<void> {
-  const config = JSON.stringify({ policy, customPostingFrom: customPostingFrom || null });
-  await prisma.apiConfig.upsert({
-    where: { key: 'posting_date_policy' },
-    update: { config },
-    create: { key: 'posting_date_policy', url: '', config },
+  const prefix = await getSharedSettingPrefix();
+  await writeSetting(`${prefix}posting_date_policy`, {
+    policy,
+    customPostingFrom: customPostingFrom || null,
   });
 }
 

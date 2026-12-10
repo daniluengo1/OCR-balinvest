@@ -1,5 +1,5 @@
 import { getDocumentProxy, extractText } from 'unpdf';
-import { bcFetchAll, BcContext, odataUrl } from '@/lib/bcClient';
+import { bcFetchAll, BcContext, odataUrl, getSharedSettingPrefix } from '@/lib/bcClient';
 import { attachFile, bcRequest } from '@/lib/bcWrite';
 import { cached, readSetting, writeSetting, HOUR } from '@/lib/cache';
 import { determinePostingDate } from '@/lib/bcPostingPeriod';
@@ -363,7 +363,13 @@ export async function ocrPdfBuffer(
 ): Promise<string> {
   // 1. Probar Gemini Vision API si existe API key configurada (enviada desde cliente, env o BD)
   try {
-    const geminiKey = customGeminiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (await readSetting<string>('ocr:gemini_api_key', ''));
+    const geminiPrefix = await getSharedSettingPrefix().catch(() => '');
+    const geminiKey =
+      customGeminiKey ||
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      (geminiPrefix ? await readSetting<string>(`${geminiPrefix}ocr:gemini_api_key`, '') : '') ||
+      (await readSetting<string>('ocr:gemini_api_key', ''));
     if (geminiKey && geminiKey.trim().length > 10) {
       const gText = await callGeminiVisionOcr(data, geminiKey.trim());
       if (gText && gText.trim().length >= 40) {
@@ -4615,7 +4621,13 @@ export async function splitMultiDocumentPdf(
     // Si las páginas están escaneadas y no tienen texto nativo:
     if (text.join('').replace(/\s/g, '').length < 40) {
       // 1. Probar Gemini si hay clave configurada (procesa todas las páginas en 1,5s)
-      const geminiKey = customGeminiKey || process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || (await readSetting<string>('ocr:gemini_api_key', ''));
+      const geminiPrefix = await getSharedSettingPrefix().catch(() => '');
+    const geminiKey =
+      customGeminiKey ||
+      process.env.GEMINI_API_KEY ||
+      process.env.GOOGLE_API_KEY ||
+      (geminiPrefix ? await readSetting<string>(`${geminiPrefix}ocr:gemini_api_key`, '') : '') ||
+      (await readSetting<string>('ocr:gemini_api_key', ''));
       if (geminiKey && geminiKey.trim().length > 10) {
         try {
           const gText = await callGeminiVisionOcr(data, geminiKey.trim());

@@ -88,12 +88,18 @@ export async function GET(req: NextRequest) {
     let fromDb: boolean | null = null;
     let fromDbComptes: boolean | null = null;
     let fromDbExtractos: boolean | null = null;
+    let hasScopedOrd = false;
+    let hasScopedComp = false;
+    let hasScopedExt = false;
     try {
       const [sOrd, sComp, sExt] = await Promise.all([
         readSetting<boolean | null>(`${prefix}enable_ordenes_pago`, null),
         readSetting<boolean | null>(`${prefix}enable_comptes_anuals`, null),
         readSetting<boolean | null>(`${prefix}enable_extractos_bancarios`, null),
       ]);
+      hasScopedOrd = sOrd !== null;
+      hasScopedComp = sComp !== null;
+      hasScopedExt = sExt !== null;
       fromDb = sOrd !== null ? sOrd : await readSetting<boolean | null>('enable_ordenes_pago', null);
       fromDbComptes = sComp !== null ? sComp : await readSetting<boolean | null>('enable_comptes_anuals', null);
       fromDbExtractos = sExt !== null ? sExt : await readSetting<boolean | null>('enable_extractos_bancarios', null);
@@ -120,16 +126,43 @@ export async function GET(req: NextRequest) {
 
     // Extractos bancarios: activado por defecto (ya estaba en el menú antes de ser opcional)
     const cookieExtractos = req.cookies.get('enable_extractos_bancarios')?.value;
+    const fromCookieExtractos = cookieExtractos === 'true' ? true : cookieExtractos === 'false' ? false : null;
     let enableExtractos = true;
     if (fromDbExtractos !== null) enableExtractos = fromDbExtractos;
-    else if (cookieExtractos === 'true' || cookieExtractos === 'false') enableExtractos = cookieExtractos === 'true';
+    else if (fromCookieExtractos !== null) enableExtractos = fromCookieExtractos;
 
-    const res = NextResponse.json({
-      ok: true,
-      enableOrdenesPago,
-      enableComptesAnuals,
-      enableExtractos,
-    });
+    // Auto-promoción: si el portal aún no tenía guardado el módulo en el almacén compartido pero
+    // el usuario ya lo tenía configurado en cookie, promoverlo para el resto de usuarios.
+    try {
+      if (!hasScopedOrd && fromCookie !== null) {
+        await writeSetting(`${prefix}enable_ordenes_pago`, fromCookie);
+      }
+      if (!hasScopedComp && fromCookieComptes !== null) {
+        await writeSetting(`${prefix}enable_comptes_anuals`, fromCookieComptes);
+      }
+      if (!hasScopedExt && fromCookieExtractos !== null) {
+        await writeSetting(`${prefix}enable_extractos_bancarios`, fromCookieExtractos);
+      }
+    } catch {}
+
+    const hasStored =
+      hasScopedOrd ||
+      hasScopedComp ||
+      hasScopedExt ||
+      fromDb !== null ||
+      fromDbComptes !== null ||
+      fromDbExtractos !== null;
+
+    const res = NextResponse.json(
+      {
+        ok: true,
+        hasStored,
+        enableOrdenesPago,
+        enableComptesAnuals,
+        enableExtractos,
+      },
+      { headers: { 'Cache-Control': 'no-store' } }
+    );
 
     if (enableOrdenesPago) {
       res.cookies.set('enable_ordenes_pago', 'true', {

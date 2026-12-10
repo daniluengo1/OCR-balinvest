@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import prisma from '@/lib/prisma';
 import { getBcContext } from '@/lib/bcClient';
 import {
   getCompanyFiscalSetup,
   saveCompanyFiscalSetup,
   saveAllCompaniesFiscalSetup,
   getDefaultCountry,
+  listAllCompanyFiscalSetups,
+  getStoredCompanyFiscalSetup,
   FiscalRegime,
-  CompanyFiscalSetup,
 } from '@/lib/companySetup';
 
 export const dynamic = 'force-dynamic';
@@ -17,24 +17,13 @@ export async function GET(req: NextRequest) {
     const url = new URL(req.url);
     const getAll = url.searchParams.get('all') === 'true';
 
-    // 1. Carga masiva eficiente (1 sola consulta SQL a la base de datos)
+    // 1. Carga masiva eficiente desde el almacén compartido del portal/cliente
     if (getAll) {
-      const defaultCountry = await getDefaultCountry();
-      const rows = await prisma.apiConfig.findMany({
-        where: { key: { startsWith: 'setting:company-fiscal:' } },
-      });
-      const setups: Record<string, CompanyFiscalSetup> = {};
-      for (const r of rows) {
-        try {
-          const compName = r.key.replace('setting:company-fiscal:', '');
-          if (compName === 'default_country') continue;
-          if (r.config) {
-            const parsed = JSON.parse(r.config);
-            setups[compName] = parsed;
-          }
-        } catch {}
-      }
-      return NextResponse.json({ ok: true, setups, defaultCountry });
+      const [defaultCountry, setups] = await Promise.all([
+        getDefaultCountry(),
+        listAllCompanyFiscalSetups(),
+      ]);
+      return NextResponse.json({ ok: true, setups, defaultCountry }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     const company = url.searchParams.get('company') || req.cookies.get('empresa_activa')?.value || undefined;
@@ -42,20 +31,15 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ ok: false, error: 'Empresa no especificada' }, { status: 400 });
     }
 
-    // 2. Comprobar primero en base de datos para responder en <5ms sin llamar a BC
-    const dbRow = await prisma.apiConfig.findUnique({
-      where: { key: `setting:company-fiscal:${company}` },
-    });
-    if (dbRow?.config) {
-      try {
-        const setup = JSON.parse(dbRow.config);
-        return NextResponse.json({ ok: true, setup });
-      } catch {}
+    // 2. Comprobar primero en el almacén compartido para responder sin llamar a BC
+    const stored = await getStoredCompanyFiscalSetup(company);
+    if (stored) {
+      return NextResponse.json({ ok: true, setup: stored }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     const ctx = await getBcContext(company);
     const setup = await getCompanyFiscalSetup(ctx);
-    return NextResponse.json({ ok: true, setup });
+    return NextResponse.json({ ok: true, setup }, { headers: { 'Cache-Control': 'no-store' } });
   } catch (error: any) {
     return NextResponse.json({ ok: false, error: error.message }, { status: 500 });
   }

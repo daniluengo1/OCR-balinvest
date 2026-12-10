@@ -1,5 +1,5 @@
-import { readSetting, writeSetting } from '@/lib/cache';
-import { BcContext, bcFetchAll, odataUrl } from '@/lib/bcClient';
+import { readSetting, writeSetting, listSettingsByPrefix } from '@/lib/cache';
+import { BcContext, bcFetchAll, odataUrl, getSharedSettingPrefix } from '@/lib/bcClient';
 
 export type FiscalRegime = 'ES' | 'AD';
 
@@ -44,8 +44,11 @@ export async function getCompanyFiscalSetup(ctx: BcContext): Promise<CompanyFisc
   const companyName = ctx.companyName || '';
   const key = `company-fiscal:${companyName}`;
 
-  // 1. Revisar si hay configuración manual guardada
-  const saved = await readSetting<CompanyFiscalSetup | null>(key, null);
+  // 1. Revisar si hay configuración manual guardada (aislada por empresa/portal, con fallback legacy)
+  const prefix = await getSharedSettingPrefix();
+  const saved =
+    (await readSetting<CompanyFiscalSetup | null>(`${prefix}${key}`, null)) ||
+    (await readSetting<CompanyFiscalSetup | null>(key, null));
   if (saved && saved.country) {
     return {
       ...saved,
@@ -154,20 +157,44 @@ export async function saveCompanyFiscalSetup(
     isManual: true,
   };
 
-  const key = `company-fiscal:${companyName}`;
+  const prefix = await getSharedSettingPrefix();
+  const key = `${prefix}company-fiscal:${companyName}`;
   await writeSetting(key, setup);
   return setup;
 }
 
 /**
- * Guarda el régimen por defecto global para todas las empresas actuales y futuras.
+ * Guarda el régimen por defecto global para todas las empresas actuales y futuras del portal/cliente.
  */
 export async function saveDefaultCountry(country: FiscalRegime): Promise<void> {
-  await writeSetting('company-fiscal:default_country', country);
+  const prefix = await getSharedSettingPrefix();
+  await writeSetting(`${prefix}company-fiscal:default_country`, country);
 }
 
 export async function getDefaultCountry(): Promise<FiscalRegime | null> {
+  const prefix = await getSharedSettingPrefix();
+  const scoped = await readSetting<FiscalRegime | null>(`${prefix}company-fiscal:default_country`, null);
+  if (scoped) return scoped;
   return await readSetting<FiscalRegime | null>('company-fiscal:default_country', null);
+}
+
+/** Lista todas las configuraciones fiscales guardadas del portal/cliente actual. */
+export async function listAllCompanyFiscalSetups(): Promise<Record<string, CompanyFiscalSetup>> {
+  const prefix = await getSharedSettingPrefix();
+  const scoped = await listSettingsByPrefix<CompanyFiscalSetup>(`${prefix}company-fiscal:`);
+  const legacy = Object.keys(scoped).length === 0 ? await listSettingsByPrefix<CompanyFiscalSetup>('company-fiscal:') : {};
+  const merged = { ...legacy, ...scoped };
+  delete (merged as Record<string, unknown>)['default_country'];
+  return merged;
+}
+
+/** Lee la configuración fiscal guardada (sin llamar a BC) para una empresa concreta. */
+export async function getStoredCompanyFiscalSetup(companyName: string): Promise<CompanyFiscalSetup | null> {
+  const prefix = await getSharedSettingPrefix();
+  return (
+    (await readSetting<CompanyFiscalSetup | null>(`${prefix}company-fiscal:${companyName}`, null)) ||
+    (await readSetting<CompanyFiscalSetup | null>(`company-fiscal:${companyName}`, null))
+  );
 }
 
 /**
@@ -178,6 +205,7 @@ export async function saveAllCompaniesFiscalSetup(
   country: FiscalRegime
 ): Promise<Record<string, CompanyFiscalSetup>> {
   await saveDefaultCountry(country);
+  const prefix = await getSharedSettingPrefix();
   const isAndorra = country === 'AD';
   const result: Record<string, CompanyFiscalSetup> = {};
 
@@ -194,7 +222,7 @@ export async function saveAllCompaniesFiscalSetup(
       isManual: true,
     };
     result[comp] = setup;
-    await writeSetting(`company-fiscal:${comp}`, setup);
+    await writeSetting(`${prefix}company-fiscal:${comp}`, setup);
   }
 
   return result;
