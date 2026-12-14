@@ -81,21 +81,7 @@ async function getAll<T>(token: string, url: string): Promise<T[]> {
 }
 
 export async function fetchFromBc(ctx: BcContext, year: number): Promise<LedgerData> {
-  const rootBase = `https://api.businesscentral.dynamics.com/v2.0/${ctx.tenantId}/${ctx.environment}`;
-  const apiBase = `${rootBase}/api/v2.0`;
-  const odataBase = `${rootBase}/ODataV4`;
-
-  const companies = await getAll<{ id: string; name: string; displayName: string }>(
-    ctx.token,
-    `${apiBase}/companies?$select=id,name,displayName`,
-  );
-  const co = companies.find((c) => c.id === ctx.companyId) ?? {
-    id: ctx.companyId,
-    name: ctx.companyName,
-    displayName: ctx.companyName,
-  };
-  const company = `Company('${encodeURIComponent(co.name.replace(/'/g, "''"))}')`;
-  const api = `${apiBase}/companies(${ctx.companyId})`;
+  const { co, company, api, odataBase } = await findCompany(ctx);
 
   const [gl, accounts, info] = await Promise.all([
     getAll<{
@@ -112,10 +98,53 @@ export async function fetchFromBc(ctx: BcContext, year: number): Promise<LedgerD
       ctx.token,
       `${api}/accounts?$select=number,displayName`,
     ),
-    getAll<Record<string, string>>(ctx.token, `${api}/companyInformation`),
+    readCompanyInfo(ctx, co, company, api, odataBase),
   ]);
 
-  const ci = info[0] ?? {};
+  return {
+    entries: gl.map((e) => ({
+      acc: e.G_L_Account_No,
+      date: e.Posting_Date,
+      doc: e.Document_No,
+      src: e.Source_Code ?? "",
+      amt: e.Amount,
+    })),
+    accounts: accounts.map((a) => ({ no: a.number, name: a.displayName })),
+    info,
+    fetchedAt: new Date().toISOString(),
+  };
+}
+
+type BcCompany = { id: string; name: string; displayName: string };
+
+async function findCompany(ctx: BcContext) {
+  const rootBase = `https://api.businesscentral.dynamics.com/v2.0/${ctx.tenantId}/${ctx.environment}`;
+  const apiBase = `${rootBase}/api/v2.0`;
+  const odataBase = `${rootBase}/ODataV4`;
+
+  const companies = await getAll<BcCompany>(
+    ctx.token,
+    `${apiBase}/companies?$select=id,name,displayName`,
+  );
+  const co: BcCompany = companies.find((c) => c.id === ctx.companyId) ?? {
+    id: ctx.companyId,
+    name: ctx.companyName,
+    displayName: ctx.companyName,
+  };
+  const company = `Company('${encodeURIComponent(co.name.replace(/'/g, "''"))}')`;
+  const api = `${apiBase}/companies(${ctx.companyId})`;
+  return { co, company, api, odataBase };
+}
+
+/** Datos de la empresa (Información de la empresa). Se leen siempre de BC, aunque los movimientos salgan de la caché. */
+async function readCompanyInfo(
+  ctx: BcContext,
+  co: BcCompany,
+  company: string,
+  api: string,
+  odataBase: string,
+): Promise<CompanyInfo> {
+  const ci = (await getAll<Record<string, string>>(ctx.token, `${api}/companyInformation`))[0] ?? {};
   // Página completa Company Information (más campos). Hoy da 403 por el permiso de la tabla
   // 7218698 de la extensión de nóminas; si se habilita, se aprovechan sus datos.
   let fullError = "";
@@ -130,31 +159,31 @@ export async function fetchFromBc(ctx: BcContext, year: number): Promise<LedgerD
     });
 
   return {
-    entries: gl.map((e) => ({
-      acc: e.G_L_Account_No,
-      date: e.Posting_Date,
-      doc: e.Document_No,
-      src: e.Source_Code ?? "",
-      amt: e.Amount,
-    })),
-    accounts: accounts.map((a) => ({ no: a.number, name: a.displayName })),
-    info: {
-      name: ci.displayName || co.displayName || co.name,
-      nrt: ci.taxRegistrationNumber || full.VAT_Registration_No || "",
-      email: ci.email || full.E_Mail || "",
-      phone: ci.phoneNumber || full.Phone_No || "",
-      address: ci.addressLine1 || full.Address || "",
-      address2: ci.addressLine2 || full.Address_2 || "",
-      city: ci.city || full.City || "",
-      postalCode: ci.postalCode || full.Post_Code || "",
-      state: ci.state || full.County || "",
-      registrationNo: full.Registration_No || "",
-      activity: [full.Industrial_Classification, full.CNAE_Description].filter(Boolean).join(" - "),
-      contactPerson: full.Contact_Person || "",
-      fullError: fullError || undefined,
-    },
-    fetchedAt: new Date().toISOString(),
+    name: ci.displayName || co.displayName || co.name,
+    nrt: ci.taxRegistrationNumber || full.VAT_Registration_No || "",
+    email: ci.email || full.E_Mail || "",
+    phone: ci.phoneNumber || full.Phone_No || "",
+    address: ci.addressLine1 || full.Address || "",
+    address2: ci.addressLine2 || full.Address_2 || "",
+    city: ci.city || full.City || "",
+    postalCode: ci.postalCode || full.Post_Code || "",
+    state: ci.state || full.County || "",
+    registrationNo: full.Registration_No || "",
+    activity: [full.Industrial_Classification, full.CNAE_Description].filter(Boolean).join(" - "),
+    contactPerson: full.Contact_Person || "",
+    fullError: fullError || undefined,
   };
+}
+
+/** Sustituye los datos de la empresa de la copia guardada por los actuales de BC; si BC falla, se queda la copia. */
+async function withFreshInfo(ctx: BcContext, data: LedgerData): Promise<LedgerData> {
+  try {
+    const { co, company, api, odataBase } = await findCompany(ctx);
+    return { ...data, info: await readCompanyInfo(ctx, co, company, api, odataBase) };
+  } catch (e) {
+    console.warn("[ledger-cache] datos de la empresa de la copia guardada:", e instanceof Error ? e.message : e);
+    return data;
+  }
 }
 
 /* --------------------------- caché en Postgres --------------------------- */
@@ -198,7 +227,8 @@ function unpack(s: string): LedgerData {
 
 /**
  * Devuelve la contabilidad de la empresa hasta el 31/12 del ejercicio.
- * Usa la copia guardada salvo que `refresh` sea true o no exista.
+ * Usa la copia guardada salvo que `refresh` sea true o no exista; los datos de la empresa
+ * se leen siempre de BC (pocas llamadas y cambian sin que nadie pulse «Actualitzar»).
  */
 export async function getLedger(
   ctx: BcContext,
@@ -213,7 +243,7 @@ export async function getLedger(
     await db.ready;
     if (!refresh) {
       const rows = (await db.sql`select data from ledger_cache where company_key = ${companyKey} and fiscal_year = ${year}`) as { data: string }[];
-      if (rows[0]) return unpack(rows[0].data);
+      if (rows[0]) return withFreshInfo(ctx, unpack(rows[0].data));
     }
     const fresh = await fetchFromBc(ctx, year);
     await db.sql`
@@ -232,12 +262,12 @@ export async function getLedger(
         where: { companyKey_fiscalYear: { companyKey, fiscalYear: year } },
         select: { data: true },
       });
-      if (row?.data) return unpack(row.data);
+      if (row?.data) return withFreshInfo(ctx, unpack(row.data));
     } catch (err) {
       console.warn("[ledger-cache] read fallback:", (err as Error).message);
     }
     const mem = memCacheFallback.get(mKey);
-    if (mem) return unpack(mem);
+    if (mem) return withFreshInfo(ctx, unpack(mem));
   }
 
   const data = await fetchFromBc(ctx, year);
