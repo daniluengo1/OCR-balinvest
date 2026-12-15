@@ -95,9 +95,10 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
   const { text } = await extractText(await getDocumentProxy(data.slice()), { mergePages: true });
   const raw = String(text);
 
-  // Detectar si es formato Banco Santander (Santander Factoring y Confirming)
-  const isSantander = /SANTANDER|Factoring\s+y\s+Confirming|gruposantander|bancosantander|\bSFC\b/i.test(raw);
-  const defaultBank = isSantander ? 'SANTANDER' : 'CAIXABANK';
+  // Detectar entidad emisora del Confirming (BBVA, Banco Santander o CaixaBank)
+  const isBbva = /BANCO\s+BILBAO\s+VIZCAYA\s+ARGENTARIA|\bBBVA\b|bbva\.es|bbva\.info|ANTICIPOSBBVA|FICF_CONT/i.test(raw);
+  const isSantander = !isBbva && /SANTANDER|Factoring\s+y\s+Confirming|gruposantander|bancosantander|\bSFC\b/i.test(raw);
+  const defaultBank = isBbva ? 'BBVA' : isSantander ? 'SANTANDER' : 'CAIXABANK';
 
   let customerName = 'Bon Preu, S.A.';
   let customerCode = '1478';
@@ -107,6 +108,25 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
     customerName = 'Bon Preu, S.A.';
     customerCode = '1478';
     customerVat = 'A-08665838';
+  } else if (isBbva) {
+    // Formato BBVA Confirming (Anexo I / Carta / Contrato):
+    // - "DETALLE DE LOS CRÉDITOS A CARGO DE: ID LOGISTICS IBERIA S.A. QUE SE CEDEN A ..."
+    // - "frente a ID LOGISTICS IBERIA S.A. en adelante CLIENTE"
+    // - "CLIENTE: ID LOGISTICS IBERIA S.A."
+    const bbvaClienteMatch =
+      raw.match(/DETALLE\s+DE\s+LOS\s+CR[ÉE]DITOS\s+A\s+CARGO\s+DE\s*:\s*([^\r\n]+?)(?=\s+QUE\s+SE\s+CEDEN\s+A\b)/i) ||
+      raw.match(/frente\s+a\s+([^\r\n]+?)(?=\s*,?\s*en\s+adelante\s+CLIENTE\b)/i) ||
+      raw.match(/\bCLIENTE\s*:\s*([^\r\n]+?)(?=\s+(?:Estimados|Madrid|Barcelona|Valencia|Proveedor\s*:|REFERENCIA\s*:|Bienvenidos)|\r|\n|$)/i);
+    if (bbvaClienteMatch) {
+      customerName = bbvaClienteMatch[1]
+        .trim()
+        .replace(/\.{2,}$/, '.')
+        .replace(/[\s,]+$/, '');
+    } else {
+      customerName = '';
+    }
+    customerCode = '';
+    customerVat = '';
   } else {
     // Formato Santander: "Cliente:\nCEPL BARCELONA S.L.U.."
     const clienteMatch = raw.match(/Cliente\s*:\s*([^\r\n]+?)(?=\s*Proveedor\s*:|\r|\n|$)/i);
@@ -120,12 +140,21 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
     }
   }
 
-  // Cuenta bancaria de abono / confirming (ej. ES4121000872530200502694)
-  const ibanMatch = raw.match(/\b(ES\d{22})\b/i);
-  const bankAccount = ibanMatch ? ibanMatch[1] : undefined;
+  // Cuenta bancaria de abono / confirming (IBAN ES... o C.C.C. de BBVA)
+  const ibanMatch = raw.match(/\b(ES\d{2}(?:\s*\d{4}){5})\b/i);
+  const cccMatch = !ibanMatch
+    ? raw.match(/Banco\s*:\s*(\d{4})\s+Oficina\s*:\s*(\d{4})\s+D\.?C\.?\s*:\s*(\d{2})\s+Cuenta\s*:\s*(\d{10})/i)
+    : null;
+  const bankAccount = ibanMatch
+    ? ibanMatch[1].replace(/\s+/g, '')
+    : cccMatch
+      ? `${cccMatch[1]}-${cccMatch[2]}-${cccMatch[3]}-${cccMatch[4]}`
+      : undefined;
 
-  // Referencia del documento o Código Proveedor (Santander)
+  // Referencia del documento, Nº Contrato (BBVA) o Código Proveedor (Santander)
   const refMatch =
+    raw.match(/N[º°o]\s*Contrato\s*:\s*([A-Za-z0-9\-/]+)/i) ||
+    raw.match(/\bREFERENCIA\s*:\s*([A-Za-z0-9\-/]+)/i) ||
     raw.match(/Ref:\s*([^\r\n\/]+(?:\/[^\r\n]+)?)/i) ||
     raw.match(/C[óo]d(?:igo)?[\s\-]*Proveedor\s*:\s*([^\r\n]+)/i);
   const reference = refMatch ? refMatch[1].trim() : undefined;
@@ -134,33 +163,79 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
   const today = getTodayIsoDate();
   let idx = 0;
 
+  // 0. Formato BBVA Confirming (DOCUMENTO ANEXO I - CESIÓN DE CRÉDITOS):
+  // X | NÚMERO FACTURA | (REFERENCIA opcional) | FECHA FACTURA | IMPORTE/ (EUR) | FECHA DE PAGO | NÚMERO DE CESIÓN | (FIN PLAZO VALIDEZ opcional)
+  // Ejemplos:
+  //   _ F26-102059 28-05-2026 227,48 17-12-2026 5115282
+  //   _ F26-104217 05-11-2026 7.535,12 15-01-2027 5115282 29-12-2026
+  if (isBbva) {
+    const bbvaCurrencyMatch = raw.match(/IMPORTE\s*\/?\s*\(([A-Z]{3})\)/i);
+    const bbvaCurrency = (bbvaCurrencyMatch?.[1] || 'EUR').toUpperCase();
+    const bbvaPattern =
+      /(?:^|[\s_])((?!\d{2}[-/]\d{2}[-/]\d{4}\b)(?!\d{1,3}\/\d{1,3}\b)(?=[A-Za-z0-9\-_/]*\d)[A-Za-z0-9][A-Za-z0-9\-_/]{2,})(?:[ \t]+(?!\d{2}[-/]\d{2}[-/]\d{4}\b)([A-Za-z0-9\-_/]+))?\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(-?[\d.]+,\d{2}|-?[\d,]+\.\d{2})\s+(\d{2}[-/]\d{2}[-/]\d{4})(?:\s+(\d{4,12}))?(?:\s+(\d{2}[-/]\d{2}[-/]\d{4}))?/g;
+
+    for (const m of raw.matchAll(bbvaPattern)) {
+      const fullDocNo = m[1].trim();
+      if (
+        !fullDocNo ||
+        !/\d/.test(fullDocNo) ||
+        /^\d{2}[-/]\d{2}[-/]\d{4}$/.test(fullDocNo) ||
+        /^(total|remesa|importe|fecha|numero|n[úu]mero|cesi[óo]n|factura|hasta|tabla)$/i.test(fullDocNo)
+      ) {
+        continue;
+      }
+      idx++;
+      const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
+      const invoiceDate = toIsoDate(m[3]);
+      const amount = parseAmount(m[4]) || 0;
+      const dueDate = toIsoDate(m[5]);
+
+      lines.push({
+        id: `line-${idx}-${cleanDocNo}`,
+        fullDocNo,
+        cleanDocNo,
+        invoiceDate,
+        dueDate,
+        invoiceDateFormatted: toDisplayDate(invoiceDate),
+        dueDateFormatted: toDisplayDate(dueDate),
+        amount,
+        currency: bbvaCurrency,
+        proposedReceiptDate: today,
+        proposedDueDate: dueDate,
+        proposedBank: defaultBank,
+      });
+    }
+  }
+
   // 1. Formato CaixaBank / Bon Preu:
   // Document | Data factura | Venciment | Import local | Moneda
   // Ejemplo: F26-102553B 01-07-2026 19-11-2026 46.27 EUR
-  const rowPattern = /([A-Za-z0-9\-_]+)\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+([\d.,']+)\s*([A-Za-z]{3})?/g;
-  for (const m of raw.matchAll(rowPattern)) {
-    idx++;
-    const fullDocNo = m[1].trim();
-    const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
-    const invoiceDate = toIsoDate(m[2]);
-    const dueDate = toIsoDate(m[3]);
-    const amount = parseAmount(m[4]) || 0;
-    const currency = (m[5] || 'EUR').trim();
+  if (lines.length === 0) {
+    const rowPattern = /([A-Za-z0-9\-_]+)\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+([\d.,']+)\s*([A-Za-z]{3})?/g;
+    for (const m of raw.matchAll(rowPattern)) {
+      idx++;
+      const fullDocNo = m[1].trim();
+      const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
+      const invoiceDate = toIsoDate(m[2]);
+      const dueDate = toIsoDate(m[3]);
+      const amount = parseAmount(m[4]) || 0;
+      const currency = (m[5] || 'EUR').trim();
 
-    lines.push({
-      id: `line-${idx}-${cleanDocNo}`,
-      fullDocNo,
-      cleanDocNo,
-      invoiceDate,
-      dueDate,
-      invoiceDateFormatted: toDisplayDate(invoiceDate),
-      dueDateFormatted: toDisplayDate(dueDate),
-      amount,
-      currency,
-      proposedReceiptDate: today,
-      proposedDueDate: dueDate,
-      proposedBank: defaultBank,
-    });
+      lines.push({
+        id: `line-${idx}-${cleanDocNo}`,
+        fullDocNo,
+        cleanDocNo,
+        invoiceDate,
+        dueDate,
+        invoiceDateFormatted: toDisplayDate(invoiceDate),
+        dueDateFormatted: toDisplayDate(dueDate),
+        amount,
+        currency,
+        proposedReceiptDate: today,
+        proposedDueDate: dueDate,
+        proposedBank: defaultBank,
+      });
+    }
   }
 
   // 2. Formato Santander Factoring y Confirming:
@@ -197,8 +272,10 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
 
   // Buscar total explícito en el documento
   let documentTotal = 0;
+  const bbvaTotalMatch = isBbva ? raw.match(/TOTAL\s+REMESA\s+([\d.,']+)(?:\s*EUR)?/i) : null;
   const santanderTotalMatch = raw.match(/\bTotal\s+([\d.,']+)\s*EUR\b/i);
   const totalMatch =
+    bbvaTotalMatch ||
     santanderTotalMatch ||
     raw.match(/(?:TOTAL|Total|Import\s+total)?\s*([\d.,']+)(?:\s*EUR)?\s*(?:Registre|Inscrit|P[àa]gina|$)/i);
   if (totalMatch) {
@@ -285,51 +362,98 @@ export async function matchWithBcCustomerLedgerEntries(
     'Cust_LedgerEntries',
   ];
 
-  const qDoc = parsed.lines.map(l => {
-    const numOnly = l.cleanDocNo.replace(/^[^\d]+/, '');
-    return `Document_No eq '${l.cleanDocNo}' or contains(Document_No, '${numOnly || l.cleanDocNo}')`;
-  }).join(' or ');
-
-  const qDocCamel = parsed.lines.map(l => {
-    const numOnly = l.cleanDocNo.replace(/^[^\d]+/, '');
-    return `documentNo eq '${l.cleanDocNo}' or contains(documentNo, '${numOnly || l.cleanDocNo}')`;
-  }).join(' or ');
-
-  const filterWithDoc = `Open eq true${qDoc ? ` and (${qDoc})` : ''}`;
-  const filterWithDocCamel = `open eq true${qDocCamel ? ` and (${qDocCamel})` : ''}`;
-  const filterByCustomer = resolvedCustomerCode ? `Customer_No eq '${resolvedCustomerCode}' and Open eq true` : '';
-
-  for (const s of candidateLookupServices) {
-    for (const flt of [filterWithDoc, filterWithDocCamel]) {
-      try {
-        const url = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
-          $filter: flt,
-          $top: '500',
-        });
-        const entries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
-        if (entries.length > 0) {
-          bcEntries = entries;
-          break;
-        }
-      } catch {}
+  const seenEntryKeys = new Set<string>();
+  const addBcEntries = (rows: any[]) => {
+    for (const r of rows) {
+      const k = String(r.Entry_No ?? r.entryNo ?? r.entryNumber ?? r.id ?? `${r.Document_No || r.documentNo}|${r.Amount || r.amount}`);
+      if (!seenEntryKeys.has(k)) {
+        seenEntryKeys.add(k);
+        bcEntries.push(r);
+      }
     }
-    if (bcEntries.length > 0) break;
+  };
+
+  let workingService: string | null = null;
+  let workingCamel = false;
+
+  // 1. Si ya conocemos el código de cliente (rápido incluso para remesas de 30-100 facturas, evita URLs > 2KB)
+  if (resolvedCustomerCode) {
+    const custFilters = [
+      { flt: `Customer_No eq '${resolvedCustomerCode}' and Open eq true`, camel: false },
+      { flt: `customerNo eq '${resolvedCustomerCode}' and open eq true`, camel: true },
+    ];
+    for (const s of candidateLookupServices) {
+      for (const { flt, camel } of custFilters) {
+        try {
+          const url = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
+            $filter: flt,
+            $top: '1000',
+          });
+          const entries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
+          if (entries.length > 0) {
+            addBcEntries(entries);
+            workingService = s;
+            workingCamel = camel;
+            break;
+          }
+        } catch {}
+      }
+      if (bcEntries.length > 0) break;
+    }
   }
 
-  // Si no se encontró por filtro de documento, consultar por cliente en los servicios
-  if (bcEntries.length === 0 && filterByCustomer) {
-    for (const s of candidateLookupServices) {
-      try {
-        const url = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
-          $filter: filterByCustomer,
-          $top: '500',
-        });
-        const entries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
-        if (entries.length > 0) {
-          bcEntries = entries;
-          break;
+  // 2. Comprobar qué facturas faltan por encontrar y consultar en lotes pequeños de 10 (evita HTTP 414 en OData)
+  const isLineMatchedInBc = (line: { cleanDocNo: string; fullDocNo: string }) => {
+    const numOnly = line.cleanDocNo.replace(/^[^\d]+/, '');
+    return bcEntries.some((e: any) => {
+      const doc = String(e.Document_No || e.documentNo || '').trim();
+      return doc === line.cleanDocNo || doc === line.fullDocNo || (numOnly && doc.includes(numOnly));
+    });
+  };
+
+  const missingLines = parsed.lines.filter(l => !isLineMatchedInBc(l));
+  if (missingLines.length > 0) {
+    const CHUNK_SIZE = 10;
+    const chunks: Array<typeof missingLines> = [];
+    for (let i = 0; i < missingLines.length; i += CHUNK_SIZE) {
+      chunks.push(missingLines.slice(i, i + CHUNK_SIZE));
+    }
+
+    const buildDocFilter = (batch: typeof missingLines, camel: boolean) => {
+      const docField = camel ? 'documentNo' : 'Document_No';
+      const openField = camel ? 'open' : 'Open';
+      const expr = batch
+        .map(l => {
+          const numOnly = l.cleanDocNo.replace(/^[^\d]+/, '');
+          return `${docField} eq '${l.cleanDocNo}' or contains(${docField}, '${numOnly || l.cleanDocNo}')`;
+        })
+        .join(' or ');
+      return `${openField} eq true and (${expr})`;
+    };
+
+    const servicesToTry = workingService ? [workingService] : candidateLookupServices;
+    for (const chunk of chunks) {
+      let chunkFound = false;
+      for (const s of servicesToTry) {
+        const camelModes = workingService ? [workingCamel] : [false, true];
+        for (const camel of camelModes) {
+          try {
+            const url = odataUrl(`${ctx.odataCompanyBase}/${s}`, {
+              $filter: buildDocFilter(chunk, camel),
+              $top: '500',
+            });
+            const entries = await bcFetchAll(url, ctx.token, 10000).catch(() => []);
+            if (entries.length > 0) {
+              addBcEntries(entries);
+              workingService = s;
+              workingCamel = camel;
+              chunkFound = true;
+              break;
+            }
+          } catch {}
         }
-      } catch {}
+        if (chunkFound) break;
+      }
     }
   }
 
@@ -460,6 +584,9 @@ const STANDARD_PAGE25_KEYS = new Set([
   'Payment_Reference'
 ]);
 
+const discoveredCustomApiEndpointsCache = new Map<string, { urls: string[]; ts: number }>();
+const workingUpdateEndpointCache = new Map<string, string>();
+
 export async function updateCustomerLedgerEntryInBc(
   ctx: BcContext,
   item: ConfirmingUpdateItem
@@ -489,53 +616,66 @@ export async function updateCustomerLedgerEntryInBc(
     };
   }
 
-  // 1. Recopilar candidatos de endpoints: OData, API custom (indicado por el técnico: custLedgerEntries)
+  // 1. Recopilar candidatos de endpoints: priorizar el último endpoint exitoso para esta empresa
+  const cacheScope = `${ctx.root}|${ctx.companyId}`;
   const candidateEndpointUrls: string[] = [];
+  const lastWorking = workingUpdateEndpointCache.get(cacheScope);
+  if (lastWorking) {
+    candidateEndpointUrls.push(lastWorking);
+  }
 
   // Candidatos prioritarios indicados por el técnico: custLedgerEntries
   candidateEndpointUrls.push(`${ctx.odataCompanyBase}/custLedgerEntries`);
   candidateEndpointUrls.push(`${ctx.odataCompanyBase}/CustLedgerEntries`);
 
-  // Endpoints API de Business Central (PageType = API)
-  try {
-    const apiRoot = `${ctx.root}/api`;
-    const res = await fetch(apiRoot, {
-      headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
-      cache: 'no-store',
-    });
-    if (res.ok) {
-      const data = await res.json();
-      const publishers = (data.value || []) as Array<{ name: string }>;
-      for (const pub of publishers) {
-        if (pub.name === 'microsoft') continue;
-        try {
-          const pubRes = await fetch(`${apiRoot}/${pub.name}`, {
-            headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
-            cache: 'no-store',
-          });
-          if (pubRes.ok) {
-            const pubData = await pubRes.json();
-            const groups = (pubData.value || []) as Array<{ name: string }>;
-            for (const grp of groups) {
-              try {
-                const grpRes = await fetch(`${apiRoot}/${pub.name}/${grp.name}`, {
-                  headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
-                  cache: 'no-store',
-                });
-                if (grpRes.ok) {
-                  const grpData = await grpRes.json();
-                  const versions = (grpData.value || []) as Array<{ name: string }>;
-                  for (const ver of versions) {
-                    candidateEndpointUrls.push(`${apiRoot}/${pub.name}/${grp.name}/${ver.name}/companies(${ctx.companyId})/custLedgerEntries`);
+  // Endpoints API de Business Central (PageType = API) cacheados 10 min para acelerar remesas grandes
+  const cachedDisc = discoveredCustomApiEndpointsCache.get(cacheScope);
+  if (cachedDisc && Date.now() - cachedDisc.ts < 10 * 60 * 1000) {
+    candidateEndpointUrls.push(...cachedDisc.urls);
+  } else {
+    const discoveredUrls: string[] = [];
+    try {
+      const apiRoot = `${ctx.root}/api`;
+      const res = await fetch(apiRoot, {
+        headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = await res.json();
+        const publishers = (data.value || []) as Array<{ name: string }>;
+        for (const pub of publishers) {
+          if (pub.name === 'microsoft') continue;
+          try {
+            const pubRes = await fetch(`${apiRoot}/${pub.name}`, {
+              headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+              cache: 'no-store',
+            });
+            if (pubRes.ok) {
+              const pubData = await pubRes.json();
+              const groups = (pubData.value || []) as Array<{ name: string }>;
+              for (const grp of groups) {
+                try {
+                  const grpRes = await fetch(`${apiRoot}/${pub.name}/${grp.name}`, {
+                    headers: { Authorization: `Bearer ${ctx.token}`, Accept: 'application/json' },
+                    cache: 'no-store',
+                  });
+                  if (grpRes.ok) {
+                    const grpData = await grpRes.json();
+                    const versions = (grpData.value || []) as Array<{ name: string }>;
+                    for (const ver of versions) {
+                      discoveredUrls.push(`${apiRoot}/${pub.name}/${grp.name}/${ver.name}/companies(${ctx.companyId})/custLedgerEntries`);
+                    }
                   }
-                }
-              } catch {}
+                } catch {}
+              }
             }
-          }
-        } catch {}
+          } catch {}
+        }
       }
-    }
-  } catch {}
+    } catch {}
+    discoveredCustomApiEndpointsCache.set(cacheScope, { urls: discoveredUrls, ts: Date.now() });
+    candidateEndpointUrls.push(...discoveredUrls);
+  }
 
   // Rutas API habituales de extensiones AIT / JSV / Craze
   candidateEndpointUrls.push(`${ctx.root}/api/ait/integrations/v1.0/companies(${ctx.companyId})/custLedgerEntries`);
@@ -713,6 +853,7 @@ export async function updateCustomerLedgerEntryInBc(
                 const allSaved = receiptMatches && bankMatches;
 
                 if (allSaved && dueMatches) {
+                  workingUpdateEndpointCache.set(cacheScope, endpointUrl);
                   return {
                     success: true,
                     entryNo: item.entryNo,

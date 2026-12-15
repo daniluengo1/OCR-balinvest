@@ -4,6 +4,7 @@ import { updateCustomerLedgerEntryInBc, attachPdfToMovement, ConfirmingUpdateIte
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function POST(req: NextRequest) {
   try {
@@ -46,7 +47,7 @@ export async function POST(req: NextRequest) {
       error?: string;
     }> = [];
 
-    for (const item of items) {
+    const processOne = async (item: ConfirmingUpdateItem) => {
       const res = await updateCustomerLedgerEntryInBc(ctx, item);
 
       // Si el movimiento se actualizó y tenemos el archivo PDF, adjuntarlo a la factura en BC
@@ -61,7 +62,7 @@ export async function POST(req: NextRequest) {
         }
       }
 
-      results.push({
+      return {
         entryNo: item.entryNo,
         documentNo: item.documentNo,
         success: res.success,
@@ -74,7 +75,18 @@ export async function POST(req: NextRequest) {
         attached,
         attachmentError,
         error: res.error,
-      });
+      };
+    };
+
+    // Procesar primero el primer elemento para cachear el endpoint ganador y luego lotes de 4 en paralelo (remesas grandes como BBVA)
+    if (items.length > 0) {
+      results.push(await processOne(items[0]));
+    }
+    const CONCURRENCY = 4;
+    for (let i = 1; i < items.length; i += CONCURRENCY) {
+      const batch = items.slice(i, i + CONCURRENCY);
+      const batchResults = await Promise.all(batch.map(processOne));
+      results.push(...batchResults);
     }
 
     const fullySuccessCount = results.filter(r => r.success && r.customFieldsUpdated).length;
