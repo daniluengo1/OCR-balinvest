@@ -163,12 +163,9 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
   const today = getTodayIsoDate();
   let idx = 0;
 
-  // 0. Formato BBVA Confirming (DOCUMENTO ANEXO I - CESIÓN DE CRÉDITOS):
-  // X | NÚMERO FACTURA | (REFERENCIA opcional) | FECHA FACTURA | IMPORTE/ (EUR) | FECHA DE PAGO | NÚMERO DE CESIÓN | (FIN PLAZO VALIDEZ opcional)
-  // Ejemplos:
-  //   _ F26-102059 28-05-2026 227,48 17-12-2026 5115282
-  //   _ F26-104217 05-11-2026 7.535,12 15-01-2027 5115282 29-12-2026
-  if (isBbva) {
+  const parseBbvaLines = () => {
+    // Formato BBVA Confirming (DOCUMENTO ANEXO I - CESIÓN DE CRÉDITOS):
+    // X | NÚMERO FACTURA | (REFERENCIA opcional) | FECHA FACTURA | IMPORTE/ (EUR) | FECHA DE PAGO | NÚMERO DE CESIÓN | (FIN PLAZO VALIDEZ opcional)
     const bbvaCurrencyMatch = raw.match(/IMPORTE\s*\/?\s*\(([A-Z]{3})\)/i);
     const bbvaCurrency = (bbvaCurrencyMatch?.[1] || 'EUR').toUpperCase();
     const bbvaPattern =
@@ -205,47 +202,19 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
         proposedBank: defaultBank,
       });
     }
-  }
+  };
 
-  // 1. Formato CaixaBank / Bon Preu:
-  // Document | Data factura | Venciment | Import local | Moneda
-  // Ejemplo: F26-102553B 01-07-2026 19-11-2026 46.27 EUR
-  if (lines.length === 0) {
-    const rowPattern = /([A-Za-z0-9\-_]+)\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+([\d.,']+)\s*([A-Za-z]{3})?/g;
-    for (const m of raw.matchAll(rowPattern)) {
-      idx++;
-      const fullDocNo = m[1].trim();
-      const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
-      const invoiceDate = toIsoDate(m[2]);
-      const dueDate = toIsoDate(m[3]);
-      const amount = parseAmount(m[4]) || 0;
-      const currency = (m[5] || 'EUR').trim();
-
-      lines.push({
-        id: `line-${idx}-${cleanDocNo}`,
-        fullDocNo,
-        cleanDocNo,
-        invoiceDate,
-        dueDate,
-        invoiceDateFormatted: toDisplayDate(invoiceDate),
-        dueDateFormatted: toDisplayDate(dueDate),
-        amount,
-        currency,
-        proposedReceiptDate: today,
-        proposedDueDate: dueDate,
-        proposedBank: defaultBank,
-      });
-    }
-  }
-
-  // 2. Formato Santander Factoring y Confirming:
-  // Nº Factura | (Ref opcional) | Importe | Moneda | Fecha emisión | Fecha vencimiento
-  // Ejemplo: F26-103662 (2026001404) 9.607,52 EUR 25/11/2026 15/12/2026
-  if (lines.length === 0) {
-    const santanderPattern = /([A-Za-z0-9\-_/]+)(?:\s+\(([A-Za-z0-9\-_/]+)\))?\s+([\d.,']+)\s+([A-Za-z]{3})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})/g;
+  const parseSantanderLines = () => {
+    // Formato Santander Factoring y Confirming:
+    // Nº Factura | (Ref opcional) | Importe | Moneda | Fecha emisión | Fecha vencimiento
+    // Ejemplos:
+    //   F26-103662 (2026001404) 9.607,52 EUR 25/11/2026 15/12/2026
+    //   26-104176 (2026014171) 1.037,67 EUR 02/11/2026 24/12/2026
+    const santanderPattern =
+      /([A-Za-z0-9\-_/]+)(?:\s+\(([A-Za-z0-9\-_/]+)\))?\s+(-?[\d.,']+)\s+([A-Za-z]{3})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})/g;
     for (const m of raw.matchAll(santanderPattern)) {
       const fullDocNo = m[1].trim();
-      if (/^(total|importe|moneda|factura)$/i.test(fullDocNo)) continue;
+      if (!/\d/.test(fullDocNo) || /^(total|importe|moneda|factura)$/i.test(fullDocNo)) continue;
       idx++;
       const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
       const amount = parseAmount(m[3]) || 0;
@@ -268,6 +237,59 @@ export async function parseConfirmingPdf(data: Uint8Array): Promise<{
         proposedBank: defaultBank,
       });
     }
+  };
+
+  const parseCaixabankLines = () => {
+    // Formato CaixaBank / Bon Preu:
+    // Document | Data factura | Venciment | Import local | Moneda
+    // Ejemplo: F26-102553B 01-07-2026 19-11-2026 46.27 EUR
+    const rowPattern =
+      /([A-Za-z0-9\-_]+)\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(\d{2}[-/]\d{2}[-/]\d{4})\s+(-?[\d.,']+)(?![-/]\d)\s*([A-Za-z]{3})?/g;
+    for (const m of raw.matchAll(rowPattern)) {
+      const fullDocNo = m[1].trim();
+      if (
+        !/\d/.test(fullDocNo) ||
+        /^(EUR|USD|GBP|CHF|total|importe|factura|document)$/i.test(fullDocNo)
+      ) {
+        continue;
+      }
+      idx++;
+      const cleanDocNo = fullDocNo.replace(/([0-9])[A-Za-z]$/, '$1');
+      const invoiceDate = toIsoDate(m[2]);
+      const dueDate = toIsoDate(m[3]);
+      const amount = parseAmount(m[4]) || 0;
+      const currency = (m[5] || 'EUR').trim();
+
+      lines.push({
+        id: `line-${idx}-${cleanDocNo}`,
+        fullDocNo,
+        cleanDocNo,
+        invoiceDate,
+        dueDate,
+        invoiceDateFormatted: toDisplayDate(invoiceDate),
+        dueDateFormatted: toDisplayDate(dueDate),
+        amount,
+        currency,
+        proposedReceiptDate: today,
+        proposedDueDate: dueDate,
+        proposedBank: defaultBank,
+      });
+    }
+  };
+
+  // Ejecutar primero el parser correspondiente a la entidad detectada, con fallback a los demás
+  if (isBbva) {
+    parseBbvaLines();
+    if (lines.length === 0) parseSantanderLines();
+    if (lines.length === 0) parseCaixabankLines();
+  } else if (isSantander) {
+    parseSantanderLines();
+    if (lines.length === 0) parseCaixabankLines();
+    if (lines.length === 0) parseBbvaLines();
+  } else {
+    parseCaixabankLines();
+    if (lines.length === 0) parseSantanderLines();
+    if (lines.length === 0) parseBbvaLines();
   }
 
   // Buscar total explícito en el documento
