@@ -632,9 +632,9 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="p-8 max-w-[83rem] mx-auto xl:grid xl:grid-cols-[13rem_minmax(0,1fr)] xl:gap-8">
+    <div className="p-8 xl:pl-4 xl:grid xl:grid-cols-[13rem_minmax(0,1fr)] xl:gap-8">
       <SetupIndex />
-      <div id="setup-content" className="min-w-0 space-y-8">
+      <div id="setup-content" className="w-full min-w-0 max-w-5xl mx-auto space-y-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>

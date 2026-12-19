@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { readSetting, writeSetting } from '@/lib/cache';
 import { resolveActiveScope, getPortalScopeId } from '@/lib/bcClient';
+import { STRATEGOS_LOGO, isStrategosPortal } from '@/lib/strategosLogo';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,8 @@ export interface BrandingSettings {
   logoSize: LogoSize;
   topBarColor: string;
   themeMode: ThemeMode;
+  /** Strategos: ya se puso el logo de BC una vez; si luego lo cambian en Setup, se respeta. */
+  bcLogoApplied?: boolean;
 }
 
 const DEFAULT_BRANDING: BrandingSettings = {
@@ -72,6 +75,7 @@ function sanitize(raw: unknown): BrandingSettings {
     logoSize,
     topBarColor: color,
     themeMode: mode,
+    ...(obj.bcLogoApplied === true ? { bcLogoApplied: true } : {}),
   };
 }
 
@@ -97,6 +101,12 @@ export async function GET() {
 
     if (!stored) {
       stored = (await readSetting<BrandingSettings | null>('branding:global', null)) || readLocalBranding();
+    }
+
+    // Strategos: cambia una sola vez el logo guardado (se veía difuminado) por el de Información de empresa de BC.
+    if (portalId && stored?.logoDataUrl && !stored.bcLogoApplied && isStrategosPortal(portalId)) {
+      stored = { ...stored, logoDataUrl: STRATEGOS_LOGO, logoInvertDark: true, bcLogoApplied: true };
+      await writeSetting(`branding:portal:${portalId}`, sanitize(stored));
     }
 
     const branding = sanitize(stored);
