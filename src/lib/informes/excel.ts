@@ -1,4 +1,4 @@
-/* Excel del informe mensual: mismas hojas que la plantilla. Los totales y las variaciones son fórmulas; el resto, importes de BC. */
+/* Excel del informe mensual: mismas hojas que la plantilla. Los totales y las variaciones son fórmulas; el resto, importes de BC. Un total cambiado a mano va como importe, sin fórmula. */
 import { LOGO_JPG, PORTADA_JPG } from "./imatges";
 import { textos, variacio, type Fila, type Informe, type Taula, type Valors } from "./informe";
 import { escriureXlsx, lletra, refFull, type Cella, type Estil, type Full } from "./xlsx-write";
@@ -71,6 +71,7 @@ export function informeXlsx(inf: Informe): Uint8Array {
         const col = lletra(i + 1);
         if (f.style === "head") posa(g, r, i + 1, { s });
         else if (v === null) posa(g, r, i + 1, { s });
+        else if (taula.mod[`${f.key}.${i}`] !== undefined) posa(g, r, i + 1, { v, s });
         else if (f.sum) posa(g, r, i + 1, { v, s, f: sumaF(f, pos, col) });
         else if (i === n - 1) posa(g, r, i + 1, { v, s, f: `SUM(B${r}:${lletra(n - 1)}${r})` });
         else posa(g, r, i + 1, { v, s });
@@ -125,7 +126,7 @@ export function informeXlsx(inf: Informe): Uint8Array {
       for (const f of t.files) {
         const r = p[f.key];
         posa(g, r, col, { v: f.label, s: estil(f, { indent: f.style === "indent" ? 2 : 0, wrap: f.label.length > 50 }) });
-        parell(g, f, r, col + 1, t.v, 0, (k) => (f.sum ? sumaF(f, p, lletra(col + 1 + k)) : undefined));
+        parell(g, f, r, col + 1, t.v, 0, (k) => (f.sum && t.mod[`${f.key}.${k}`] === undefined ? sumaF(f, p, lletra(col + 1 + k)) : undefined));
       }
     }
     return full(T.balanc, T.balancLlarg, [44, 15, 15, 15, 9, 2, 48, 15, 15, 15, 9], g, [T.notaPendent], `A${CAP + 1}`);

@@ -22,7 +22,18 @@ export type Fila = {
   gap?: boolean;
 };
 export type Valors = Record<string, (number | null)[]>;
-export type Taula = { files: Fila[]; cols: string[]; v: Valors };
+/** Importes cambiados a mano: campo («m.pig.negocis.2», «bal.actiu.tres.20260930») → importe. */
+export type Canvis = Record<string, number>;
+export type Taula = {
+  files: Fila[];
+  cols: string[];
+  v: Valors;
+  /** Prefijo y sufijo (por columna) del campo de cada celda. Sin `id` la tabla no se modifica: sale de otra. */
+  id: string;
+  camps: string[];
+  /** Celdas cambiadas a mano («fila.columna») con el importe que tendrían sin el cambio. */
+  mod: Record<string, number>;
+};
 
 export type Informe = {
   empresa: string;
@@ -43,10 +54,25 @@ export type Informe = {
   actiu: Taula;
   passiu: Taula;
   avisos: string[];
+  /** Sumas que no cuadran, balance descuadrado o resultado distinto entre PiG y balance. */
+  quadres: string[];
+};
+
+/** Datos de BC sin totales ni cambios manuales; `calcula` los convierte en el informe (también en el navegador). */
+export type Base = Pick<Informe, "empresa" | "nrt" | "lang" | "op" | "titol" | "dataInforme" | "periode" | "periodeNom" | "avisos"> & {
+  filesPig: Fila[];
+  /** Importes por mes (12 columnas; vacío después del cierre). */
+  pig: Valors;
+  pigAnt: Valors;
+  actiu: { files: Fila[]; v: Valors };
+  passiu: { files: Fila[]; v: Valors };
+  /** Fecha de cierre y fecha comparada (AAAA-MM-DD). */
+  dates: string[];
 };
 
 export const tr = (lang: Lang) => (ca: string, es: string) => (lang === "es" ? es : ca);
 const r2 = (x: number) => Math.round(x * 100) / 100 || 0;
+const suma = (xs: (number | null)[]) => r2(xs.reduce<number>((a, x) => a + (x ?? 0), 0));
 
 const MESOS = {
   ca: ["Gener", "Febrer", "Març", "Abril", "Maig", "Juny", "Juliol", "Agost", "Setembre", "Octubre", "Novembre", "Desembre"],
@@ -134,8 +160,27 @@ const PIG_INFORME: Def[] = [
   { key: "cash", ca: "CASH FLOW", es: "CASH FLOW", style: "total", sum: ["rex", "-amort", "divid"] },
 ];
 
-/** Rellena las filas `sum` de cada columna (en varias pasadas: una suma puede depender de otra posterior). */
-function totals(files: Fila[], v: Valors, n: number) {
+/** Campo con el que se guarda el cambio manual de una celda. */
+export const camp = (t: Taula, fila: string, i: number) => `${t.id}.${fila}.${t.camps[i]}`;
+
+/**
+ * Tabla con los cambios manuales aplicados. Un importe cambiado cuenta en los totales de los que forma parte;
+ * un total cambiado se queda con el importe escrito (y en `mod`, lo que daría la suma).
+ */
+function fesTaula(id: string, files: Fila[], cols: string[], camps: string[], base: Valors, canvis: Canvis, ambTotal: boolean): Taula {
+  const t: Taula = { files, cols, v: {}, id, camps, mod: {} };
+  const posa = (fila: string, i: number, calc: number | null) => {
+    const c = canvis[camp(t, fila, i)];
+    if (calc === null || c === undefined || r2(c - calc) === 0) return calc;
+    t.mod[`${fila}.${i}`] = calc;
+    return c;
+  };
+  for (const f of files) {
+    if (f.sum || f.style === "head") continue;
+    const per = base[f.key].map((x, i) => posa(f.key, i, x));
+    t.v[f.key] = ambTotal ? [...per, posa(f.key, per.length, suma(per))] : per;
+  }
+  // En varias pasadas: una suma puede depender de otra posterior
   const pend = new Set(files.filter((f) => f.sum).map((f) => f.key));
   while (pend.size) {
     const antes = pend.size;
@@ -143,11 +188,12 @@ function totals(files: Fila[], v: Valors, n: number) {
       if (!f.sum || !pend.has(f.key)) continue;
       const parts = f.sum.map((k) => (k[0] === "-" ? { k: k.slice(1), s: -1 } : { k, s: 1 }));
       if (parts.some((p) => pend.has(p.k))) continue;
-      v[f.key] = Array.from({ length: n }, (_, i) => (parts.some((p) => v[p.k][i] === null) ? null : r2(parts.reduce((a, p) => a + p.s * v[p.k][i]!, 0))));
+      t.v[f.key] = cols.map((_, i) => posa(f.key, i, parts.some((p) => t.v[p.k][i] === null) ? null : r2(parts.reduce((a, p) => a + p.s * t.v[p.k][i]!, 0))));
       pend.delete(f.key);
     }
     if (pend.size === antes) throw new Error("Suma circular");
   }
+  return t;
 }
 
 /** Variación y % sobre el valor anterior (sin % si no había importe). El signo del % es el de la variación. */
@@ -159,37 +205,31 @@ export const variacio = (a: number | null, b: number | null): [number | null, nu
 
 /* ---------------------------------- Cálculo ---------------------------------- */
 
-export function buildInforme(L: Ledger, info: { name: string; nrt: string }, op: Opcions, lang: Lang): Informe {
+const grups = (vista: Vista) => (vista === "mensual" ? Array.from({ length: 12 }, (_, i) => [i]) : [0, 1, 2, 3].map((q) => [q * 3, q * 3 + 1, q * 3 + 2]));
+
+export function buildBase(L: Ledger, info: { name: string; nrt: string }, op: Opcions, lang: Lang): Base {
   const t = tr(lang);
   const { any, mes, vista } = op;
   const ant = any - 1;
   const noms = MESOS[lang];
-  const grups = vista === "mensual" ? Array.from({ length: 12 }, (_, i) => [i]) : [0, 1, 2, 3].map((q) => [q * 3, q * 3 + 1, q * 3 + 2]);
-  const cols = [...(vista === "mensual" ? noms : ["1T", "2T", "3T", "4T"]), "Total"];
   const filesPig: Fila[] = PIG_INFORME.map(({ ca, es, acc: _acc, ...f }) => ({ ...f, label: t(ca, es) }));
 
-  /** PiG de un año hasta el mes de cierre; los periodos posteriores quedan vacíos. */
-  const pigDe = (y: number): { taula: Taula; res: number; fora: string[] } => {
+  /** PiG por meses de un año hasta el mes de cierre; los posteriores quedan vacíos. */
+  const pigDe = (y: number): { v: Valors; res: number; fora: string[] } => {
     const chg = [...L.chgByMonth(y)];
     const div = L.dividendsByMonth(y);
     const v: Valors = {};
-    const col = (ms: number[], mov: (m: number) => number) => {
-      const dins = ms.filter((m) => m < mes);
-      return dins.length ? r2(-dins.reduce((a, m) => a + mov(m), 0)) : null;
-    };
     for (const d of PIG_INFORME) {
       if (d.sum || d.style === "head") continue;
       const perMes = new Array<number>(12).fill(0);
       if (d.key === "divid") div.forEach((x, m) => (perMes[m] = x));
       else for (const [acc, ms] of chg) if (matches(acc, d.acc!)) ms.forEach((x, m) => (perMes[m] += x));
-      const per = grups.map((g) => col(g, (m) => perMes[m]));
-      v[d.key] = [...per, r2(per.reduce<number>((a, x) => a + (x ?? 0), 0))];
+      v[d.key] = perMes.map((x, m) => (m < mes ? r2(-x) : null));
     }
-    totals(filesPig, v, cols.length);
     const acum = (ms: number[]) => ms.slice(0, mes).reduce((a, x) => a + x, 0);
     const totes = PIG_INFORME.flatMap((d) => d.acc ?? []);
     return {
-      taula: { files: filesPig, cols, v },
+      v,
       res: r2(-chg.reduce((a, [, ms]) => a + acum(ms), 0)),
       fora: chg.filter(([acc, ms]) => Math.abs(acum(ms)) >= 0.005 && !matches(acc, totes)).map(([acc]) => acc),
     };
@@ -202,11 +242,6 @@ export function buildInforme(L: Ledger, info: { name: string; nrt: string }, op:
   const parcial = vista === "trimestral" && mes % 3 !== 0;
   const periodeNom =
     vista === "mensual" ? noms[mes - 1] : `${periode + 1}T${parcial ? ` (${t("fins a", "hasta")} ${noms[mes - 1].toLowerCase()})` : ""}`;
-  const tot = cols.length - 1;
-  const acumulat = t("Acumulat", "Acumulado");
-  const compV: Valors = {};
-  for (const f of filesPig)
-    if (f.style !== "head") compV[f.key] = [p.taula.v[f.key][periode], pa.taula.v[f.key][periode], p.taula.v[f.key][tot], pa.taula.v[f.key][tot]];
 
   // Balance
   const tancament = fiMes(any, mes);
@@ -226,7 +261,7 @@ export function buildInforme(L: Ledger, info: { name: string; nrt: string }, op:
     }
     return x;
   };
-  const balanc = (lines: Line[], signe: 1 | -1): Taula => {
+  const balanc = (lines: Line[], signe: 1 | -1) => {
     const lletres = ["A", "B", "C"];
     const romans = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"];
     let a = 0;
@@ -248,8 +283,7 @@ export function buildInforme(L: Ledger, info: { name: string; nrt: string }, op:
         }
       }
     }
-    totals(files, v, 2);
-    return { files, cols: dates.map((x) => dataCurta(x.d)), v };
+    return { files, v };
   };
   const actiu = balanc(ACTIU, 1);
   const passiu = balanc(PASSIU, -1);
@@ -261,12 +295,6 @@ export function buildInforme(L: Ledger, info: { name: string; nrt: string }, op:
   for (const { saldos } of dates) for (const [acc, v] of saldos) if (Math.abs(v) >= 0.005 && !nBal.some((x) => matches(acc, x))) fora.add(acc);
   if (fora.size)
     avisos.push(`${t("Comptes amb saldo que no estan classificats en cap línia", "Cuentas con saldo que no están clasificadas en ninguna línea")}: ${[...fora].sort().join(", ")}`);
-  dates.forEach(({ d }, i) => {
-    const dif = r2(actiu.v.total[i]! - passiu.v.total[i]!);
-    if (dif) avisos.push(t(`El balanç a ${dataCurta(d)} no quadra: diferència de ${fmt(dif)} €`, `El balance a ${dataCurta(d)} no cuadra: diferencia de ${fmt(dif)} €`));
-  });
-  if (r2(p.taula.v.rex[tot]! - p.res))
-    avisos.push(t("El resultat de la PiG no coincideix amb el del balanç", "El resultado de la PyG no coincide con el del balance"));
 
   return {
     empresa: info.name,
@@ -275,15 +303,128 @@ export function buildInforme(L: Ledger, info: { name: string; nrt: string }, op:
     op,
     titol: `${t("Informe de tancament a", "Informe de cierre a")} ${dataLlarga(tancament, lang)}`,
     dataInforme: dataLlarga(op.data, lang),
-    pig: p.taula,
-    pigAnt: pa.taula,
     periode,
     periodeNom,
-    comp: { files: filesPig, cols: [`${periodeNom} ${any}`, `${periodeNom} ${ant}`, `${acumulat} ${any}`, `${acumulat} ${ant}`], v: compV },
+    filesPig,
+    pig: p.v,
+    pigAnt: pa.v,
+    dates: [tancament, comparat],
     actiu,
     passiu,
     avisos,
   };
+}
+
+/** Informe a partir de los datos de BC y los cambios manuales: totales, comparativa y comprobación de que todo cuadra. */
+export function calcula(b: Base, canvis: Canvis = {}): Informe {
+  const { lang, op } = b;
+  const t = tr(lang);
+  const T = textos(lang);
+  const { any, vista } = op;
+  const ant = any - 1;
+  const gs = grups(vista);
+  const colsPig = [...(vista === "mensual" ? MESOS[lang] : ["1T", "2T", "3T", "4T"]), "Total"];
+  const campsPig = [...gs.map((_, i) => String(i + 1)), "tot"];
+  const tot = colsPig.length - 1;
+
+  const pigDe = (nom: string, perMes: Valors): Taula => {
+    if (vista === "mensual") return fesTaula(`m.${nom}`, b.filesPig, colsPig, campsPig, perMes, canvis, true);
+    // Los trimestres suman los meses, con los cambios hechos por meses; los cambios hechos por trimestres solo cuentan en esta vista
+    const tri: Valors = {};
+    for (const [k, ms] of Object.entries(perMes)) {
+      const m = ms.map((x, i) => (x === null ? null : (canvis[`m.${nom}.${k}.${i + 1}`] ?? x)));
+      tri[k] = gs.map((g) => (m[g[0]] === null ? null : suma(g.map((i) => m[i]))));
+    }
+    return fesTaula(`t.${nom}`, b.filesPig, colsPig, campsPig, tri, canvis, true);
+  };
+  const pig = pigDe("pig", b.pig);
+  const pigAnt = pigDe("pigant", b.pigAnt);
+
+  const compV: Valors = {};
+  for (const f of b.filesPig)
+    if (f.style !== "head") compV[f.key] = [pig.v[f.key][b.periode], pigAnt.v[f.key][b.periode], pig.v[f.key][tot], pigAnt.v[f.key][tot]];
+  const acumulat = t("Acumulat", "Acumulado");
+  const compCols = [`${b.periodeNom} ${any}`, `${b.periodeNom} ${ant}`, `${acumulat} ${any}`, `${acumulat} ${ant}`];
+
+  const campsBal = b.dates.map((d) => d.replace(/-/g, ""));
+  const colsBal = b.dates.map(dataCurta);
+  const actiu = fesTaula("bal.actiu", b.actiu.files, colsBal, campsBal, b.actiu.v, canvis, false);
+  const passiu = fesTaula("bal.passiu", b.passiu.files, colsBal, campsBal, b.passiu.v, canvis, false);
+
+  const quadres: string[] = [];
+  // Importe en un aviso: con signo normal y «0,00», no «-»
+  const imp = (x: number) => `${x.toLocaleString("es-ES", { minimumFractionDigits: 2, maximumFractionDigits: 2, useGrouping: "always" })} €`;
+  const dif = (a: number, c: number) => `${t("diferència de", "diferencia de")} ${imp(r2(a - c))}`;
+  const sumes = (nom: string, x: Taula, ambTotal: boolean) => {
+    for (const f of x.files) {
+      if (f.style === "head") continue;
+      const fila = x.v[f.key];
+      const ultima = fila.length - 1;
+      fila.forEach((val, i) => {
+        const calc = x.mod[`${f.key}.${i}`];
+        const esTotal = ambTotal && i === ultima;
+        if (calc === undefined || val === null || !(f.sum || esTotal)) return;
+        const que = f.sum ? t("la suma de les seves línies dona", "la suma de sus líneas da") : t("la suma dels períodes dona", "la suma de los periodos da");
+        quadres.push(`${nom} · ${f.label} · ${x.cols[i]}: ${t("hi ha", "hay")} ${imp(val)} ${t("i", "y")} ${que} ${imp(calc)} (${dif(val, calc)})`);
+      });
+      // Total de la fila de una suma con algún periodo cambiado a mano (en las demás filas ya es la suma)
+      if (ambTotal && f.sum && fila.some((_, i) => i < ultima && x.mod[`${f.key}.${i}`] !== undefined)) {
+        const per = suma(fila.slice(0, -1));
+        if (r2(fila[ultima]! - per))
+          quadres.push(`${nom} · ${f.label}: ${t("el total és", "el total es")} ${imp(fila[ultima]!)} ${t("i la suma dels períodes dona", "y la suma de los periodos da")} ${imp(per)} (${dif(fila[ultima]!, per)})`);
+      }
+    }
+  };
+  sumes(`${T.pigCurt} ${any}`, pig, true);
+  sumes(`${T.pigCurt} ${ant}`, pigAnt, true);
+  sumes(T.balanc, actiu, false);
+  sumes(T.balanc, passiu, false);
+  colsBal.forEach((d, i) => {
+    const [a, p] = [actiu.v.total[i]!, passiu.v.total[i]!];
+    if (r2(a - p)) quadres.push(`${t("El balanç a", "El balance a")} ${d} ${t("no quadra: actiu", "no cuadra: activo")} ${imp(a)}, ${t("patrimoni net i passiu", "patrimonio neto y pasivo")} ${imp(p)} (${dif(a, p)})`);
+  });
+  // El año anterior solo es comparable si el balance es de la misma fecha que su PiG
+  [pig, ...(op.bal === "mes" || op.mes === 12 ? [pigAnt] : [])].forEach((x, i) => {
+    const [r, bal] = [x.v.rex[tot]!, passiu.v.result[i]!];
+    if (r2(r - bal))
+      quadres.push(`${t("El resultat de", "El resultado de")} ${any - i} ${t("no coincideix: PiG", "no coincide: PyG")} ${imp(r)}, ${t("balanç", "balance")} ${imp(bal)} (${dif(r, bal)})`);
+  });
+
+  return {
+    empresa: b.empresa,
+    nrt: b.nrt,
+    lang,
+    op,
+    titol: b.titol,
+    dataInforme: b.dataInforme,
+    pig,
+    pigAnt,
+    periode: b.periode,
+    periodeNom: b.periodeNom,
+    comp: { files: b.filesPig, cols: compCols, v: compV, id: "", camps: [], mod: {} },
+    actiu,
+    passiu,
+    avisos: b.avisos,
+    quadres,
+  };
+}
+
+/** Campos válidos para guardar un cambio manual (ver `camp`). */
+export const CAMP_VALID = /^([mt]\.pig(ant)?\.[a-z0-9]+\.(\d{1,2}|tot)|bal\.(actiu|passiu)\.[a-z0-9]+\.\d{8})$/;
+
+/** Importe escrito a mano: «1.234,56», «1234.56», «(50)» o «-50»; «-» es cero. null si no es un número. */
+export function llegirImport(txt: string): number | null {
+  let x = txt.replace(/[\s€]/g, "").replace(/−/g, "-");
+  if (x === "-") return 0;
+  const parentesi = /^\((.+)\)$/.exec(x);
+  if (parentesi) x = `-${parentesi[1]}`;
+  if (!/^-?[\d.,]*\d[\d.,]*$/.test(x)) return null;
+  const [coma, punt] = [x.lastIndexOf(","), x.lastIndexOf(".")];
+  if (coma > punt) x = x.replace(/\./g, "").replace(",", ".");
+  else if (coma >= 0) x = x.replace(/,/g, "");
+  else if (/^-?\d{1,3}(\.\d{3})+$/.test(x)) x = x.replace(/\./g, "");
+  const n = Number(x);
+  return Number.isFinite(n) && Math.abs(n) < 1e12 ? r2(n) : null;
 }
 
 /* ---------------------------------- Textos y formato ---------------------------------- */

@@ -5,8 +5,8 @@ import { t as ti } from "@/lib/i18n";
 import { llegirOpcions, tr } from "@/lib/informes/informe";
 import { getLang } from "@/lib/lang-server";
 import { Controls } from "./controls";
+import { Editor } from "./editor";
 import { carregarInforme } from "./load";
-import { Vistes } from "./vistes";
 
 type Params = Promise<Record<string, string | string[] | undefined>>;
 
@@ -30,7 +30,7 @@ async function Contingut({ searchParams }: { searchParams: Params }) {
     return Array.isArray(v) ? v[0] : v;
   });
   const r = await carregarInforme(op, lang).catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
-  const inf = "inf" in r ? r.inf : null;
+  const inf = "base" in r ? r.base : null;
 
   return (
     <>
@@ -39,7 +39,11 @@ async function Contingut({ searchParams }: { searchParams: Params }) {
         title={t("Informes mensuals", "Informes mensuales")}
         description={inf ? `${inf.empresa} · ${inf.titol}` : t("Informe de tancament a partir de Business Central", "Informe de cierre a partir de Business Central")}
       />
-      <Controls op={op} lang={lang} anyActual={new Date().getFullYear()} fetchedAt={"fetchedAt" in r ? r.fetchedAt : ""} disponible={Boolean(inf)} />
+      {"base" in r ? (
+        <Editor base={r.base} canvis={r.canvis} sid={r.sourceId} anyActual={new Date().getFullYear()} fetchedAt={r.fetchedAt} />
+      ) : (
+        <Controls op={op} lang={lang} anyActual={new Date().getFullYear()} fetchedAt="" disponible={false} />
+      )}
       {"error" in r && <p className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">{r.error}</p>}
       {"motiu" in r &&
         (r.motiu === "sense-empresa" ? (
@@ -58,14 +62,6 @@ async function Contingut({ searchParams }: { searchParams: Params }) {
             )}
           </p>
         ))}
-      {inf && inf.avisos.length > 0 && (
-        <ul className="space-y-1 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-          {inf.avisos.map((a) => (
-            <li key={a}>⚠ {a}</li>
-          ))}
-        </ul>
-      )}
-      {inf && <Vistes inf={inf} />}
     </>
   );
 }

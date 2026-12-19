@@ -42,7 +42,7 @@ function Tria<V extends string>({ nom, valor, opcions, onTria, disabled }: { nom
   );
 }
 
-export function Controls({ op, lang, anyActual, fetchedAt, disponible }: { op: Opcions; lang: Lang; anyActual: number; fetchedAt: string; disponible: boolean }) {
+export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans }: { op: Opcions; lang: Lang; anyActual: number; fetchedAt: string; disponible: boolean; /** Se espera antes de descargar (cambios manuales guardándose). */ abans?: () => Promise<void> }) {
   const t = tr(lang);
   const router = useRouter();
   const [pendent, start] = useTransition();
@@ -69,6 +69,7 @@ export function Controls({ op, lang, anyActual, fetchedAt, disponible }: { op: O
     setBaixant(format);
     setError("");
     try {
+      await abans?.();
       const res = await fetch(`/api/informes-mensuales/${format}?${query(op)}`);
       if (!res.ok) throw new Error(await res.text());
       const url = URL.createObjectURL(await res.blob());
