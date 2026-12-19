@@ -7,6 +7,7 @@ import { getLang } from "@/lib/lang-server";
 import { Controls } from "./controls";
 import { Editor } from "./editor";
 import { carregarInforme } from "./load";
+import { Pestanyes } from "./pestanyes";
 
 type Params = Promise<Record<string, string | string[] | undefined>>;
 
@@ -38,6 +39,7 @@ async function Contingut({ searchParams }: { searchParams: Params }) {
         icon={<IconChart />}
         title={t("Informes mensuals", "Informes mensuales")}
         description={inf ? `${inf.empresa} · ${inf.titol}` : t("Informe de tancament a partir de Business Central", "Informe de cierre a partir de Business Central")}
+        actions={<Pestanyes activa="informe" lang={lang} />}
       />
       {"base" in r ? (
         <Editor base={r.base} canvis={r.canvis} sid={r.sourceId} anyActual={new Date().getFullYear()} fetchedAt={r.fetchedAt} />

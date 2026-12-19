@@ -192,15 +192,16 @@ export async function saveValues(key: string, year: number, entries: [string, un
   }
 }
 
-/** Borra todos los valores de una empresa, de todos los ejercicios (empresa sin BC eliminada). */
+/** Borra todos los valores de una empresa, de todos los ejercicios (empresa sin BC eliminada), y los de sus informes mensuales. */
 export async function deleteCompanyValues(key: string): Promise<void> {
-  for (const k of [...memFallback.keys()]) if (k.startsWith(`${key}::`)) memFallback.delete(k);
+  const inf = `informe|${key}`; // clauInforme (app/informes-mensuales/claus.ts)
+  for (const k of [...memFallback.keys()]) if (k.startsWith(`${key}::`) || k.startsWith(`${inf}::`)) memFallback.delete(k);
   const db = memoriaDb();
   if (db) {
     await db.ready;
-    await db.sql`delete from memoria_values where company_key = ${key}`;
+    await db.sql`delete from memoria_values where company_key in (${key}, ${inf})`;
     return;
   }
   await ensureTable();
-  await prisma.memoriaValue.deleteMany({ where: { companyKey: key } });
+  await prisma.memoriaValue.deleteMany({ where: { companyKey: { in: [key, inf] } } });
 }
