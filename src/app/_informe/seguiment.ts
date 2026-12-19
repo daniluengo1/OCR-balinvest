@@ -1,4 +1,4 @@
-import { NEW_SLOT } from "@/lib/memoria/sin-bc";
+import { NEW_SLOT, REGISTRY_YEAR, TEMP_SLOT, slotOfKey } from "@/lib/memoria/sin-bc";
 import { SEG_STATUSES, segChanges, segField, type SegRow, type SegStatus } from "@/lib/memoria/seguiment";
 import { loadAllValues, loadTrackingRows, loadValues, saveValue, saveValues } from "@/lib/memoria/store";
 import type { SavedValues } from "@/lib/memoria/types";
@@ -40,9 +40,10 @@ async function nrtMap(scope: TrackingScope, refresh: boolean): Promise<Record<st
 const statusOf = (v: SavedValues) => Object.fromEntries(SEG_STATUSES.map((s) => [s, str(v[segField(s)]) || undefined])) as Partial<Record<SegStatus, string>>;
 
 export async function listSeguiment(year: number, refresh = false): Promise<{ rows: SegRow[]; bcError?: string }> {
-  const [scopeRes, tracked, src, xlPrefix] = await Promise.all([
+  const [scopeRes, tracked, registry, src, xlPrefix] = await Promise.all([
     getTrackingScope().then((s) => ({ s }), (e: unknown) => ({ s: null, error: e instanceof Error ? e.message : String(e) })),
     loadTrackingRows(year),
+    loadTrackingRows(REGISTRY_YEAR),
     getReportSource().catch(() => null),
     excelKeyPrefix(),
   ]);
@@ -56,10 +57,16 @@ export async function listSeguiment(year: number, refresh = false): Promise<{ ro
       rows.push({ key, name: c.name, nrt: str(v["n1.nrt"]) || nrts[c.id] || "", sinBc: false, current: src?.key === key, ...statusOf(v) });
     }
   }
-  // Empresas sin BC (las del cliente, si la app separa clientes) con algo importado o guardado en ese ejercicio
-  for (const [key, v] of tracked) {
-    if (!key.startsWith(xlPrefix) || (key.endsWith(NEW_SLOT) && !str(v["n1.nom"]))) continue;
-    rows.push({ key, name: str(v["n1.nom"]) || key.slice(key.lastIndexOf("~") + 1 || 6), nrt: str(v["n1.nrt"]), sinBc: true, current: src?.key === key, ...statusOf(v) });
+  // Empresas sin BC (las del cliente, si la app separa clientes): las guardadas en la app y las que
+  // tienen algo importado o guardado en ese ejercicio. Las importadas «sin guardar» no salen.
+  const saved = new Map([...registry].filter(([key]) => key.startsWith(xlPrefix)));
+  for (const key of new Set([...saved.keys(), ...tracked.keys()])) {
+    const v = tracked.get(key) || {};
+    const reg = saved.get(key) || {};
+    const slot = slotOfKey(key);
+    if (!key.startsWith(xlPrefix) || slot === TEMP_SLOT || (slot === NEW_SLOT && !str(v["n1.nom"]))) continue;
+    const name = str(v["n1.nom"]) || str(reg["n1.nom"]) || slot;
+    rows.push({ key, name, nrt: str(v["n1.nrt"]) || str(reg["n1.nrt"]), sinBc: true, current: src?.key === key, ...statusOf(v) });
   }
   rows.sort((a, b) => a.name.localeCompare(b.name, "ca"));
   return { rows, bcError: scope ? undefined : "error" in scopeRes ? scopeRes.error : undefined };

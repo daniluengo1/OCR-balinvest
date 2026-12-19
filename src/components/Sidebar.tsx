@@ -20,6 +20,7 @@ import { useCompany } from '@/contexts/CompanyContext';
 import { useBranding, type ThemeMode } from '@/contexts/BrandingContext';
 import { CompanyCombobox } from '@/components/CompanyCombobox';
 import { SIN_BC, SIN_BC_LABEL } from '@/lib/memoria/sin-bc';
+import { SinBcSelect } from '@/app/_informe/sin-bc-select';
 
 import { useState, useEffect } from 'react';
 
@@ -176,6 +177,7 @@ export default function Sidebar() {
                 selectedCompany={selectedCompany}
                 onSelect={setSelectedCompany}
               />
+              {selectedCompany === SIN_BC && <SinBcSelect lang="es" />}
               {companies.length === 0 && (
                 <div className="mt-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md p-2">
                   Sin empresas (configura BC en Ajustes)

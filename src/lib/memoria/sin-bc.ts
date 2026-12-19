@@ -18,6 +18,15 @@ export const SIN_BC_LABEL = { ca: "Sense empresa de BC (Excel)", es: "Sin empres
 export const EXCEL_SLOT_COOKIE = "comptes_excel";
 /** Identificador mientras todavía no se ha importado ningún Excel. */
 export const NEW_SLOT = "nova";
+/** Empresa importada «sin guardar»: no sale en la lista de empresas sin BC ni en el seguimiento, y se sobrescribe. */
+export const TEMP_SLOT = "temporal";
+/** Identificador de la empresa a partir de su clave de guardado (excel|slot, excel|cliente~slot…). */
+export const slotOfKey = (key: string) => key.slice(Math.max(key.lastIndexOf("~"), key.indexOf("|")) + 1);
+/**
+ * Empresas sin BC guardadas en la app: su nombre y NRT van en el «ejercicio 0» de su clave
+ * (n1.nom, n1.nrt), independiente del ejercicio de las cuentas.
+ */
+export const REGISTRY_YEAR = 0;
 export const isSlot = (v: unknown): v is string => typeof v === "string" && /^[a-z0-9-]{1,80}$/.test(v);
 /** Clave de guardado de los valores de una empresa sin BC. */
 export const excelKey = (slot: string) => `excel|${slot}`;

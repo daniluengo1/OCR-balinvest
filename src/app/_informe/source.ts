@@ -4,7 +4,7 @@ import { getActiveBcConnection, getLedger } from "@/lib/bc/ledger-fetch";
 import type { Lang } from "@/lib/i18n";
 import { buildMemoria } from "@/lib/memoria/definition";
 import { Ledger } from "@/lib/memoria/ledger";
-import { EXCEL_SLOT_COOKIE, NEW_SLOT, SIN_BC, excelInfo, isSlot } from "@/lib/memoria/sin-bc";
+import { EXCEL_SLOT_COOKIE, NEW_SLOT, REGISTRY_YEAR, SIN_BC, excelInfo, isSlot } from "@/lib/memoria/sin-bc";
 import { companyKey, loadValues } from "@/lib/memoria/store";
 
 /*
@@ -87,8 +87,9 @@ export type TrackingScope = {
 /** Documento calculado y valores guardados de la empresa activa. */
 export async function loadReportData(src: ReportSource, year: number, lang: Lang) {
   if (src.kind === "excel") {
-    const saved = await loadValues(src.key, year);
-    return { doc: buildMemoria(new Ledger([], []), year, excelInfo(saved), lang), saved, fetchedAt: "" };
+    // Nombre y NRT guardados con la empresa (p. ej. creada a mano) si el ejercicio todavía no los tiene.
+    const [saved, reg] = await Promise.all([loadValues(src.key, year), loadValues(src.key, REGISTRY_YEAR)]);
+    return { doc: buildMemoria(new Ledger([], []), year, excelInfo({ ...reg, ...saved }), lang), saved, fetchedAt: "" };
   }
   const [data, saved] = await Promise.all([src.ledger(year), loadValues(src.key, year)]);
   return { doc: buildMemoria(new Ledger(data.entries, data.accounts), year, data.info, lang), saved, fetchedAt: data.fetchedAt };

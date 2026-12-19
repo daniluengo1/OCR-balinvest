@@ -90,7 +90,12 @@ export type Block =
  * Texto por secciones que se puede editar y omitir sección a sección (nota 4).
  * title vacío = texto introductorio sin número. Ver lib/memoria/sections.ts.
  */
-export type SectionsBlock = { t: "sections"; id: string; note: number; items: { key: string; title: string; body: string }[] };
+export type SectionItem = { key: string; title: string; body: string };
+/**
+ * templates: plantillas por defecto que se pueden elegir (la elegida se guarda en «<id>.plantilla»;
+ * sin valor = la primera, que es la misma que items).
+ */
+export type SectionsBlock = { t: "sections"; id: string; note: number; items: SectionItem[]; templates?: { key: string; label: string; items: SectionItem[] }[] };
 
 export type Note = { num: number; title: string; blocks: Block[] };
 

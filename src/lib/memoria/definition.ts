@@ -468,7 +468,13 @@ function nota4(c: Ctx): Note {
     } else parts[parts.length - 1].push(b as Parameters<typeof toBody>[0][number]);
   }
   items.forEach((it, i) => (it.body = toBody(parts[i])));
-  return { num: 4, title: c.t("Normes de registre i valoració", "Normas de registro y valoración"), blocks: [{ t: "sections", id: "n4", note: 4, items }] };
+  // Plantilla para sociedades: provisional («Test») hasta tener el texto definitivo.
+  const societats = items.map((it) => ({ ...it, body: "Test" }));
+  const templates = [
+    { key: "bc", label: c.t("Empreses de BC", "Empresas de BC"), items },
+    { key: "societats", label: c.t("Societats", "Sociedades"), items: societats },
+  ];
+  return { num: 4, title: c.t("Normes de registre i valoració", "Normas de registro y valoración"), blocks: [{ t: "sections", id: "n4", note: 4, items, templates }] };
 }
 
 /** Subcuentas NAC (0xx) y EST (1xx) del plan de cuentas de 9 dígitos. */

@@ -59,12 +59,31 @@ export function parseBody(body: string): Simple[] {
 
 export const secKey = (b: SectionsBlock, key: string, what: "off" | "title" | "text") => `${b.id}.${key}.${what}`;
 
+/** Valor guardado con la plantilla elegida (sin valor = la primera). */
+export const templateKey = (b: SectionsBlock) => `${b.id}.plantilla`;
+
+/** Plantilla elegida (su clave) y sus secciones por defecto. */
+export function activeTemplate(b: SectionsBlock, saved: SavedValues): { key: string | null; items: SectionsBlock["items"] } {
+  const chosen = saved[templateKey(b)];
+  const tpl = b.templates?.find((x) => x.key === chosen) ?? b.templates?.[0];
+  return tpl ? { key: tpl.key, items: tpl.items } : { key: null, items: b.items };
+}
+
+/** Valores guardados para cambiar de plantilla: borra lo editado u omitido en cualquiera de ellas. */
+export function templateChanges(b: SectionsBlock, saved: SavedValues, key: string): [string, unknown][] {
+  const keys = new Set([...b.items, ...(b.templates ?? []).flatMap((x) => x.items)].map((x) => x.key));
+  const out: [string, unknown][] = [];
+  for (const k of keys) for (const w of ["off", "title", "text"] as const) if (secKey(b, k, w) in saved) out.push([secKey(b, k, w), null]);
+  out.push([templateKey(b), key === b.templates?.[0]?.key ? null : key]);
+  return out;
+}
+
 export type SectionState = { key: string; num: string | null; title: string; body: string; off: boolean; edited: boolean; defTitle: string };
 
 /** Estado de cada sección con su número (las omitidas no cuentan para la numeración). */
 export function sectionStates(b: SectionsBlock, saved: SavedValues): SectionState[] {
   let n = 0;
-  return b.items.map((it) => {
+  return activeTemplate(b, saved).items.map((it) => {
     const off = saved[secKey(b, it.key, "off")] === true;
     const st = saved[secKey(b, it.key, "title")];
     const sb = saved[secKey(b, it.key, "text")];

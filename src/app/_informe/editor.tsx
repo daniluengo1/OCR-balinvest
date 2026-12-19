@@ -3,16 +3,19 @@
 import Image from "next/image";
 import { useRouter } from "next/navigation";
 import { createPortal } from "react-dom";
-import { registerFlush } from "./pending";
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
+import { flushPending, registerFlush } from "./pending";
+import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
 import { countryCode, countryOptions } from "@/lib/countries";
 import { t as tr, type Lang, type TKey } from "@/lib/i18n";
 import { EXCEL_INFO, applyChanges, excelCompanyInfo, excelEntries, excelSlot, planExcelImport, removeChanges, type ExcelCell, type ExcelCompany } from "@/lib/memoria/excel-import";
 import { cellKey, fillText, findDefault, hiddenRows, isComputed, makeResolver, noteKey, noteOf, rowsOf } from "@/lib/memoria/resolve";
-import { parseBody, secKey, sectionStates, type SectionState } from "@/lib/memoria/sections";
+import { activeTemplate, parseBody, secKey, sectionStates, templateChanges, type SectionState } from "@/lib/memoria/sections";
 import type { Block, Col, FieldItem, MemoriaDoc, Row, SavedValues, SectionsBlock, TableBlock } from "@/lib/memoria/types";
 import { readXlsx, type XSheets } from "@/lib/memoria/xlsx-read";
 import { loadExcelSlotAction, refreshLedgerAction, reloadReportAction, saveFieldAction, saveFieldsAction } from "./actions";
+import { excelCompanySavedAction, registerExcelCompanyAction, saveTempCompanyAction } from "./sin-bc-actions";
+import { notifySinBcChanged } from "./sin-bc-select";
+import { TEMP_SLOT } from "@/lib/memoria/sin-bc";
 import { IconBalance, IconChart, IconDoc, IconDownload, IconMail, IconRefresh, IconUpload, PageHeader, btnPrimary, btnSecondary } from "../ui";
 
 export type View = "b2" | "b1" | "b3";
@@ -287,6 +290,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
         />
 
         <SinBcBanner />
+        <TempCompanyBanner />
 
         {issues.length > 0 && (
           <div role="alert" className="flex items-start gap-3 rounded-xl border-2 border-red-500 bg-red-50 px-4 py-3 font-sans text-red-900">
@@ -430,6 +434,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
             ))
           )}
         </article>
+        <BackToTop />
       </div>
     </EditorCtx.Provider>
   );
@@ -464,6 +469,37 @@ function RefreshButton({ year, fetchedAt }: { year: number; fetchedAt: string })
         {pending ? t("refreshing") : t("refresh")}
       </button>
       {err && <span className="text-red-700 dark:text-red-400">{err}</span>}
+    </div>
+  );
+}
+
+/**
+ * Botón «volver arriba»: aparece al bajar por la página, abajo a la izquierda del contenido
+ * (pegado a la columna del informe, así no tapa la barra lateral).
+ */
+function BackToTop() {
+  const { t } = useEd();
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    const onScroll = () => setShow(window.scrollY > 400);
+    onScroll();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+  return (
+    <div className="pointer-events-none sticky bottom-0 z-10 h-0">
+      <button
+        type="button"
+        aria-label={t("backToTop")}
+        title={t("backToTop")}
+        tabIndex={show ? 0 : -1}
+        onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+        className={`absolute bottom-5 left-1 flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg ring-1 ring-indigo-700/20 transition-opacity hover:bg-indigo-700 ${show ? "pointer-events-auto opacity-100" : "opacity-0"}`}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+          <path d="M12 19V5M5 12l7-7 7 7" />
+        </svg>
+      </button>
     </div>
   );
 }
@@ -1027,12 +1063,40 @@ function CellView({ tb, row, col }: { tb: TableBlock; row: Row; col: Col }) {
 /* ------------------------------------------------------------------ */
 
 function SectionsView({ b }: { b: SectionsBlock }) {
-  const { saved, set, t } = useEd();
+  const { saved, set, setMany, t } = useEd();
   const [editing, setEditing] = useState<string | null>(null);
   const states = sectionStates(b, saved);
   const omitted = states.filter((s) => s.off);
+  const tpl = activeTemplate(b, saved).key;
+  // Cambiar de plantilla sustituye el texto: si hay algo editado u omitido, se pide confirmación.
+  const chooseTemplate = (key: string) => {
+    if (key === tpl) return;
+    if (states.some((s) => s.edited || s.off) && !confirm(t("secTplConfirm"))) return;
+    setEditing(null);
+    setMany(templateChanges(b, saved, key), undefined, undefined, false);
+  };
   return (
     <div className="flex flex-col gap-3">
+      {b.templates && b.templates.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2 font-sans text-xs text-zinc-600">
+          <span>{t("secTemplate")}</span>
+          <div className="inline-flex overflow-hidden rounded-md border border-zinc-300" role="group" aria-label={t("secTemplate")}>
+            {b.templates.map((x, i) => (
+              <Fragment key={x.key}>
+                {i > 0 && <span className="w-px bg-zinc-300" />}
+                <button
+                  type="button"
+                  aria-pressed={tpl === x.key}
+                  onClick={() => chooseTemplate(x.key)}
+                  className={`px-3 py-1 font-semibold ${tpl === x.key ? "bg-indigo-600 text-white" : "bg-white text-zinc-600 hover:bg-zinc-100"}`}
+                >
+                  {x.label}
+                </button>
+              </Fragment>
+            ))}
+          </div>
+        </div>
+      )}
       {states
         .filter((s) => !s.off)
         .map((s) => (
@@ -1061,8 +1125,8 @@ function SectionsView({ b }: { b: SectionsBlock }) {
 }
 
 function SectionItem({ b, s, editing, onEdit }: { b: SectionsBlock; s: SectionState; editing: boolean; onEdit: (on: boolean) => void }) {
-  const { set, t } = useEd();
-  const def = b.items.find((x) => x.key === s.key)!;
+  const { set, saved, t } = useEd();
+  const def = activeTemplate(b, saved).items.find((x) => x.key === s.key)!;
   const linkBtn = "font-sans text-xs font-medium";
   return (
     <div className={`flex flex-col gap-2 ${editing ? "rounded-lg bg-indigo-50/50 p-3 ring-1 ring-indigo-200" : ""}`}>
@@ -1145,7 +1209,7 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
   const excelMode = source.kind === "excel";
   const input = useRef<HTMLInputElement>(null);
   // base: valores de la empresa en la que se importará (en una empresa sin BC puede ser otra).
-  const [file, setFile] = useState<{ name: string; sheets: XSheets; company: ExcelCompany | null; slot?: string; base: SavedValues } | null>(null);
+  const [file, setFile] = useState<{ name: string; sheets: XSheets; company: ExcelCompany | null; slot?: string; base: SavedValues; askSave?: boolean } | null>(null);
   const [zeros, setZeros] = useState(true);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -1161,18 +1225,24 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
       const company = excelCompanyInfo(sheets);
       let slot: string | undefined;
       let base = saved;
+      let askSave = false;
       if (excelMode) {
         // Empresa sin BC: el Excel dice qué empresa es; si es otra, se importa en la suya.
         if (!company) throw new Error(t("xlNeedCompany"));
         slot = excelSlot(company);
-        if (slot !== source.slot) {
+        // Si todavía no está guardada en la app, se pregunta si se quiere guardar.
+        const st = await excelCompanySavedAction(slot, doc.year);
+        if (!st.ok) throw new Error(st.error ?? "Error");
+        askSave = !st.saved;
+        if (askSave) base = {};
+        else if (slot !== source.slot) {
           const r = await loadExcelSlotAction(doc.year, slot);
           if (!r.ok) throw new Error(r.error ?? "Error");
           base = r.saved ?? {};
         }
       }
       setZeros(true);
-      setFile({ name: f.name, sheets, company, slot, base });
+      setFile({ name: f.name, sheets, company, slot, base, askSave });
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1216,14 +1286,28 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
           setZeros={setZeros}
           company={excelMode ? file.company : null}
           other={excelMode && file.slot !== source.slot && Object.keys(file.base).length > 0}
+          askSave={!!file.askSave}
           onCancel={() => setFile(null)}
-          onApply={() => {
+          onApply={async (keep = true) => {
             const when = new Date().toLocaleDateString("es-ES");
             const changes = applyChanges(file.base, plan, `${file.name} · ${when} · ${plan.cells.length}`);
-            if (excelMode && file.company) {
+            if (excelMode && file.company && file.slot) {
               changes.push(["n1.nom", file.company.name]);
               if (file.company.nrt) changes.push(["n1.nrt", file.company.nrt]);
-              setMany(changes, file.slot, file.base);
+              if (keep) {
+                // Se guarda en la app (lista de Empresa activa › Sin empresa de BC).
+                const r = await registerExcelCompanyAction(file.slot, file.company.name, file.company.nrt);
+                if (!r.ok) return setErr(r.error ?? "Error");
+                setMany(changes, file.slot, file.base);
+              } else {
+                // Sin guardar: va a la empresa «temporal», que se vacía antes de cada importación.
+                const prev = await loadExcelSlotAction(doc.year, TEMP_SLOT);
+                if (!prev.ok) return setErr(prev.error ?? "Error");
+                const keys = new Set(changes.map(([k]) => k));
+                for (const k of Object.keys(prev.saved ?? {})) if (!keys.has(k)) changes.push([k, null]);
+                setMany(changes, TEMP_SLOT, {});
+              }
+              notifySinBcChanged();
             } else setMany(changes, undefined, undefined, true);
             setFile(null);
           }}
@@ -1246,6 +1330,39 @@ function SinBcBanner() {
         <p className="text-indigo-900/80">{t("sinBcText")}</p>
       </div>
       <ExcelImport prominent />
+    </div>
+  );
+}
+
+/** Empresa sin BC importada sin guardar: aviso y botón para guardarla en la app. */
+function TempCompanyBanner() {
+  const { t, saved, source, doc } = useEd();
+  const [pending, start] = useTransition();
+  const [err, setErr] = useState<string | null>(null);
+  if (source.kind !== "excel" || source.slot !== TEMP_SLOT || typeof saved[EXCEL_INFO] !== "string") return null;
+  return (
+    <div className="flex flex-col gap-2 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3 font-sans text-sm text-amber-950 sm:flex-row sm:items-center sm:justify-between">
+      <div>
+        <p className="font-semibold">{t("sinBcTempTitle")}</p>
+        <p className="text-amber-900/80">{t("sinBcTempText")}</p>
+        {err && <p className="text-red-700">{err}</p>}
+      </div>
+      <button
+        type="button"
+        disabled={pending}
+        className={btnPrimary}
+        onClick={() =>
+          start(async () => {
+            setErr(null);
+            await flushPending();
+            const r = await saveTempCompanyAction(doc.year);
+            if (!r.ok) return setErr(r.error ?? "Error");
+            notifySinBcChanged();
+          })
+        }
+      >
+        {t("sinBcTempSave")}
+      </button>
     </div>
   );
 }
@@ -1287,7 +1404,10 @@ function ExcelPreview(p: {
   zeros: boolean;
   setZeros: (v: boolean) => void;
   onCancel: () => void;
-  onApply: () => void;
+  /** keep = false: empresa sin BC importada sin guardarla en la app. */
+  onApply: (keep?: boolean) => void;
+  /** Empresa sin BC todavía no guardada en la app: se pregunta si se guarda. */
+  askSave: boolean;
   /** Empresa sin BC: la que trae el Excel. */
   company: ExcelCompany | null;
   /** La empresa del Excel ya existía y tiene datos: se importa encima de los suyos. */
@@ -1333,9 +1453,20 @@ function ExcelPreview(p: {
           <button type="button" className={btnSecondary} onClick={p.onCancel}>
             {t("xlCancel")}
           </button>
-          <button type="button" className={btnPrimary} disabled={!p.plan.cells.length} onClick={p.onApply}>
-            {t("xlApply")}
-          </button>
+          {p.askSave ? (
+            <>
+              <button type="button" className={btnSecondary} disabled={!p.plan.cells.length} onClick={() => p.onApply(false)}>
+                {t("sinBcApplyTemp")}
+              </button>
+              <button type="button" className={btnPrimary} disabled={!p.plan.cells.length} onClick={() => p.onApply(true)}>
+                {t("sinBcApplySave")}
+              </button>
+            </>
+          ) : (
+            <button type="button" className={btnPrimary} disabled={!p.plan.cells.length} onClick={() => p.onApply()}>
+              {t("xlApply")}
+            </button>
+          )}
         </>
       }
     >
@@ -1346,6 +1477,7 @@ function ExcelPreview(p: {
             {p.company.nrt && <span className="font-normal text-zinc-500"> · NRT {p.company.nrt}</span>}
           </p>
           {p.other && <p className="text-xs text-zinc-600">{t("sinBcOther")}</p>}
+          {p.askSave && <p className="mt-1 text-xs font-medium text-indigo-800">{t("sinBcSaveAsk")}</p>}
           {p.company.year && p.company.year !== p.year && <p className="text-xs text-amber-800">{tr(lang, "xlYearWarn", { excel: p.company.year, any: p.year })}</p>}
         </div>
       )}
