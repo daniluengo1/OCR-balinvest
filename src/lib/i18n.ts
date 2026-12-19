@@ -153,6 +153,8 @@ const DICT = {
   sinBcNewName: ["Raó social", "Razón social"],
   sinBcCreate: ["Crear", "Crear"],
   sinBcOrImport: ["o importar l’Excel de la memòria", "o importar el Excel de la memoria"],
+  sinBcDelete: ["Eliminar aquesta empresa", "Eliminar esta empresa"],
+  sinBcDeleteConfirm: ["Eliminar «{name}»? Surt de la llista i s’esborren totes les seves dades desades de tots els exercicis (imports de l’Excel, textos i estats del Seguiment). No es pot desfer.", "¿Eliminar «{name}»? Sale de la lista y se borran todos sus datos guardados de todos los ejercicios (importes del Excel, textos y estados del Seguiment). No se puede deshacer."],
   sinBcNone: ["Encara no hi ha cap empresa sense BC desada.", "Todavía no hay ninguna empresa sin BC guardada."],
   secTemplate: ["Plantilla:", "Plantilla:"],
   secTplConfirm: ["Has modificat o omès text de la nota 4. Si canvies de plantilla, es perdran aquests canvis i es posarà el text de l’altra plantilla. Vols continuar?", "Has modificado u omitido texto de la nota 4. Si cambias de plantilla, se perderán estos cambios y se pondrá el texto de la otra plantilla. ¿Quieres continuar?"],

@@ -4,7 +4,7 @@ import { refresh } from "next/cache";
 import { defaultYear } from "@/lib/i18n";
 import { excelSlot } from "@/lib/memoria/excel-import";
 import { NEW_SLOT, REGISTRY_YEAR, TEMP_SLOT, isSlot } from "@/lib/memoria/sin-bc";
-import { loadTrackingRows, loadValues, saveValues } from "@/lib/memoria/store";
+import { deleteCompanyValues, loadTrackingRows, loadValues, saveValues } from "@/lib/memoria/store";
 import type { SavedValues } from "@/lib/memoria/types";
 import { excelKeyFor, excelKeyPrefix, getReportSource, setExcelSlot } from "./source";
 
@@ -90,6 +90,23 @@ export async function createExcelCompanyAction(name: string): Promise<{ ok: bool
   await setExcelSlot(slot);
   refresh();
   return { ok: true, slot };
+}
+
+/**
+ * Elimina una empresa sin BC: sale de la lista y se borran todos sus datos guardados de todos los
+ * ejercicios (importes del Excel, textos, estados del Seguiment). Si era la abierta, se cierra.
+ */
+export async function deleteExcelCompanyAction(slot: string): Promise<{ ok: boolean; error?: string }> {
+  const src = await getReportSource();
+  if (src?.kind !== "excel" || !isSlot(slot) || slot === NEW_SLOT) return { ok: false, error: "Empresa no vàlida" };
+  try {
+    await deleteCompanyValues(await excelKeyFor(slot));
+    if (src.slot === slot) await setExcelSlot(NEW_SLOT);
+    refresh();
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
 }
 
 /** Guarda en la app la empresa importada «sin guardar» (copia sus datos del ejercicio a su propia clave). */

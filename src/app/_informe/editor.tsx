@@ -14,7 +14,7 @@ import type { Block, Col, FieldItem, MemoriaDoc, Row, SavedValues, SectionsBlock
 import { readXlsx, type XSheets } from "@/lib/memoria/xlsx-read";
 import { loadExcelSlotAction, refreshLedgerAction, reloadReportAction, saveFieldAction, saveFieldsAction } from "./actions";
 import { excelCompanySavedAction, registerExcelCompanyAction, saveTempCompanyAction } from "./sin-bc-actions";
-import { notifySinBcChanged } from "./sin-bc-select";
+import { SIN_BC_EXCEL, notifySinBcChanged, takePendingExcel } from "./sin-bc-select";
 import { TEMP_SLOT } from "@/lib/memoria/sin-bc";
 import { IconBalance, IconChart, IconDoc, IconDownload, IconMail, IconRefresh, IconUpload, PageHeader, btnPrimary, btnSecondary } from "../ui";
 
@@ -434,6 +434,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
             ))
           )}
         </article>
+        <div aria-hidden className="h-12" />
         <BackToTop />
       </div>
     </EditorCtx.Provider>
@@ -479,28 +480,37 @@ function RefreshButton({ year, fetchedAt }: { year: number; fetchedAt: string })
  */
 function BackToTop() {
   const { t } = useEd();
-  const [show, setShow] = useState(false);
+  // Lo que se ha desplazado: la ventana o, en apps con la página dentro de un contenedor con scroll, ese contenedor.
+  const [target, setTarget] = useState<Window | HTMLElement | null>(null);
   useEffect(() => {
-    const onScroll = () => setShow(window.scrollY > 400);
-    onScroll();
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    const onScroll = (e: Event) => {
+      const el = e.target instanceof HTMLElement ? e.target : window;
+      // Scrolls pequeños (tablas, cuadros de texto, listas) no cuentan.
+      if (el instanceof HTMLElement && el.clientHeight < window.innerHeight * 0.6) return;
+      const top = el instanceof HTMLElement ? el.scrollTop : window.scrollY;
+      setTarget(top > 300 ? el : null);
+    };
+    document.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    // Si la página ya estaba desplazada al cargar (p. ej. al volver atrás), se muestra sin esperar a otro scroll.
+    const raf = requestAnimationFrame(() => window.scrollY > 300 && setTarget(window));
+    return () => {
+      cancelAnimationFrame(raf);
+      document.removeEventListener("scroll", onScroll, { capture: true });
+    };
   }, []);
+  if (!target) return null;
   return (
-    <div className="pointer-events-none sticky bottom-0 z-10 h-0">
-      <button
-        type="button"
-        aria-label={t("backToTop")}
-        title={t("backToTop")}
-        tabIndex={show ? 0 : -1}
-        onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
-        className={`absolute bottom-5 left-1 flex h-8 w-8 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg ring-1 ring-indigo-700/20 transition-opacity hover:bg-indigo-700 ${show ? "pointer-events-auto opacity-100" : "opacity-0"}`}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-          <path d="M12 19V5M5 12l7-7 7 7" />
-        </svg>
-      </button>
-    </div>
+    <button
+      type="button"
+      aria-label={t("backToTop")}
+      title={t("backToTop")}
+      onClick={() => target.scrollTo({ top: 0, behavior: "smooth" })}
+      className="fixed right-4 bottom-4 z-20 flex h-10 w-10 items-center justify-center rounded-full bg-indigo-600 text-white shadow-lg ring-1 ring-indigo-700/20 hover:bg-indigo-700"
+    >
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d="M12 19V5M5 12l7-7 7 7" />
+      </svg>
+    </button>
   );
 }
 
@@ -1215,6 +1225,22 @@ function ExcelImport({ prominent = false }: { prominent?: boolean }) {
   const [err, setErr] = useState<string | null>(null);
   const plan = useMemo(() => (file ? planExcelImport(doc, file.base, file.sheets, { zeros, estats: true }) : null), [file, zeros, doc, excelMode]);
   const info = typeof saved[EXCEL_INFO] === "string" ? (saved[EXCEL_INFO] as string) : null;
+
+  // Excel elegido en Empresa activa › Sin empresa de BC › Nueva › importar: se procesa aquí.
+  const onFileRef = useRef<(f: File) => void>(() => {});
+  useEffect(() => {
+    onFileRef.current = onFile;
+  });
+  useEffect(() => {
+    if (!excelMode) return;
+    const pick = () => {
+      const f = takePendingExcel();
+      if (f) onFileRef.current(f);
+    };
+    pick();
+    window.addEventListener(SIN_BC_EXCEL, pick);
+    return () => window.removeEventListener(SIN_BC_EXCEL, pick);
+  }, [excelMode]);
 
   async function onFile(f: File) {
     setBusy(true);

@@ -1,4 +1,6 @@
 import { NextResponse } from 'next/server';
+import { cookies } from 'next/headers';
+import { USER_EMAIL_COOKIE, limitCompaniesForUser } from '@/lib/bc/user-access';
 import prisma from '@/lib/prisma';
 import { getSettingsStorageInfo } from '@/lib/cache';
 import {
@@ -28,6 +30,8 @@ export async function GET() {
     if (config.tenantId && config.clientId && config.clientSecret) {
       try {
         companies = await getBcCompanies();
+        // Limitar empresas por usuario de BC (Setup). Desactivado por defecto: la lista no cambia.
+        companies = await limitCompaniesForUser(companies, (await cookies()).get(USER_EMAIL_COOKIE)?.value);
         connectionStatus = 'connected';
 
         // Migración automática: si un usuario ya estaba conectado por cookies/navegador pero la

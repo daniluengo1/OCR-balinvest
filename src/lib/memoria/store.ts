@@ -191,3 +191,16 @@ export async function saveValues(key: string, year: number, entries: [string, un
     console.warn("[memoria/store] saveValues fallback:", (err as Error).message);
   }
 }
+
+/** Borra todos los valores de una empresa, de todos los ejercicios (empresa sin BC eliminada). */
+export async function deleteCompanyValues(key: string): Promise<void> {
+  for (const k of [...memFallback.keys()]) if (k.startsWith(`${key}::`)) memFallback.delete(k);
+  const db = memoriaDb();
+  if (db) {
+    await db.ready;
+    await db.sql`delete from memoria_values where company_key = ${key}`;
+    return;
+  }
+  await ensureTable();
+  await prisma.memoriaValue.deleteMany({ where: { companyKey: key } });
+}

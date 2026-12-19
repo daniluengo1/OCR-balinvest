@@ -27,6 +27,7 @@ import { useCompany } from '@/contexts/CompanyContext';
 import { MailSettingsCard } from '@/app/_informe/mail-settings';
 import { BrandingSettingsCard } from '@/components/BrandingSettingsCard';
 import { SubtenantsSettingsCard } from '@/components/SubtenantsSettingsCard';
+import BcUserAccessPanel from '@/components/BcUserAccessPanel';
 
 export default function SettingsPage() {
   const { companies: ctxCompanies, refreshCompanies } = useCompany();
@@ -1277,6 +1278,9 @@ export default function SettingsPage() {
 
       {/* Correo desde el que se envían los comptes anuals */}
       <MailSettingsCard lang="es" className="max-w-none" />
+
+      {/* Limitar empresas por usuario de BC (desactivado por defecto) */}
+      <BcUserAccessPanel />
 
       {/* Régimen Fiscal por Empresa (España / Andorra) */}
       <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-5">

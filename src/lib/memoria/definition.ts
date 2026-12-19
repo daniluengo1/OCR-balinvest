@@ -11,9 +11,13 @@ import type { Ledger } from "./ledger";
 import { toBody } from "./sections";
 import type { Block, Cell, Col, MemoriaDoc, Note, Row, SectionsBlock, TableBlock } from "./types";
 
-export type CompanyInfoLite = { name: string; nrt: string; email: string; phone: string; address: string; address2: string; city: string; state?: string; registrationNo?: string; activity?: string; contactPerson?: string; fullError?: string };
+export type CompanyInfoLite = { name: string; nrt: string; email: string; phone: string; address: string; address2: string; city: string; postalCode?: string; state?: string; registrationNo?: string; activity?: string; contactPerson?: string; fullError?: string };
 
 /** Valores de relleno de BC (solo X, ceros o guiones, p. ej. "XXXXXX" o "X-000000-X") se tratan como vacíos. */
+/** Parroquia a partir del código postal de Andorra (AD100 Canillo … AD700 Escaldes-Engordany). */
+const PARROQUIES = ["", "Canillo", "Encamp", "Ordino", "La Massana", "Andorra la Vella", "Sant Julià de Lòria", "Escaldes-Engordany"];
+export const parroquiaFromPostal = (cp?: string) => PARROQUIES[Number(cp?.trim().toUpperCase().match(/^AD ?([1-7])\d\d$/)?.[1] ?? 0)];
+
 const clean = (v?: string) => (v && !/^[X0\s.-]*$/i.test(v.trim()) ? v.trim() : "");
 
 /** "C/ DE LA GRAU, 8, 6E, 2NA" → carrer, núm, pis y porta (los dos últimos, solo la parte numérica). */
@@ -224,7 +228,7 @@ function nota1(c: Ctx): Note {
         t: "fields",
         title: c.t("1.1.7. Domicili social (pot coincidir o no amb el domicili fiscal)", "1.1.7. Domicilio social (puede coincidir o no con el domicilio fiscal)"),
         items: [
-          { id: "n1.parroquia", label: c.t("Parròquia", "Parroquia"), def: clean(i.state), src: "County" },
+          { id: "n1.parroquia", label: c.t("Parròquia", "Parroquia"), def: clean(i.state) || parroquiaFromPostal(i.postalCode), src: c.t("County (si és buit, segons el codi postal)", "County (si está vacío, según el código postal)") },
           { id: "n1.poblacio", label: c.t("Població", "Población"), def: clean(i.city), src: "City" },
           { id: "n1.carrer", label: c.t("Carrer", "Calle"), def: adr.carrer, src: adrSrc, wide: true },
           { id: "n1.num", label: c.t("Núm", "Núm"), def: adr.num, src: adrSrc },
