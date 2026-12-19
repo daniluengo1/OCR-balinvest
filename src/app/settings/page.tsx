@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import SetupIndex from '@/components/SetupIndex';
 import {
   CheckCircle2,
   AlertCircle,
@@ -631,7 +632,9 @@ export default function SettingsPage() {
   };
 
   return (
-    <div className="p-8 max-w-5xl mx-auto space-y-8">
+    <div className="p-8 max-w-[83rem] mx-auto xl:grid xl:grid-cols-[13rem_minmax(0,1fr)] xl:gap-8">
+      <SetupIndex />
+      <div id="setup-content" className="min-w-0 space-y-8">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
         <div>
@@ -660,11 +663,13 @@ export default function SettingsPage() {
       </div>
 
       {/* Personalización de apariencia: Logo, color superior y Modo Día / Noche */}
-      <BrandingSettingsCard />
+      <div id="apariencia" data-setup-title="Apariencia y marca" className="scroll-mt-16 xl:scroll-mt-8">
+        <BrandingSettingsCard />
+      </div>
 
       {/* Estado actual de la conexión */}
       {status === 'success' && (
-        <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-start gap-3">
+        <div id="conexion" data-setup-title="Estado de la conexión" className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-start gap-3 scroll-mt-16 xl:scroll-mt-8">
           <CheckCircle2 className="text-emerald-600 mt-0.5 flex-shrink-0" size={20} />
           <div>
             <h3 className="text-sm font-semibold text-emerald-900">Conexión activa con Business Central</h3>
@@ -683,7 +688,7 @@ export default function SettingsPage() {
       )}
 
       {status === 'error' && (
-        <div className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3">
+        <div id="conexion" data-setup-title="Estado de la conexión" className="bg-red-50 border border-red-200 rounded-xl p-4 flex items-start gap-3 scroll-mt-16 xl:scroll-mt-8">
           <AlertCircle className="text-red-600 mt-0.5 flex-shrink-0" size={20} />
           <div>
             <h3 className="text-sm font-semibold text-red-900">Error de conexión</h3>
@@ -693,7 +698,7 @@ export default function SettingsPage() {
       )}
 
       {/* Formulario de Credenciales */}
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-6">
+      <div id="credenciales" data-setup-title="Credenciales de Microsoft" className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-6 scroll-mt-16 xl:scroll-mt-8">
         <div className="flex items-center gap-2 border-b border-gray-100 pb-4">
           <KeyRound className="text-indigo-600" size={20} />
           <h2 className="text-base font-semibold text-gray-900">Credenciales de Microsoft Entra (Azure AD)</h2>
@@ -806,10 +811,12 @@ export default function SettingsPage() {
       </div>
 
       {/* Subtenants / Entornos BC Adicionales (Multi-Tenant Gestoría) */}
-      <SubtenantsSettingsCard primaryTenantId={tenantId} primaryClientId={clientId} />
+      <div id="subtenants" data-setup-title="Entornos BC adicionales" className="scroll-mt-16 xl:scroll-mt-8">
+        <SubtenantsSettingsCard primaryTenantId={tenantId} primaryClientId={clientId} />
+      </div>
 
       {/* Tarjeta de Inteligencia Artificial (Google Gemini Vision) */}
-      <div className="bg-white border border-purple-200/80 rounded-xl shadow-sm p-6 space-y-5">
+      <div id="ia" data-setup-title="Inteligencia artificial" className="bg-white border border-purple-200/80 rounded-xl shadow-sm p-6 space-y-5 scroll-mt-16 xl:scroll-mt-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-purple-100 pb-4">
           <div className="flex items-start sm:items-center gap-3">
             <div className="p-2.5 bg-purple-50 text-purple-600 rounded-xl border border-purple-200">
@@ -942,7 +949,7 @@ export default function SettingsPage() {
       </div>
 
       {/* Tarjeta de Política de Fecha de Registro (Posting Date) */}
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-6">
+      <div id="fecha-registro" data-setup-title="Fecha de registro" className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-6 scroll-mt-16 xl:scroll-mt-8">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
           <div className="flex items-start sm:items-center gap-3">
             <div className="p-2 bg-indigo-50 text-indigo-600 rounded-lg">
@@ -1071,7 +1078,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Módulos y Funcionalidades Opcionales */}
-        <div className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm space-y-4">
+        <div id="modulos" data-setup-title="Módulos adicionales" className="bg-white rounded-xl border border-gray-200 p-6 shadow-sm space-y-4 scroll-mt-16 xl:scroll-mt-8">
           <div className="flex items-center justify-between border-b border-gray-100 pb-3">
             <div>
               <h2 className="text-base font-semibold text-gray-900 flex items-center gap-2">
@@ -1277,13 +1284,17 @@ export default function SettingsPage() {
       </div>
 
       {/* Correo desde el que se envían los comptes anuals */}
-      <MailSettingsCard lang="es" className="max-w-none" />
+      <div id="correo" data-setup-title="Correo de envío" className="scroll-mt-16 xl:scroll-mt-8">
+        <MailSettingsCard lang="es" className="max-w-none" />
+      </div>
 
       {/* Limitar empresas por usuario de BC (desactivado por defecto) */}
-      <BcUserAccessPanel />
+      <div id="usuarios-bc" data-setup-title="Empresas por usuario" className="scroll-mt-16 xl:scroll-mt-8">
+        <BcUserAccessPanel />
+      </div>
 
       {/* Régimen Fiscal por Empresa (España / Andorra) */}
-      <div className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-5">
+      <div id="regimen-fiscal" data-setup-title="Régimen fiscal" className="bg-white border border-gray-200 rounded-xl shadow-sm p-6 space-y-5 scroll-mt-16 xl:scroll-mt-8">
         <div className="flex items-start justify-between border-b border-gray-100 pb-4">
           <div className="flex items-center gap-2.5">
             <div className="w-9 h-9 rounded-lg bg-indigo-50 border border-indigo-100 flex items-center justify-center text-indigo-600">
@@ -1484,7 +1495,7 @@ export default function SettingsPage() {
       </div>
 
       {/* Guía Paso a Paso para obtener las credenciales */}
-      <div className="bg-indigo-50/50 border border-indigo-100 rounded-xl overflow-hidden shadow-sm">
+      <div id="guia" data-setup-title="Guía de configuración" className="bg-indigo-50/50 border border-indigo-100 rounded-xl overflow-hidden shadow-sm scroll-mt-16 xl:scroll-mt-8">
         <button
           onClick={() => setShowInstructions(!showInstructions)}
           className="w-full flex items-center justify-between p-5 text-left font-semibold text-indigo-950 hover:bg-indigo-50/80 transition-colors"
@@ -1560,6 +1571,7 @@ export default function SettingsPage() {
         )}
       </div>
 
+      </div>
     </div>
   );
 }

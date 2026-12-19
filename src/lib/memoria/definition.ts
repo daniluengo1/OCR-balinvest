@@ -6,6 +6,7 @@
  * buildMemoria() genera el documento con los importes calculados desde BC.
  */
 import type { Lang } from "@/lib/i18n";
+import { splitAddress } from "./adreca";
 import { buildEstats } from "./estats";
 import type { Ledger } from "./ledger";
 import { toBody } from "./sections";
@@ -19,14 +20,6 @@ const PARROQUIES = ["", "Canillo", "Encamp", "Ordino", "La Massana", "Andorra la
 export const parroquiaFromPostal = (cp?: string) => PARROQUIES[Number(cp?.trim().toUpperCase().match(/^AD ?([1-7])\d\d$/)?.[1] ?? 0)];
 
 const clean = (v?: string) => (v && !/^[X0\s.-]*$/i.test(v.trim()) ? v.trim() : "");
-
-/** "C/ DE LA GRAU, 8, 6E, 2NA" → carrer, núm, pis y porta (los dos últimos, solo la parte numérica). */
-function splitAddress(addr: string) {
-  const p = clean(addr).split(",").map((s) => s.trim()).filter(Boolean);
-  const digits = (s?: string) => s?.match(/^\d+/)?.[0] ?? s ?? "";
-  if (p.length < 2) return { carrer: p[0] ?? "", num: "", pis: "", porta: "" };
-  return { carrer: p[0], num: p[1] ?? "", pis: digits(p[2]), porta: digits(p[3]) };
-}
 
 const MONTHS_CA = ["gener", "febrer", "març", "abril", "maig", "juny", "juliol", "agost", "setembre", "octubre", "novembre", "desembre"];
 const MONTHS_ES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
@@ -194,8 +187,8 @@ const IF_YES = (c: Ctx) => c.t("En cas afirmatiu, criteris seguits en el registr
 
 function nota1(c: Ctx): Note {
   const i = c.info;
-  const adr = splitAddress(i.address);
-  const adrSrc = c.t("Address (separat en carrer, número, pis i porta)", "Address (separado en calle, número, piso y puerta)");
+  const adr = splitAddress(clean(i.address));
+  const adrSrc = c.t("Address (separat en carrer, número, escala, pis i porta)", "Address (separado en calle, número, escalera, piso y puerta)");
   // BC no deja leer la ficha completa (normalmente 403 por permisos): se avisa en pantalla (no sale en el PDF).
   const noAccess = i.fullError ? c.t(" · BC no permet llegir aquest camp (vegeu l’avís de la nota 1)", " · BC no permite leer este campo (ver el aviso de la nota 1)") : "";
   const noAccessWarn: Block[] = i.fullError
@@ -232,10 +225,10 @@ function nota1(c: Ctx): Note {
           { id: "n1.poblacio", label: c.t("Població", "Población"), def: clean(i.city), src: "City" },
           { id: "n1.carrer", label: c.t("Carrer", "Calle"), def: adr.carrer, src: adrSrc, wide: true },
           { id: "n1.num", label: c.t("Núm", "Núm"), def: adr.num, src: adrSrc },
-          { id: "n1.esc", label: c.t("Esc", "Esc") },
+          { id: "n1.esc", label: c.t("Esc", "Esc"), def: adr.esc, src: adrSrc },
           { id: "n1.pis", label: c.t("Pis", "Piso"), def: adr.pis, src: adrSrc },
           { id: "n1.porta", label: c.t("Porta", "Puerta"), def: adr.porta, src: adrSrc },
-          { id: "n1.complement", label: c.t("Complement adreça", "Complemento dirección"), def: clean(i.address2), src: "Address 2", wide: true },
+          { id: "n1.complement", label: c.t("Complement adreça", "Complemento dirección"), def: [adr.resta, clean(i.address2)].filter(Boolean).join(", "), src: c.t("Resta d’Address (edifici, bloc, local…) + Address 2", "Resto de Address (edificio, bloque, local…) + Address 2"), wide: true },
         ],
       },
       { t: "fields", title: c.t("1.1.8. Dades registrals", "1.1.8. Datos registrales"), items: [{ id: "n1.registre", label: c.t("Número de registre", "Número de registro"), def: clean(i.registrationNo), src: `Registration No.${noAccess}` }, { id: "n1.dataregistre", label: c.t("Data de registre", "Fecha de registro") }] },
