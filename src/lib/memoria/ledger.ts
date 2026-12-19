@@ -96,6 +96,40 @@ export class Ledger {
     return r2(s);
   }
 
+  /**
+   * Movimiento de cada cuenta de PiG por mes (0 = enero) del año `y`, sin regularización.
+   * A diferencia de `chg`, incluye los gastos e ingresos registrados en el asiento de apertura del 01/01: BC también los cuenta.
+   */
+  chgByMonth(y: number): Map<string, number[]> {
+    const p = `${y}-`;
+    const out = new Map<string, number[]>();
+    for (const e of this.entries) {
+      if (!isPyg(e.acc) || !e.date.startsWith(p) || this.isClosing(e)) continue;
+      const m = out.get(e.acc) ?? new Array<number>(12).fill(0);
+      m[Number(e.date.slice(5, 7)) - 1] += e.amt;
+      out.set(e.acc, m);
+    }
+    return out;
+  }
+
+  /** Saldo de cada cuenta en una fecha (AAAA-MM-DD, incluida). */
+  balAt(date: string): Map<string, number> {
+    const out = new Map<string, number>();
+    for (const e of this.entries) if (e.date <= date) out.set(e.acc, (out.get(e.acc) ?? 0) + e.amt);
+    return out;
+  }
+
+  /** Dividendos a cuenta (557) por mes del año `y`; no cuenta su cancelación al aplicar el resultado (documentos con la 129 o la 12x). */
+  dividendsByMonth(y: number): number[] {
+    const p = `${y}-`;
+    const applied = new Set<string>();
+    for (const e of this.entries) if (e.date.startsWith(p) && e.acc.startsWith("12")) applied.add(`${e.date}|${e.doc}`);
+    const out = new Array<number>(12).fill(0);
+    for (const e of this.entries)
+      if (e.date.startsWith(p) && e.acc.startsWith("557") && !isOpening(e) && !applied.has(`${e.date}|${e.doc}`)) out[Number(e.date.slice(5, 7)) - 1] += e.amt;
+    return out;
+  }
+
   /** Resultado del ejercicio `y` (positivo = beneficio): grupos 6 y 7 del año sin regularización. */
   res(y: number): number {
     return r2(-this.chg(["6", "7"], y));

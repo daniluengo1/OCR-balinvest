@@ -1219,11 +1219,11 @@ export default function SettingsPage() {
               <label htmlFor="toggle-informes-mensuales" className="text-sm font-bold text-gray-900 flex items-center gap-2 cursor-pointer">
                 <span>Informes mensuales</span>
                 <span className="text-[10px] bg-sky-50 text-sky-800 font-semibold px-2 py-0.5 rounded border border-sky-200">
-                  En preparación
+                  PDF · Excel
                 </span>
               </label>
               <p className="text-xs text-gray-600 mt-1 leading-relaxed">
-                Informe financiero de cierre de cada mes a partir de los datos de Business Central: cuenta de pérdidas y ganancias por meses, comparativa con el año anterior y balance de situación.
+                Informe financiero de cierre de cada mes a partir de los datos de Business Central: cuenta de pérdidas y ganancias por meses o trimestres, comparativa con el año anterior y balance de situación, en catalán o español.
               </p>
               <p className="text-[11px] text-gray-400 mt-1">
                 Si está desactivado, esta opción se oculta automáticamente del menú lateral para que no la vean los clientes que no la utilicen.

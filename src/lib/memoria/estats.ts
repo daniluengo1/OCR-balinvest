@@ -7,7 +7,7 @@ import { matches, type Ledger } from "./ledger";
 import type { Block, Form, Row, TableBlock } from "./types";
 
 type T = (ca: string, es: string) => string;
-type Line = {
+export type Line = {
   key: string;
   ca: string;
   es: string;
@@ -23,7 +23,7 @@ const r2 = (x: number) => Math.round(x * 100) / 100;
 
 /* ------------------------------ Balanç ------------------------------ */
 
-const ACTIU: Line[] = [
+export const ACTIU: Line[] = [
   { key: "anc", ca: "ACTIU NO CORRENT", es: "ACTIVO NO CORRIENTE", style: "subtotal", sumOf: ["intang", "tang", "invimm", "immfin", "aid"] },
   { key: "intang", ca: "Immobilitzat intangible", es: "Inmovilizado intangible", note: "5", acc: ["20", "280", "290"], style: "indent" },
   { key: "tang", ca: "Immobilitzat tangible", es: "Inmovilizado material", note: "6", acc: ["21", "23", "281", "291"], style: "indent" },
@@ -48,7 +48,7 @@ const ACTIU: Line[] = [
   { key: "total", ca: "TOTAL ACTIU", es: "TOTAL ACTIVO", style: "total", sumOf: ["anc", "ac"] },
 ];
 
-const PASSIU: Line[] = [
+export const PASSIU: Line[] = [
   { key: "pn", ca: "PATRIMONI NET", es: "PATRIMONIO NETO", note: "10", style: "subtotal", sumOf: ["capital", "prima", "reserves", "accprop", "resant", "result", "divcompte"] },
   { key: "capital", ca: "Capital", es: "Capital", acc: ["100", "101", "102", "103", "104"], style: "indent" },
   { key: "prima", ca: "Prima d’emissió", es: "Prima de emisión", acc: ["110"], style: "indent" },
@@ -83,7 +83,7 @@ const PASSIU: Line[] = [
 
 /* -------------------------------- PiG ------------------------------- */
 
-const PIG: Line[] = [
+export const PIG: Line[] = [
   { key: "ingexp", ca: "Ingressos d'explotació", es: "Ingresos de explotación", style: "subtotal", sumOf: ["xifra", "varexist", "treballs", "altresing", "subv"] },
   { key: "xifra", ca: "Import net de la xifra de negoci", es: "Importe neto de la cifra de negocios", note: "12", acc: ["70"], style: "indent" },
   { key: "varexist", ca: "Variació d’existències de productes acabats i en curs de fabricació", es: "Variación de existencias de productos terminados y en curso de fabricación", acc: ["71"], style: "indent" },
