@@ -1,23 +1,51 @@
 import { getReportSource } from "@/app/_informe/source";
 import type { Lang } from "@/lib/i18n";
 import { buildBase, CAMP_VALID, type Base, type Canvis, type Opcions } from "@/lib/informes/informe";
+import { esSaldosAny, Saldos } from "@/lib/informes/saldos";
 import { Ledger } from "@/lib/memoria/ledger";
+import { excelInfo, NEW_SLOT, REGISTRY_YEAR, TEMP_SLOT } from "@/lib/memoria/sin-bc";
 import { loadValues } from "@/lib/memoria/store";
-import { clauInforme, prefix } from "./claus";
+import { CAMP_SALDOS, clauInforme, prefix, sidDe } from "./claus";
 
-export type Carrega = { base: Base; canvis: Canvis; fetchedAt: string; sourceId: string } | { motiu: "sense-empresa" | "sense-bc" };
+export type Carrega =
+  | { base: Base; canvis: Canvis; fetchedAt: string; sourceId: string }
+  /** sense-desar: empresa sin BC sin elegir o importada «sin guardar». */
+  | { motiu: "sense-empresa" | "sense-desar" }
+  /** Empresa sin BC sin saldos importados del mes pedido (`mesos`: los que sí tiene ese año). */
+  | { motiu: "sense-dades"; sourceId: string; empresa: string; mesos: number[] };
 
-/** Datos del informe de la empresa activa (misma copia de la contabilidad de BC que Comptes Anuals) y sus cambios manuales. */
+/**
+ * Datos del informe de la empresa activa y sus cambios manuales. De BC, la misma copia de la contabilidad que
+ * Comptes Anuals; de una empresa sin BC, el balance de sumas y saldos importado.
+ */
 export async function carregarInforme(op: Opcions, lang: Lang): Promise<Carrega> {
   const src = await getReportSource();
   if (!src) return { motiu: "sense-empresa" };
-  if (src.kind !== "bc") return { motiu: "sense-bc" };
-  const [d, desats] = await Promise.all([src.ledger(op.any), loadValues(clauInforme(src.key), op.any)]);
+  if (src.kind === "excel" && (src.slot === NEW_SLOT || src.slot === TEMP_SLOT)) return { motiu: "sense-desar" };
+  const clau = clauInforme(src.key);
+
+  let desats: Record<string, unknown>;
+  let dades: { base: Base; fetchedAt: string };
+  if (src.kind === "bc") {
+    const [d, v] = await Promise.all([src.ledger(op.any), loadValues(clau, op.any)]);
+    desats = v;
+    dades = { base: buildBase(new Ledger(d.entries, d.accounts), d.info, op, lang), fetchedAt: d.fetchedAt };
+  } else {
+    const [act, ant, reg, memoria] = await Promise.all([loadValues(clau, op.any), loadValues(clau, op.any - 1), loadValues(src.key, REGISTRY_YEAR), loadValues(src.key, op.any)]);
+    desats = act;
+    const info = excelInfo({ ...memoria, ...reg });
+    const s = new Saldos([act[CAMP_SALDOS], ant[CAMP_SALDOS]].filter(esSaldosAny));
+    const any = s.de(op.any);
+    if (!any?.mesos.includes(op.mes)) return { motiu: "sense-dades", sourceId: sidDe(src), empresa: info.name, mesos: any?.mesos ?? [] };
+    const base = buildBase(s, info, op, lang);
+    dades = { base: { ...base, fitxer: any.fitxer, avisos: [...base.avisos, ...s.avisos(op, lang)] }, fetchedAt: any.data };
+  }
+
   const pre = prefix(op.mes);
   const canvis: Canvis = {};
   for (const [k, v] of Object.entries(desats)) {
     const camp = k.slice(pre.length);
     if (k.startsWith(pre) && CAMP_VALID.test(camp) && typeof v === "number") canvis[camp] = v;
   }
-  return { base: buildBase(new Ledger(d.entries, d.accounts), d.info, op, lang), canvis, fetchedAt: d.fetchedAt, sourceId: src.id };
+  return { ...dades, canvis, sourceId: sidDe(src) };
 }

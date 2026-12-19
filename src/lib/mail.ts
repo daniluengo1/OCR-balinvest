@@ -121,7 +121,7 @@ export function viewOf(s: MailSettings): MailSettingsView {
 
 /* ------------------------------------ envío ------------------------------------ */
 
-export type Attachment = { filename: string; content: Buffer };
+export type Attachment = { filename: string; content: Buffer; contentType?: string };
 export type Message = { to: string[]; cc: string[]; subject: string; text: string; attachments: Attachment[] };
 
 export async function sendMail(m: Message, s: MailSettings): Promise<void> {
@@ -143,7 +143,7 @@ export async function sendMail(m: Message, s: MailSettings): Promise<void> {
     bcc: s.bcc,
     subject: m.subject,
     text: m.text,
-    attachments: m.attachments.map((a) => ({ filename: a.filename, content: a.content, contentType: "application/pdf" })),
+    attachments: m.attachments.map((a) => ({ filename: a.filename, content: a.content, contentType: a.contentType || "application/pdf" })),
   });
 }
 
@@ -170,7 +170,7 @@ async function sendGraph(m: Message, s: MailSettings): Promise<void> {
         ccRecipients: m.cc.map(addr),
         bccRecipients: s.bcc ? [addr(s.bcc)] : [],
         replyTo: s.replyTo ? [addr(s.replyTo)] : [],
-        attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.filename, contentType: "application/pdf", contentBytes: a.content.toString("base64") })),
+        attachments: m.attachments.map((a) => ({ "@odata.type": "#microsoft.graph.fileAttachment", name: a.filename, contentType: a.contentType || "application/pdf", contentBytes: a.content.toString("base64") })),
       },
       saveToSentItems: true,
     }),

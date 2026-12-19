@@ -58,7 +58,10 @@ export type Informe = {
   quadres: string[];
 };
 
-/** Datos de BC sin totales ni cambios manuales; `calcula` los convierte en el informe (también en el navegador). */
+/** Lo que se lee de la contabilidad: los movimientos de BC (Ledger) o los saldos importados de un Excel (Saldos). */
+export type Comptabilitat = Pick<Ledger, "chgByMonth" | "balAt" | "dividendsByMonth">;
+
+/** Datos de la contabilidad sin totales ni cambios manuales; `calcula` los convierte en el informe (también en el navegador). */
 export type Base = Pick<Informe, "empresa" | "nrt" | "lang" | "op" | "titol" | "dataInforme" | "periode" | "periodeNom" | "avisos"> & {
   filesPig: Fila[];
   /** Importes por mes (12 columnas; vacío después del cierre). */
@@ -68,6 +71,8 @@ export type Base = Pick<Informe, "empresa" | "nrt" | "lang" | "op" | "titol" | "
   passiu: { files: Fila[]; v: Valors };
   /** Fecha de cierre y fecha comparada (AAAA-MM-DD). */
   dates: string[];
+  /** Excel del que salen los datos (empresa sin BC). */
+  fitxer?: string;
 };
 
 export const tr = (lang: Lang) => (ca: string, es: string) => (lang === "es" ? es : ca);
@@ -207,7 +212,7 @@ export const variacio = (a: number | null, b: number | null): [number | null, nu
 
 const grups = (vista: Vista) => (vista === "mensual" ? Array.from({ length: 12 }, (_, i) => [i]) : [0, 1, 2, 3].map((q) => [q * 3, q * 3 + 1, q * 3 + 2]));
 
-export function buildBase(L: Ledger, info: { name: string; nrt: string }, op: Opcions, lang: Lang): Base {
+export function buildBase(L: Comptabilitat, info: { name: string; nrt: string }, op: Opcions, lang: Lang): Base {
   const t = tr(lang);
   const { any, mes, vista } = op;
   const ant = any - 1;

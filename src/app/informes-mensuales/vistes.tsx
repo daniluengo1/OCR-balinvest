@@ -99,7 +99,7 @@ function TaulaHtml({ titol, files, cols, ed }: { titol: string; files: Fila[]; c
                   return (
                     <td
                       key={i}
-                      title={orig === undefined ? undefined : `${t("Modificat a mà. Valor calculat amb BC", "Modificado a mano. Valor calculado con BC")}: ${fmt(orig)}`}
+                      title={orig === undefined ? undefined : `${t("Modificat a mà. Valor calculat", "Modificado a mano. Valor calculado")}: ${fmt(orig)}`}
                       className={`px-2 py-1 text-right whitespace-nowrap ${f.gap ? "pt-3" : ""} ${c.fort ? `sticky right-0 ${fons} font-semibold` : ""} ${c.sep ? "border-l-8 border-white" : ""}`}
                     >
                       {f.style === "head" ? (

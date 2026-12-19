@@ -1,22 +1,31 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { btnSecondary } from "@/app/ui";
 import { calcula, tr, type Base, type Canvis } from "@/lib/informes/informe";
 import { saveInformeAction } from "./actions";
 import { Controls } from "./controls";
+import { CorreuButton } from "./correu";
+import { ImportaSaldos } from "./importa";
 import { Vistes } from "./vistes";
+
+type Locals = Record<string, Record<string, number | null>>;
+/** Cambios hechos en esta pestaña: se conservan al salir y volver, por si el navegador enseña una copia anterior de la página. */
+let guardats: Locals = {};
 
 /** Pantalla del informe: los cambios manuales se recalculan al momento en el navegador y se guardan en segundo plano. */
 export function Editor({ base, canvis: desats, sid, anyActual, fetchedAt }: { base: Base; canvis: Canvis; sid: string; anyActual: number; fetchedAt: string }) {
   const { op, lang } = base;
   const t = tr(lang);
-  const router = useRouter();
+  const esBc = base.fitxer === undefined;
+  const font = t(esBc ? "de BC" : "de l’Excel", esBc ? "de BC" : "del Excel");
   const [edita, setEdita] = useState(false);
   // Cambios de esta pestaña por informe (empresa, ejercicio y mes); mandan sobre los que trae el servidor
   const informe = `${sid}|${op.any}|${op.mes}`;
-  const [locals, setLocals] = useState<Record<string, Record<string, number | null>>>({});
+  const [locals, setLocals] = useState<Locals>(guardats);
+  useEffect(() => {
+    guardats = locals;
+  }, [locals]);
   const [pendents, setPendents] = useState(0);
   const [error, setError] = useState("");
   const cua = useRef<Promise<void>>(Promise.resolve());
@@ -59,17 +68,26 @@ export function Editor({ base, canvis: desats, sid, anyActual, fetchedAt }: { ba
           return { ...l, [informe]: act };
         });
       }
-      if (!enCua.current) router.refresh();
     });
   };
   const restaura = () => {
-    if (window.confirm(t(`Vols esborrar els ${n} canvis manuals d’aquest informe i tornar a les dades de BC?`, `¿Quieres borrar los ${n} cambios manuales de este informe y volver a los datos de BC?`)))
+    if (window.confirm(t(`Vols esborrar els ${n} canvis manuals d’aquest informe i tornar a les dades ${font}?`, `¿Quieres borrar los ${n} cambios manuales de este informe y volver a los datos ${font}?`)))
       desa(Object.keys(canvis).map((k) => [k, null]));
   };
 
   return (
     <>
-      <Controls op={op} lang={lang} anyActual={anyActual} fetchedAt={fetchedAt} disponible abans={() => cua.current} />
+      <Controls
+        op={op}
+        lang={lang}
+        anyActual={anyActual}
+        fetchedAt={fetchedAt}
+        disponible
+        abans={() => cua.current}
+        fitxer={base.fitxer}
+        importa={esBc ? undefined : <ImportaSaldos op={op} lang={lang} sid={sid} />}
+        correu={<CorreuButton inf={inf} sid={sid} abans={() => cua.current} />}
+      />
       {inf.quadres.length > 0 && (
         <div role="alert" className="rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-800">
           <p className="font-semibold">⚠ {t("L’informe no quadra", "El informe no cuadra")} ({inf.quadres.length})</p>
@@ -106,7 +124,7 @@ export function Editor({ base, canvis: desats, sid, anyActual, fetchedAt }: { ba
             </span>
             {n > 0 && (
               <button type="button" className={btnSecondary} onClick={restaura}>
-                {t("Tornar a les dades de BC", "Volver a los datos de BC")}
+                {t(`Tornar a les dades ${font}`, `Volver a los datos ${font}`)}
               </button>
             )}
             <button type="button" className={btnSecondary} aria-pressed={edita} onClick={() => setEdita(!edita)}>

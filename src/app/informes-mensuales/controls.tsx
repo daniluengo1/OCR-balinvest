@@ -42,7 +42,7 @@ function Tria<V extends string>({ nom, valor, opcions, onTria, disabled }: { nom
   );
 }
 
-export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans }: { op: Opcions; lang: Lang; anyActual: number; fetchedAt: string; disponible: boolean; /** Se espera antes de descargar (cambios manuales guardándose). */ abans?: () => Promise<void> }) {
+export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans, fitxer, importa, correu }: { op: Opcions; lang: Lang; anyActual: number; fetchedAt: string; disponible: boolean; /** Se espera antes de descargar (cambios manuales guardándose). */ abans?: () => Promise<void>; /** Excel del que salen los datos (empresa sin BC) y botones para importarlo. */ fitxer?: string; importa?: ReactNode; correu?: ReactNode }) {
   const t = tr(lang);
   const router = useRouter();
   const [pendent, start] = useTransition();
@@ -120,7 +120,8 @@ export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans }: 
           <input key={op.data} type="date" className={camp} defaultValue={op.data} disabled={pendent} onBlur={(e) => e.target.value && e.target.value !== op.data && canvia({ data: e.target.value })} />
         </Camp>
         <Tria nom={t("Idioma", "Idioma")} valor={lang} disabled={pendent} opcions={[["ca", "Català"], ["es", "Español"]]} onTria={idioma} />
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {correu}
           <button type="button" className={btnPrimary} disabled={!disponible || ocupat} onClick={() => baixa("pdf")}>
             <IconDownload /> {baixant === "pdf" ? t("Generant…", "Generando…") : "PDF"}
           </button>
@@ -130,8 +131,9 @@ export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans }: 
         </div>
       </div>
       <div className="flex flex-wrap items-center gap-3 text-xs text-zinc-500">
-        {fetchedAt && <span suppressHydrationWarning>{`${t("Dades de BC del", "Datos de BC del")} ${dataCurta(fetchedAt.slice(0, 10))}, ${new Date(fetchedAt).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`}</span>}
-        {disponible && (
+        {fetchedAt && <span suppressHydrationWarning>{`${fitxer ? `${fitxer} · ${t("importat el", "importado el")}` : t("Dades de BC del", "Datos de BC del")} ${dataCurta(fetchedAt.slice(0, 10))}, ${new Date(fetchedAt).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}`}</span>}
+        {importa}
+        {disponible && !importa && (
           <button type="button" className={btnSecondary} disabled={ocupat} onClick={actualitza} title={t("Torna a descarregar la comptabilitat de Business Central", "Vuelve a descargar la contabilidad de Business Central")}>
             <IconRefresh /> {t("Actualitzar", "Actualizar")}
           </button>

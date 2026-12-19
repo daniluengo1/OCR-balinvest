@@ -2,8 +2,12 @@
 
 import { getReportSource } from "@/app/_informe/source";
 import { CAMP_VALID } from "@/lib/informes/informe";
-import { saveValues } from "@/lib/memoria/store";
-import { clauInforme, prefix } from "./claus";
+import { esSaldosAny, type SaldosAny } from "@/lib/informes/saldos";
+import { NEW_SLOT, TEMP_SLOT } from "@/lib/memoria/sin-bc";
+import { saveValue, saveValues } from "@/lib/memoria/store";
+import { CAMP_SALDOS, clauInforme, prefix, sidDe } from "./claus";
+
+const ALTRA = "Canvi no desat: l’empresa oberta ja no és la d’aquesta pàgina. Recarrega-la. / Cambio no guardado: la empresa abierta ya no es la de esta página. Recárgala.";
 
 /**
  * Guarda cambios manuales de un informe (null = volver al dato de BC).
@@ -16,9 +20,21 @@ export async function saveInformeAction(any: number, mes: number, sid: string, e
   if (!ok) return { ok: false, error: "Valor no vàlid / Valor no válido" };
   try {
     const src = await getReportSource();
-    if (src?.kind !== "bc" || src.id !== sid)
-      return { ok: false, error: "Canvi no desat: l’empresa oberta ja no és la d’aquesta pàgina. Recarrega-la. / Cambio no guardado: la empresa abierta ya no es la de esta página. Recárgala." };
+    if (!src || sidDe(src) !== sid) return { ok: false, error: ALTRA };
     await saveValues(clauInforme(src.key), any, entries.map(([k, v]) => [prefix(mes) + k, v]));
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Guarda el balance de sumas y saldos importado de una empresa sin BC (sustituye el de los mismos ejercicios). */
+export async function saveSaldosAction(sid: string, anys: SaldosAny[]): Promise<{ ok: boolean; error?: string }> {
+  if (!Array.isArray(anys) || !anys.length || anys.length > 10 || !anys.every(esSaldosAny)) return { ok: false, error: "Dades no vàlides / Datos no válidos" };
+  try {
+    const src = await getReportSource();
+    if (src?.kind !== "excel" || sidDe(src) !== sid || src.slot === NEW_SLOT || src.slot === TEMP_SLOT) return { ok: false, error: ALTRA };
+    for (const s of anys) await saveValue(clauInforme(src.key), s.any, CAMP_SALDOS, s);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
