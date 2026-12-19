@@ -11,6 +11,7 @@ import {
   ReceiptText,
   Landmark,
   BookOpen,
+  BarChart3,
   FileSpreadsheet,
   Sun,
   Moon,
@@ -31,6 +32,7 @@ export default function Sidebar() {
   const isDarkSidebar = branding.themeMode === 'night' || branding.themeMode === 'bam';
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
   const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
+  const [enableInformesMensuales, setEnableInformesMensuales] = useState<boolean>(false);
   const [enableExtractos, setEnableExtractos] = useState<boolean>(true);
 
   useEffect(() => {
@@ -52,6 +54,16 @@ export default function Sidebar() {
         const matchComptes = document.cookie.match(/(?:^|;\s*)enable_comptes_anuals=([^;]*)/);
         if (matchComptes) {
           setEnableComptesAnuals(matchComptes[1] === 'true');
+        }
+      }
+
+      const storedInformes = localStorage.getItem('enable_informes_mensuales');
+      if (storedInformes !== null) {
+        setEnableInformesMensuales(storedInformes === 'true');
+      } else {
+        const matchInformes = document.cookie.match(/(?:^|;\s*)enable_informes_mensuales=([^;]*)/);
+        if (matchInformes) {
+          setEnableInformesMensuales(matchInformes[1] === 'true');
         }
       }
     } catch {}
@@ -88,6 +100,15 @@ export default function Sidebar() {
             } catch {}
           }
         }
+        if (data.ok && typeof data.enableInformesMensuales === 'boolean') {
+          const localStoredInformes = localStorage.getItem('enable_informes_mensuales');
+          if (data.hasStored || data.enableInformesMensuales || localStoredInformes === null) {
+            setEnableInformesMensuales(data.enableInformesMensuales);
+            try {
+              localStorage.setItem('enable_informes_mensuales', String(data.enableInformesMensuales));
+            } catch {}
+          }
+        }
       })
       .catch(() => {});
 
@@ -105,6 +126,12 @@ export default function Sidebar() {
         const storedComptes = localStorage.getItem('enable_comptes_anuals');
         if (storedComptes !== null) setEnableComptesAnuals(storedComptes === 'true');
       }
+      if (typeof e.detail?.enableInformesMensuales === 'boolean') {
+        setEnableInformesMensuales(e.detail.enableInformesMensuales);
+      } else {
+        const storedInformes = localStorage.getItem('enable_informes_mensuales');
+        if (storedInformes !== null) setEnableInformesMensuales(storedInformes === 'true');
+      }
     };
 
     window.addEventListener('settings:modules_updated', handleModulesUpdated);
@@ -118,6 +145,7 @@ export default function Sidebar() {
     ...(enableExtractos ? [{ href: '/extractos', label: 'Extractos Bancarios', icon: FileSpreadsheet }] : []),
     ...(enableOrdenesPago ? [{ href: '/ordenes-pago', label: 'Órdenes de Pago (Confirming)', icon: Landmark }] : []),
     ...(enableComptesAnuals ? [{ href: '/pig', label: 'Comptes Anuals (Andorra)', icon: BookOpen }] : []),
+    ...(enableInformesMensuales ? [{ href: '/informes-mensuales', label: 'Informes mensuales', icon: BarChart3 }] : []),
     { href: '/audit', label: 'Registro de Actividad', icon: History },
     { href: '/settings', label: 'Setup', icon: Settings },
   ];

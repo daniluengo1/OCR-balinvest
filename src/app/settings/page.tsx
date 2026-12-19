@@ -51,6 +51,7 @@ export default function SettingsPage() {
   const [customPostingFrom, setCustomPostingFrom] = useState<string>('');
   const [enableOrdenesPago, setEnableOrdenesPago] = useState<boolean>(false);
   const [enableComptesAnuals, setEnableComptesAnuals] = useState<boolean>(false);
+  const [enableInformesMensuales, setEnableInformesMensuales] = useState<boolean>(false);
   const [enableExtractos, setEnableExtractos] = useState<boolean>(true);
 
   useEffect(() => {
@@ -75,6 +76,16 @@ export default function SettingsPage() {
           setEnableComptesAnuals(matchComptes[1] === 'true');
         }
       }
+
+      const storedInformes = localStorage.getItem('enable_informes_mensuales');
+      if (storedInformes !== null) {
+        setEnableInformesMensuales(storedInformes === 'true');
+      } else {
+        const matchInformes = document.cookie.match(/(?:^|;\s*)enable_informes_mensuales=([^;]*)/);
+        if (matchInformes) {
+          setEnableInformesMensuales(matchInformes[1] === 'true');
+        }
+      }
     } catch {}
 
     // 2. Sincronizar con el servidor
@@ -97,6 +108,15 @@ export default function SettingsPage() {
             setEnableComptesAnuals(data.enableComptesAnuals);
             try {
               localStorage.setItem('enable_comptes_anuals', String(data.enableComptesAnuals));
+            } catch {}
+          }
+        }
+        if (data.ok && typeof data.enableInformesMensuales === 'boolean') {
+          const localStoredInformes = localStorage.getItem('enable_informes_mensuales');
+          if (data.hasStored || data.enableInformesMensuales || localStoredInformes === null) {
+            setEnableInformesMensuales(data.enableInformesMensuales);
+            try {
+              localStorage.setItem('enable_informes_mensuales', String(data.enableInformesMensuales));
             } catch {}
           }
         }
@@ -162,6 +182,28 @@ export default function SettingsPage() {
       const data = await res.json();
       if (data.ok) {
         setSavedNotice(checked ? 'Módulo de Comptes Anuals (Andorra) activado' : 'Módulo de Comptes Anuals (Andorra) ocultado');
+        setTimeout(() => setSavedNotice(null), 3000);
+      }
+    } catch (err: any) {
+      console.error('Error guardando configuración de módulos:', err);
+    }
+  };
+
+  const handleToggleInformesMensuales = async (checked: boolean) => {
+    setEnableInformesMensuales(checked);
+    try {
+      localStorage.setItem('enable_informes_mensuales', String(checked));
+      document.cookie = `enable_informes_mensuales=${checked}; path=/; max-age=${365 * 24 * 60 * 60}; SameSite=Lax`;
+      window.dispatchEvent(new CustomEvent('settings:modules_updated', { detail: { enableInformesMensuales: checked } }));
+
+      const res = await fetch('/api/settings/modules', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enableInformesMensuales: checked }),
+      });
+      const data = await res.json();
+      if (data.ok) {
+        setSavedNotice(checked ? 'Módulo de Informes mensuales activado' : 'Módulo de Informes mensuales ocultado');
         setTimeout(() => setSavedNotice(null), 3000);
       }
     } catch (err: any) {
@@ -1167,6 +1209,33 @@ export default function SettingsPage() {
                 type="checkbox"
                 checked={enableExtractos}
                 onChange={(e) => handleToggleExtractos(e.target.checked)}
+                className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
+              />
+            </div>
+          </div>
+
+          <div className="flex items-start justify-between p-4 bg-slate-50 border border-slate-200 rounded-xl">
+            <div className="pr-4">
+              <label htmlFor="toggle-informes-mensuales" className="text-sm font-bold text-gray-900 flex items-center gap-2 cursor-pointer">
+                <span>Informes mensuales</span>
+                <span className="text-[10px] bg-sky-50 text-sky-800 font-semibold px-2 py-0.5 rounded border border-sky-200">
+                  En preparación
+                </span>
+              </label>
+              <p className="text-xs text-gray-600 mt-1 leading-relaxed">
+                Informe financiero de cierre de cada mes a partir de los datos de Business Central: cuenta de pérdidas y ganancias por meses, comparativa con el año anterior y balance de situación.
+              </p>
+              <p className="text-[11px] text-gray-400 mt-1">
+                Si está desactivado, esta opción se oculta automáticamente del menú lateral para que no la vean los clientes que no la utilicen.
+              </p>
+            </div>
+
+            <div className="flex items-center pt-1">
+              <input
+                id="toggle-informes-mensuales"
+                type="checkbox"
+                checked={enableInformesMensuales}
+                onChange={(e) => handleToggleInformesMensuales(e.target.checked)}
                 className="w-5 h-5 text-indigo-600 border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
               />
             </div>

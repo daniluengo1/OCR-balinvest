@@ -18,6 +18,7 @@ async function getModuleScopePrefix(): Promise<string> {
 interface LocalModulesConfig {
   enable_ordenes_pago?: boolean;
   enable_comptes_anuals?: boolean;
+  enable_informes_mensuales?: boolean;
 }
 
 function getLocalConfigFile(): LocalModulesConfig {
@@ -37,6 +38,12 @@ function getLocalConfigFile(): LocalModulesConfig {
             ? data.enable_comptes_anuals
             : typeof data.enableComptesAnuals === 'boolean'
               ? data.enableComptesAnuals
+              : undefined,
+        enable_informes_mensuales:
+          typeof data.enable_informes_mensuales === 'boolean'
+            ? data.enable_informes_mensuales
+            : typeof data.enableInformesMensuales === 'boolean'
+              ? data.enableInformesMensuales
               : undefined,
       };
     }
@@ -63,6 +70,9 @@ function saveLocalConfigFile(patch: LocalModulesConfig) {
     if (typeof patch.enable_comptes_anuals === 'boolean') {
       current.enable_comptes_anuals = patch.enable_comptes_anuals;
     }
+    if (typeof patch.enable_informes_mensuales === 'boolean') {
+      current.enable_informes_mensuales = patch.enable_informes_mensuales;
+    }
     fs.writeFileSync(configPath, JSON.stringify(current, null, 2), 'utf-8');
   } catch {}
 }
@@ -79,6 +89,10 @@ export async function GET(req: NextRequest) {
     let fromCookieComptes: boolean | null = null;
     if (cookieComptes === 'true') fromCookieComptes = true;
     if (cookieComptes === 'false') fromCookieComptes = false;
+    const cookieInformes = req.cookies.get('enable_informes_mensuales')?.value;
+    let fromCookieInformes: boolean | null = null;
+    if (cookieInformes === 'true') fromCookieInformes = true;
+    if (cookieInformes === 'false') fromCookieInformes = false;
 
     // 2. Mirar en archivo local
     const fromFile = getLocalConfigFile();
@@ -87,21 +101,26 @@ export async function GET(req: NextRequest) {
     const prefix = await getModuleScopePrefix();
     let fromDb: boolean | null = null;
     let fromDbComptes: boolean | null = null;
+    let fromDbInformes: boolean | null = null;
     let fromDbExtractos: boolean | null = null;
     let hasScopedOrd = false;
     let hasScopedComp = false;
+    let hasScopedInf = false;
     let hasScopedExt = false;
     try {
-      const [sOrd, sComp, sExt] = await Promise.all([
+      const [sOrd, sComp, sInf, sExt] = await Promise.all([
         readSetting<boolean | null>(`${prefix}enable_ordenes_pago`, null),
         readSetting<boolean | null>(`${prefix}enable_comptes_anuals`, null),
+        readSetting<boolean | null>(`${prefix}enable_informes_mensuales`, null),
         readSetting<boolean | null>(`${prefix}enable_extractos_bancarios`, null),
       ]);
       hasScopedOrd = sOrd !== null;
       hasScopedComp = sComp !== null;
+      hasScopedInf = sInf !== null;
       hasScopedExt = sExt !== null;
       fromDb = sOrd !== null ? sOrd : await readSetting<boolean | null>('enable_ordenes_pago', null);
       fromDbComptes = sComp !== null ? sComp : await readSetting<boolean | null>('enable_comptes_anuals', null);
+      fromDbInformes = sInf !== null ? sInf : await readSetting<boolean | null>('enable_informes_mensuales', null);
       fromDbExtractos = sExt !== null ? sExt : await readSetting<boolean | null>('enable_extractos_bancarios', null);
     } catch {}
 
@@ -123,6 +142,14 @@ export async function GET(req: NextRequest) {
     } else if (typeof fromFile.enable_comptes_anuals === 'boolean') {
       enableComptesAnuals = fromFile.enable_comptes_anuals;
     }
+    let enableInformesMensuales = false;
+    if (fromDbInformes !== null) {
+      enableInformesMensuales = fromDbInformes;
+    } else if (fromCookieInformes !== null) {
+      enableInformesMensuales = fromCookieInformes;
+    } else if (typeof fromFile.enable_informes_mensuales === 'boolean') {
+      enableInformesMensuales = fromFile.enable_informes_mensuales;
+    }
 
     // Extractos bancarios: activado por defecto (ya estaba en el menú antes de ser opcional)
     const cookieExtractos = req.cookies.get('enable_extractos_bancarios')?.value;
@@ -140,6 +167,9 @@ export async function GET(req: NextRequest) {
       if (!hasScopedComp && fromCookieComptes !== null) {
         await writeSetting(`${prefix}enable_comptes_anuals`, fromCookieComptes);
       }
+      if (!hasScopedInf && fromCookieInformes !== null) {
+        await writeSetting(`${prefix}enable_informes_mensuales`, fromCookieInformes);
+      }
       if (!hasScopedExt && fromCookieExtractos !== null) {
         await writeSetting(`${prefix}enable_extractos_bancarios`, fromCookieExtractos);
       }
@@ -148,9 +178,11 @@ export async function GET(req: NextRequest) {
     const hasStored =
       hasScopedOrd ||
       hasScopedComp ||
+      hasScopedInf ||
       hasScopedExt ||
       fromDb !== null ||
       fromDbComptes !== null ||
+      fromDbInformes !== null ||
       fromDbExtractos !== null;
 
     const res = NextResponse.json(
@@ -159,6 +191,7 @@ export async function GET(req: NextRequest) {
         hasStored,
         enableOrdenesPago,
         enableComptesAnuals,
+        enableInformesMensuales,
         enableExtractos,
       },
       { headers: { 'Cache-Control': 'no-store' } }
@@ -173,6 +206,13 @@ export async function GET(req: NextRequest) {
     }
     if (enableComptesAnuals) {
       res.cookies.set('enable_comptes_anuals', 'true', {
+        path: '/',
+        maxAge: 365 * 24 * 60 * 60,
+        sameSite: 'lax',
+      });
+    }
+    if (enableInformesMensuales) {
+      res.cookies.set('enable_informes_mensuales', 'true', {
         path: '/',
         maxAge: 365 * 24 * 60 * 60,
         sameSite: 'lax',
@@ -199,6 +239,10 @@ export async function POST(req: NextRequest) {
       patch.enable_comptes_anuals = body.enableComptesAnuals;
       await writeSetting(`${prefix}enable_comptes_anuals`, body.enableComptesAnuals);
     }
+    if (typeof body.enableInformesMensuales === 'boolean') {
+      patch.enable_informes_mensuales = body.enableInformesMensuales;
+      await writeSetting(`${prefix}enable_informes_mensuales`, body.enableInformesMensuales);
+    }
     const extractos = typeof body.enableExtractos === 'boolean' ? (body.enableExtractos as boolean) : undefined;
     if (extractos !== undefined) await writeSetting(`${prefix}enable_extractos_bancarios`, extractos);
 
@@ -213,11 +257,16 @@ export async function POST(req: NextRequest) {
       typeof patch.enable_comptes_anuals === 'boolean'
         ? patch.enable_comptes_anuals
         : Boolean(current.enable_comptes_anuals);
+    const enableInformesMensuales =
+      typeof patch.enable_informes_mensuales === 'boolean'
+        ? patch.enable_informes_mensuales
+        : Boolean(current.enable_informes_mensuales);
 
     const res = NextResponse.json({
       ok: true,
       enableOrdenesPago,
       enableComptesAnuals,
+      enableInformesMensuales,
     });
 
     if (typeof patch.enable_ordenes_pago === 'boolean') {
@@ -232,6 +281,13 @@ export async function POST(req: NextRequest) {
     }
     if (typeof patch.enable_comptes_anuals === 'boolean') {
       res.cookies.set('enable_comptes_anuals', String(patch.enable_comptes_anuals), {
+        path: '/',
+        maxAge: 365 * 24 * 60 * 60,
+        sameSite: 'lax',
+      });
+    }
+    if (typeof patch.enable_informes_mensuales === 'boolean') {
+      res.cookies.set('enable_informes_mensuales', String(patch.enable_informes_mensuales), {
         path: '/',
         maxAge: 365 * 24 * 60 * 60,
         sameSite: 'lax',
