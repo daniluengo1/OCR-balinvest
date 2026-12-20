@@ -1441,7 +1441,10 @@ export async function vendorHistory(ctx: BcContext, vendor: string) {
       $top: '15',
     })).catch(() => ({ value: [] }));
 
-    const raw: any[] = (data.value || []).slice(0, 10);
+    // Las facturas a importe 0 suelen ser borradores eliminados («Documento borrado»): no sirven de modelo
+    const found: any[] = data.value || [];
+    const withAmount = found.filter(i => i.totalAmountIncludingTax || i.totalAmountExcludingTax);
+    const raw = (withAmount.length ? withAmount : found).slice(0, 10);
     if (!raw.length) return { history: [] as HistoryInvoice[], examples: [] as { number: string; text: string }[] };
 
     const linesPromises = raw.slice(0, 3).map(async (inv) => {
@@ -3173,7 +3176,9 @@ export function propose(
     /ESB87523825|FR64790933329|IT09457730969|Amazon\s+Online|Amazon\s+Advertising|Amazon\s+Ads|Amazon\s+Europe|Amazon\s+EU\b/iu.test(t)
   );
 
-  const model = history[0];
+  // La última factura con cuenta o artículo; una que solo tiene comentarios no sirve de modelo
+  const model = history.find(h => h.lines?.some(l => l.number && l.lineType !== 'Comment'))
+    ?? history.find(h => !h.lines?.length || h.lines.some(l => l.lineType !== 'Comment'));
   let lines: OcrLine[] = [];
 
   // Comprobar si el modelo histórico contiene referencias a albaranes antiguos
@@ -5045,19 +5050,11 @@ async function fetchBcDocumentLines(ctx: BcContext, docNo: string): Promise<OcrL
       ctx.token,
       8000
     );
-    if (Array.isArray(invRes) && invRes[0]?.purchaseInvoiceLines?.length > 0) {
-      const lines = invRes[0].purchaseInvoiceLines;
-      return lines.map((l: any) => ({
-        lineType: l.lineType === 'Item' || l.lineObjectNumber ? 'Item' : 'Account',
-        number: l.lineObjectNumber || l.accountNumber || '',
-        description: l.description || '',
-        description2: '',
-        quantity: Number(l.quantity || 1),
-        unitCost: Number(l.unitCost || 0),
-        taxCode: l.taxCode || 'IVA21',
-        vatAmount: 0,
-      }));
-    }
+    // Cuenta o artículo según el tipo de la línea: `lineObjectNumber` viene relleno en los dos casos
+    const lines: OcrLine[] = ((Array.isArray(invRes) && invRes[0]?.purchaseInvoiceLines) || [])
+      .map((l: any) => ({ ...toLine(l), taxCode: l.taxCode || 'IVA21', vatAmount: Number(l.totalTaxAmount || 0) }))
+      .filter((l: OcrLine) => l.lineType !== 'Comment' && l.number);
+    if (lines.length) return lines;
   } catch {}
 
   // 3. Probar en General Ledger Entries si la factura registrada no tiene líneas OData
