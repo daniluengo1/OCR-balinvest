@@ -219,7 +219,7 @@ export async function getTesseractWorker() {
 let cachedGeminiModel: string | null = null;
 
 // Llamada a Gemini Vision API ultra-rápida con descubrimiento automático y caché de modelo
-export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string): Promise<string> {
+export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string, prompt?: string, timeoutMs = 7500): Promise<string> {
   const base64Pdf = Buffer.from(pdfBytes).toString('base64');
   const cleanKey = apiKey.trim();
 
@@ -302,7 +302,7 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
     try {
       const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${cleanKey}`;
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), 7500);
+      const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
 
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -316,7 +316,7 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
             {
               parts: [
                 {
-                  text: 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed. If the document has multiple pages or distinct invoices, separate each page clearly with [PAGE 1], [PAGE 2], [PAGE 3], etc.',
+                  text: prompt || 'Transcribe accurately all text from this invoice document, preserving layout, numbers, dates, CIF/NIF/NRT, vendor, customer, line items, and totals exactly as printed. If the document has multiple pages or distinct invoices, separate each page clearly with [PAGE 1], [PAGE 2], [PAGE 3], etc.',
                 },
                 {
                   inlineData: {
@@ -352,6 +352,17 @@ export async function callGeminiVisionOcr(pdfBytes: Uint8Array, apiKey: string):
   throw new Error(`Google API: No se pudo obtener respuesta válida. [${errors.join(' | ')}]`);
 }
 
+// Clave de Gemini configurada (en el servidor o desde la app); vacía si no hay
+export async function getGeminiKey(): Promise<string> {
+  const prefix = await getSharedSettingPrefix().catch(() => '');
+  const key =
+    process.env.GEMINI_API_KEY ||
+    process.env.GOOGLE_API_KEY ||
+    (prefix ? await readSetting<string>(`${prefix}ocr:gemini_api_key`, '') : '') ||
+    (await readSetting<string>('ocr:gemini_api_key', ''));
+  return (key || '').trim();
+}
+
 let lastLocalOcr: { key: string; maxPages: number; text: string } | null = null;
 
 // OCR de alto rendimiento para PDFs escaneados o fotocopias
@@ -363,13 +374,7 @@ export async function ocrPdfBuffer(
 ): Promise<string> {
   // 1. Probar Gemini Vision API si existe API key configurada (enviada desde cliente, env o BD)
   try {
-    const geminiPrefix = await getSharedSettingPrefix().catch(() => '');
-    const geminiKey =
-      customGeminiKey ||
-      process.env.GEMINI_API_KEY ||
-      process.env.GOOGLE_API_KEY ||
-      (geminiPrefix ? await readSetting<string>(`${geminiPrefix}ocr:gemini_api_key`, '') : '') ||
-      (await readSetting<string>('ocr:gemini_api_key', ''));
+    const geminiKey = customGeminiKey || (await getGeminiKey());
     if (geminiKey && geminiKey.trim().length > 10) {
       const gText = await callGeminiVisionOcr(data, geminiKey.trim());
       if (gText && gText.trim().length >= 40) {

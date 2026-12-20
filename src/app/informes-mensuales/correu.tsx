@@ -5,6 +5,7 @@ import { btnPrimary, btnSecondary, IconMail } from "@/app/ui";
 import { t as ti, type TKey } from "@/lib/i18n";
 import { tr, type Informe } from "@/lib/informes/informe";
 import { Modal } from "./modal";
+import { tipusInforme, type TipusInforme } from "./tipus";
 
 type Props = { inf: Informe; sid: string; /** Espera a que se guarden los cambios manuales. */ abans: () => Promise<void> };
 const inputCls = "w-full rounded border border-zinc-300 bg-white px-2 py-1.5 outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500";
@@ -34,6 +35,7 @@ function CorreuDialeg({ inf, sid, abans, tanca }: Props & { tanca: () => void })
   const [subject, setSubject] = useState(`${inf.titol} · ${empresa}`.slice(0, 200));
   const [body, setBody] = useState(t(`Bon dia,\n\nUs adjuntem l’${titolMin} de ${empresa}.\n\nSalutacions cordials,`, `Buenos días,\n\nOs adjuntamos el ${titolMin} de ${empresa}.\n\nUn cordial saludo,`));
   const [adjunt, setAdjunt] = useState<"pdf" | "xlsx" | "tots">("pdf");
+  const [tipus, setTipus] = useState<TipusInforme>("complet");
   const [enviant, setEnviant] = useState(false);
   const [resultat, setResultat] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -52,7 +54,7 @@ function CorreuDialeg({ inf, sid, abans, tanca }: Props & { tanca: () => void })
       const r = await fetch("/api/informes-mensuales/mail", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ op, sid, adjunt, to, cc, subject, body }),
+        body: JSON.stringify({ op, sid, adjunt, tipus, to, cc, subject, body }),
       });
       const j = (await r.json()) as { ok: boolean; error?: string; to?: string[] };
       setResultat(j.ok ? { ok: true, text: ts("mailSent", { to: (j.to ?? []).join(", ") }) } : { ok: false, text: j.error ?? "Error" });
@@ -124,6 +126,17 @@ function CorreuDialeg({ inf, sid, abans, tanca }: Props & { tanca: () => void })
           <label key={v} className="inline-flex items-center gap-2">
             <input type="radio" name="adjunt" checked={adjunt === v} onChange={() => setAdjunt(v)} />
             {label}
+          </label>
+        ))}
+      </fieldset>
+      <fieldset className="flex flex-col gap-1.5">
+        <legend className="mb-1 text-xs font-medium text-zinc-600">{t("Quin informe", "Qué informe")}</legend>
+        {tipusInforme(lang).map((x) => (
+          <label key={x.id} className="inline-flex items-baseline gap-2">
+            <input type="radio" name="tipus" checked={tipus === x.id} onChange={() => setTipus(x.id)} />
+            <span>
+              {x.nom} <span className="text-xs text-zinc-500">· {x.que}</span>
+            </span>
           </label>
         ))}
       </fieldset>

@@ -1,11 +1,13 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState, useTransition, type ReactNode } from "react";
+import { useCallback, useState, useTransition, type ReactNode } from "react";
 import { refreshLedgerAction, setLangAction } from "@/app/_informe/actions";
 import { btnPrimary, btnSecondary, IconDownload, IconRefresh } from "@/app/ui";
 import type { Lang } from "@/lib/i18n";
 import { dataCurta, mesos, tr, type Opcions } from "@/lib/informes/informe";
+import { Modal } from "./modal";
+import { tipusInforme, type TipusInforme } from "./tipus";
 
 const camp = "rounded-md border border-zinc-300 bg-white px-2 py-1.5 text-xs text-zinc-800 shadow-sm outline-none focus:border-indigo-500 focus:ring-1 focus:ring-indigo-500";
 
@@ -48,6 +50,9 @@ export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans, fi
   const [pendent, start] = useTransition();
   const [baixant, setBaixant] = useState<"pdf" | "xlsx" | null>(null);
   const [error, setError] = useState("");
+  // Formato pedido, a la espera de elegir entre el informe sencillo y el completo
+  const [tria, setTria] = useState<"pdf" | "xlsx" | null>(null);
+  const tancaTria = useCallback(() => setTria(null), []);
   const anys = Array.from({ length: 6 }, (_, i) => anyActual - i);
   if (!anys.includes(op.any)) anys.push(op.any);
 
@@ -65,12 +70,13 @@ export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans, fi
       if (!r.ok) setError(r.error ?? "Error");
       else router.refresh();
     });
-  const baixa = async (format: "pdf" | "xlsx") => {
+  const baixa = async (format: "pdf" | "xlsx", tipus: TipusInforme) => {
+    setTria(null);
     setBaixant(format);
     setError("");
     try {
       await abans?.();
-      const res = await fetch(`/api/informes-mensuales/${format}?${query(op)}`);
+      const res = await fetch(`/api/informes-mensuales/${format}?${query(op)}&tipus=${tipus}`);
       if (!res.ok) throw new Error(await res.text());
       const url = URL.createObjectURL(await res.blob());
       const a = document.createElement("a");
@@ -122,10 +128,10 @@ export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans, fi
         <Tria nom={t("Idioma", "Idioma")} valor={lang} disabled={pendent} opcions={[["ca", "Català"], ["es", "Español"]]} onTria={idioma} />
         <div className="ml-auto flex flex-wrap items-center gap-2">
           {correu}
-          <button type="button" className={btnPrimary} disabled={!disponible || ocupat} onClick={() => baixa("pdf")}>
+          <button type="button" className={btnPrimary} disabled={!disponible || ocupat} onClick={() => setTria("pdf")}>
             <IconDownload /> {baixant === "pdf" ? t("Generant…", "Generando…") : "PDF"}
           </button>
-          <button type="button" className={btnPrimary} disabled={!disponible || ocupat} onClick={() => baixa("xlsx")}>
+          <button type="button" className={btnPrimary} disabled={!disponible || ocupat} onClick={() => setTria("xlsx")}>
             <IconDownload /> {baixant === "xlsx" ? t("Generant…", "Generando…") : "Excel"}
           </button>
         </div>
@@ -141,6 +147,27 @@ export function Controls({ op, lang, anyActual, fetchedAt, disponible, abans, fi
         {pendent && <span>{t("Carregant…", "Cargando…")}</span>}
         {error && <span className="text-red-700">{error}</span>}
       </div>
+      {tria && (
+        <Modal
+          titol={t(`Exportar a ${tria === "pdf" ? "PDF" : "Excel"}: quin informe vols?`, `Exportar a ${tria === "pdf" ? "PDF" : "Excel"}: ¿qué informe quieres?`)}
+          tanca={tancaTria}
+          textTanca={t("Tancar", "Cerrar")}
+          peu={
+            <button type="button" className={btnSecondary} onClick={tancaTria}>
+              {t("Cancel·lar", "Cancelar")}
+            </button>
+          }
+        >
+          <div className="grid gap-3 sm:grid-cols-2">
+            {tipusInforme(lang).map((x) => (
+              <button key={x.id} type="button" onClick={() => baixa(tria, x.id)} className="rounded-lg border border-zinc-300 p-4 text-left transition hover:border-indigo-500 hover:bg-indigo-50">
+                <span className="block text-sm font-semibold text-zinc-900">{x.nom}</span>
+                <span className="mt-1 block text-xs text-zinc-600">{x.que}</span>
+              </button>
+            ))}
+          </div>
+        </Modal>
+      )}
     </div>
   );
 }

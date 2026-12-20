@@ -35,7 +35,7 @@ const posa = (g: Graella, fila: number, col: number, c: Cella) => {
   (g[fila - 1] ??= [])[col] = c;
 };
 
-export function informeXlsx(inf: Informe): Uint8Array {
+export function informeXlsx(inf: Informe, complet = true): Uint8Array {
   const T = textos(inf.lang);
   const { any } = inf.op;
   const nomPig = (y: number) => `${T.pigCurt} ${y}`;
@@ -296,7 +296,7 @@ export function informeXlsx(inf: Informe): Uint8Array {
   };
 
   return escriureXlsx(
-    [portada, resum(), grafics(), ...(inf.tercers?.clients || inf.tercers?.proveidors ? [tercers()] : []), pig(inf.pig, any), pig(inf.pigAnt, any - 1), comparativa(), balanc()],
+    [portada, ...(complet ? [resum(), grafics(), ...(inf.tercers?.clients || inf.tercers?.proveidors ? [tercers()] : [])] : []), pig(inf.pig, any), pig(inf.pigAnt, any - 1), comparativa(), balanc()],
     [PORTADA_JPG, LOGO_JPG].map((i) => new Uint8Array(Buffer.from(i.b64, "base64"))),
   );
 }

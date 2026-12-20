@@ -25,6 +25,12 @@ export type Full = {
   unions?: string[];
   imatges?: { id: number; col: number; fila: number; w: number; h: number }[];
   grafics?: GraficXlsx[];
+  /** Rango con filtro automático, p. ej. "A4:K90". */
+  filtre?: string;
+  /** Listas desplegables: `llista` es un rango («Hoja!$A$2:$A$9») o valores entre comillas («"Sí,No"»). */
+  llistes?: { rang: string; llista: string }[];
+  /** Altura libre al imprimir (varias páginas) en lugar de ajustarlo todo a una. */
+  moltes?: boolean;
   /** Celda superior izquierda de la zona que se desplaza, p. ej. "B5". */
   fixa?: string;
   /** Filas que se repiten al imprimir, p. ej. "$1:$4". */
@@ -121,7 +127,7 @@ export function escriureXlsx(fulls: Full[], jpegs: Uint8Array[]): Uint8Array {
     }
     put(
       `xl/worksheets/sheet${n}.xml`,
-      `${HEAD}<worksheet xmlns="${NS}/spreadsheetml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0"${i ? "" : ` tabSelected="1"`} workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="14"/><cols>${full.amples.map((w, k) => `<col min="${k + 1}" max="${k + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${files}</sheetData>${full.unions?.length ? `<mergeCells count="${full.unions.length}">${full.unions.map((u) => `<mergeCell ref="${u}"/>`).join("")}</mergeCells>` : ""}<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="1"/>${dibuix(full) ? `<drawing r:id="rId1"/>` : ""}</worksheet>`,
+      `${HEAD}<worksheet xmlns="${NS}/spreadsheetml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0"${i ? "" : ` tabSelected="1"`} workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="14"/><cols>${full.amples.map((w, k) => `<col min="${k + 1}" max="${k + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${files}</sheetData>${full.filtre ? `<autoFilter ref="${full.filtre}"/>` : ""}${full.unions?.length ? `<mergeCells count="${full.unions.length}">${full.unions.map((u) => `<mergeCell ref="${u}"/>`).join("")}</mergeCells>` : ""}${full.llistes?.length ? `<dataValidations count="${full.llistes.length}">${full.llistes.map((l) => `<dataValidation type="list" allowBlank="1" showErrorMessage="1" sqref="${l.rang}"><formula1>${esc(l.llista).replace(/&quot;/g, '"')}</formula1></dataValidation>`).join("")}</dataValidations>` : ""}<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="${full.moltes ? 0 : 1}"/>${dibuix(full) ? `<drawing r:id="rId1"/>` : ""}</worksheet>`,
     );
     const imatges = full.imatges ?? [];
     const grafics = (full.grafics ?? []).map((g) => ({ g, id: ++nGrafics }));

@@ -602,6 +602,8 @@ export interface JournalLineToCreate {
   bankAmount: number; // importe del extracto (efecto en el banco)
   counter: Counterpart;
   appliesTo?: { documentType: string; documentNo: string };
+  // Dimensiones de la línea; `global` = es la dimensión global 1 o 2 de la empresa
+  dimensions?: Array<{ code: string; value: string; global?: 1 | 2 }>;
 }
 
 function normalizeDocType(raw?: string): string {
@@ -627,6 +629,47 @@ export interface CreatedJournalLineResult {
   appliedDocType?: string;
   appliedDocNo?: string;
   appliedWarning?: string;
+}
+
+// Dimensiones de una línea recién creada. BC ya pone las de la cuenta por defecto: se cambian esas y se
+// añaden las demás. Devuelve las que BC no ha guardado (se comprueba leyéndolas después).
+async function setLineDimensions(ctx: BcContext, lineId: string, entity: 'journalLines' | 'vendorPayments', dims: NonNullable<JournalLineToCreate['dimensions']>): Promise<string[]> {
+  const url = `${ctx.apiBase}/${entity}(${lineId})/dimensionSetLines`;
+  const same = (a: unknown, b: string) => String(a ?? '').trim().toUpperCase() === b.trim().toUpperCase();
+  const read = async (): Promise<any[]> => (await bcRequest('GET', url, ctx.token))?.value || [];
+  const missing = (rows: any[]) => dims.filter((d) => !rows.some((r) => same(r.code, d.code) && same(r.valueCode, d.value)));
+  let error = '';
+  let rows: any[] | null = null;
+  try {
+    rows = await read();
+    for (const d of missing(rows)) {
+      const cur = rows.find((r) => same(r.code, d.code));
+      try {
+        if (cur) await bcRequest('PATCH', `${url}(${cur.id})`, ctx.token, { valueCode: d.value });
+        else await bcRequest('POST', url, ctx.token, { code: d.code, valueCode: d.value });
+      } catch (e: any) {
+        error = e?.message || String(e);
+      }
+    }
+    rows = await read();
+  } catch (e: any) {
+    error = e?.message || String(e);
+    rows = null;
+  }
+  // Si la API no lo admite, las globales también se pueden escribir en la propia línea
+  const shortcuts = (rows ? missing(rows) : dims).filter((d) => d.global);
+  let viaShortcut: string[] = [];
+  if (shortcuts.length) {
+    try {
+      const l = await bcRequest('PATCH', `${ctx.odataCompanyBase}/workflowGenJournalLines(${lineId})`, ctx.token, Object.fromEntries(shortcuts.map((d) => [`shortcutDimension${d.global}Code`, d.value])));
+      viaShortcut = shortcuts.filter((d) => same(l?.[`shortcutDimension${d.global}Code`], d.value)).map((d) => d.code);
+    } catch (e: any) {
+      error = error || e?.message || String(e);
+    }
+  }
+  const pending = (rows ? missing(rows) : dims).filter((d) => !viaShortcut.includes(d.code));
+  if (pending.length && error) console.warn('[bank] dimensiones:', error.slice(0, 200));
+  return pending.map((d) => `${d.code} ${d.value}`);
 }
 
 // Crea la línea con la contrapartida en «Cuenta» y el banco como «Contrapartida» (no se registra)
@@ -784,6 +827,12 @@ export async function createJournalLine(
         appliedWarning = `Línea creada, pero no se pudo liquidar con ${appliesDocNo}: ${e?.message || e}`;
       }
     }
+  }
+
+  // 4. Dimensiones, al final: cambiar la liquidación puede recalcular las de la línea
+  if (line.dimensions?.length) {
+    const noGuardadas = created?.id ? await setLineDimensions(ctx, created.id, createdViaVendorPayment ? 'vendorPayments' : 'journalLines', line.dimensions) : line.dimensions.map((d) => `${d.code} ${d.value}`);
+    if (noGuardadas.length) appliedWarning = [appliedWarning, `Línea creada, pero BC no guardó la dimensión ${noGuardadas.join(', ')}. Ponla en BC antes de registrar.`].filter(Boolean).join(' · ');
   }
 
   return {

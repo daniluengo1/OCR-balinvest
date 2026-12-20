@@ -83,7 +83,8 @@ function Pagina({ inf, titol, notes, children }: { inf: Informe; titol: string; 
   );
 }
 
-export function InformePdf({ inf }: { inf: Informe }) {
+/** `complet`: con el resumen, los gráficos y los saldos de clientes y proveedores; sin él, solo los estados. */
+export function InformePdf({ inf, complet = true }: { inf: Informe; complet?: boolean }) {
   const T = textos(inf.lang);
   const pig = (taula: Taula, any: number) => {
     const n = taula.cols.length;
@@ -126,10 +127,12 @@ export function InformePdf({ inf }: { inf: Informe }) {
           </View>
         </View>
       </Page>
-      <Pagina inf={inf} titol={textosResum(inf).resum} notes={[textosResum(inf).notaDeutes]}>
-        <ResumPdf inf={inf} />
-      </Pagina>
-      {inf.tercers?.clients || inf.tercers?.proveidors ? (
+      {complet && (
+        <Pagina inf={inf} titol={textosResum(inf).resum} notes={[textosResum(inf).notaDeutes]}>
+          <ResumPdf inf={inf} />
+        </Pagina>
+      )}
+      {complet && (inf.tercers?.clients || inf.tercers?.proveidors) ? (
         <Pagina inf={inf} titol={textosResum(inf).tercers} notes={[textosResum(inf).notaTercers]}>
           <TercersPdf inf={inf} />
         </Pagina>

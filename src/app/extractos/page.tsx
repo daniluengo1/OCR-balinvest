@@ -1,19 +1,23 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookCheck,
   Brain,
   CheckCheck,
   CheckCircle2,
+  FileDown,
   FileSpreadsheet,
+  FileText,
   Landmark,
   Loader2,
   Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   Send,
+  Tags,
   Trash2,
   Upload,
   XCircle,
@@ -23,6 +27,30 @@ import { SIN_BC } from '@/lib/memoria/sin-bc';
 import { CounterpartPicker, TYPE_LABEL, type CounterType, type PickerOptions } from '@/components/CounterpartPicker';
 import type { AnalyzedMovement, Suggestion } from '@/lib/bank/engine';
 import OcrFeedbackButton from '@/components/OcrFeedbackButton';
+import {
+  DOC_LABEL,
+  LIQUIDABLE,
+  dimsMal,
+  docKey,
+  draftFrom,
+  eur,
+  exactDoc,
+  fdate,
+  fmtInputAmt,
+  newSplitId,
+  parseSplitAmt,
+  porEnviar,
+  r2,
+  recuperaDrafts,
+  type DimInfo,
+  type Dims,
+  type Draft,
+  type OpenDocLite,
+  type SentLineResult,
+  type SplitLine,
+} from '@/lib/bank/extracto';
+import { cabeceraMovimientos, filasPdf, leeMovimientos, movimientosXlsx, type ResultadoImport } from '@/lib/bank/excel-movimientos';
+import { DimsCampos, DimsDialogo, DimsListas, ExportarDialogo, ImportarDialogo, RemesaDialogo } from './dialogos';
 
 type BankAccount = { number: string; name: string; iban: string; currencyCode: string; entries?: number; lastDate?: string };
 type Journal = { id: string; code: string; name: string; kind?: 'general' | 'payment'; templateName?: string; balAccountType?: string; balAccountNumber?: string };
@@ -56,93 +84,41 @@ type Analysis = {
   options: PickerOptions;
 };
 
-type SplitLine = {
-  id: string;
-  type: CounterType;
-  no: string;
-  amount: string; // importe editable con signo del movimiento (ej. -250,00)
-  description: string;
-  documentNo: string;
-  appliesTo?: { documentType: string; documentNo: string };
-};
+type Guardada = { rev: string; savedAt: string; by?: string; files: string[]; resumen: { desde: string; hasta: string; total: number; pendientes: number; tocados: number } };
+type EstadoGuardado = { drafts: Record<string, Draft>; journalId?: string; learnFrom?: string; filter?: Filter };
+// Lo que se sabe de la conciliación guardada de una cuenta mientras está en pantalla
+type Sesion = { rev: string; conFicheros: boolean; forzar: boolean; ultimo: string; sinCambios: boolean };
+type Trabajo = { s: Sesion; company: string; bankNo: string; estado: string; resumen: Guardada['resumen']; files: File[] };
+const nuevaSesion = (): Sesion => ({ rev: '', conFicheros: true, forzar: false, ultimo: '', sinCambios: false });
 
-type SentLineResult = {
-  lineNumber?: number;
-  type?: CounterType;
-  no?: string;
-  amount?: number;
-  documentType?: string;
-  appliedDocType?: string;
-  appliedDocNo?: string;
-  warning?: string;
-};
-
-type Draft = {
-  selected: boolean;
-  type: CounterType;
-  no: string;
-  description: string;
-  documentNo: string;
-  appliesTo?: { documentType: string; documentNo: string };
-  splits?: SplitLine[];
-  sent?: SentLineResult & { lines?: SentLineResult[] };
-  error?: string;
-};
-
-const parseSplitAmt = (raw: string): number => {
-  const s = String(raw || '').trim().replace(/[€\s]/g, '');
-  if (!s) return 0;
-  const normalized = s.includes(',') && s.includes('.')
-    ? s.lastIndexOf(',') > s.lastIndexOf('.') ? s.replace(/\./g, '').replace(',', '.') : s.replace(/,/g, '')
-    : s.includes(',')
-      ? s.replace(',', '.')
-      : s;
-  const n = parseFloat(normalized);
-  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
-};
-
-const fmtInputAmt = (n: number): string => (Math.round(n * 100) / 100).toFixed(2).replace('.', ',');
-const newSplitId = () => `sp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-
-type OpenDocLite = { partyType: 'Vendor' | 'Customer'; partyNo: string; documentType: string; documentNo: string; externalDocNo?: string; date: string; remaining: number; applyDescription?: string };
-
-// Factura pendiente del proveedor/cliente por el mismo importe (evita repetir una ya asignada en otra línea)
-function exactDoc(docs: OpenDocLite[], type: string, no: string, amount: number, usedKeys?: Set<string>) {
-  const same = docs
-    .filter((d) => d.partyType === type && d.partyNo === no && LIQUIDABLE.test(d.documentType) && Math.round(d.remaining * 100) === Math.round(amount * 100))
-    .sort((a, b) => a.date.localeCompare(b.date) || a.documentNo.localeCompare(b.documentNo));
-  const free = usedKeys ? same.filter((d) => !usedKeys.has(`${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`)) : same;
-  return free.length >= 1 ? free[0] : undefined;
+const hora = (iso: string) => new Date(iso).toLocaleString('es-ES', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+function descarga(blob: Blob, nombre: string) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = nombre;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+// Filas del Excel que exporta esta pantalla (null si el fichero es otra cosa)
+async function filasExcelPropio(f: File): Promise<unknown[][] | null> {
+  if (!/\.xls[xm]?$/i.test(f.name)) return null;
+  const XLSX = await import('xlsx');
+  const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+  for (const n of wb.SheetNames) {
+    const filas = XLSX.utils.sheet_to_json<unknown[]>(wb.Sheets[n], { header: 1, defval: '', raw: true, blankrows: true });
+    if (cabeceraMovimientos(filas) >= 0) return filas;
+  }
+  return null;
 }
 
 type Filter = 'pendiente' | 'registrado' | 'en_diario' | 'cerrado' | 'todos';
-
-const eur = (n: number) => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-const fdate = (d?: string) => (d ? d.split('-').reverse().join('/') : '');
-const docNoFor = (bankNo: string, date: string) => `${bankNo}-${date.slice(2).replace(/-/g, '')}`.slice(0, 20);
 
 const CONF_STYLE: Record<Suggestion['confidence'], string> = {
   alta: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   media: 'bg-amber-50 text-amber-700 border-amber-200',
   baja: 'bg-gray-100 text-gray-600 border-gray-200',
 };
-
-function draftFrom(m: AnalyzedMovement, bankNo: string, o: PickerOptions): Draft {
-  const s = m.suggestion;
-  // Sin sugerencia: proveedor (pagos) o cliente (cobros) si la empresa tiene; si no, cuenta contable
-  const party: CounterType = m.amount < 0 ? 'Vendor' : 'Customer';
-  const hasParty = (party === 'Vendor' ? o.vendors : o.customers).length > 0;
-  const type = (s?.counter.type as CounterType) || (hasParty ? party : 'G/L Account');
-  return {
-    // No se marcan los que se anulan con otro movimiento (recibo y su devolución)
-    selected: Boolean(s && s.confidence !== 'baja') && !m.note?.startsWith('Se anula'),
-    type,
-    no: s?.counter.no || '',
-    description: (s?.description || m.description).slice(0, 100),
-    documentNo: docNoFor(bankNo, m.date),
-    appliesTo: s?.appliesTo,
-  };
-}
 
 export default function ExtractosPage() {
   const { selectedCompany, companies } = useCompany();
@@ -179,6 +155,22 @@ export default function ExtractosPage() {
   const [closing, setClosing] = useState(false);
   const [sendMsg, setSendMsg] = useState('');
   const [dragOver, setDragOver] = useState(false);
+  const [dims, setDims] = useState<DimInfo[]>([]);
+  const [dialogo, setDialogo] = useState<'exportar' | 'dimensiones' | null>(null);
+  const [remesa, setRemesa] = useState<{ fichero?: File; movId?: string } | null>(null);
+  const [importado, setImportado] = useState<{ r: ResultadoImport; fichero: string } | null>(null);
+  const excelRef = useRef<HTMLInputElement>(null);
+  const cierraDialogo = useCallback(() => setDialogo(null), []);
+  const cierraRemesa = useCallback(() => setRemesa(null), []);
+  const cierraImportado = useCallback(() => setImportado(null), []);
+
+  // Conciliación en curso: la guardada en el servidor para esta empresa y cuenta, y cómo va el guardado
+  const [wip, setWip] = useState<Guardada | null>(null);
+  const [guardado, setGuardado] = useState<{ estado: 'guardando' | 'ok' | 'error' | 'conflicto'; texto?: string; otra?: Guardada } | null>(null);
+  const sesion = useRef<Sesion>(nuevaSesion());
+  const pendiente = useRef<Trabajo | null>(null);
+  const reloj = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const enCurso = useRef(false);
 
   const noBc = !selectedCompany || selectedCompany === SIN_BC;
   const selectedJournal = useMemo(() => journals.find((j) => j.id === journalId), [journals, journalId]);
@@ -218,12 +210,186 @@ export default function ExtractosPage() {
     }
   };
 
+  // ---------- Guardado de la conciliación en curso ----------
+
+  const guarda = useCallback(async () => {
+    if (reloj.current) clearTimeout(reloj.current);
+    reloj.current = null;
+    const t = pendiente.current;
+    if (!t || enCurso.current) return;
+    pendiente.current = null;
+    enCurso.current = true;
+    // Si ya se ha cambiado de cuenta se guarda igual, pero sin tocar lo que hay en pantalla
+    const muestra = (g: typeof guardado, w?: Guardada) => {
+      if (sesion.current !== t.s) return;
+      setGuardado(g);
+      if (w) setWip(w);
+    };
+    muestra({ estado: 'guardando' });
+    const envia = async (ficheros: boolean) => {
+      const fd = new FormData();
+      fd.append('company', t.company);
+      fd.append('bankNo', t.bankNo);
+      fd.append('rev', t.s.rev);
+      if (t.s.forzar) fd.append('forzar', 'true');
+      fd.append('estado', t.estado);
+      fd.append('resumen', JSON.stringify(t.resumen));
+      if (ficheros) for (const f of t.files) fd.append('files', f);
+      const res = await fetch('/api/bank/wip', { method: 'POST', body: fd });
+      return res.json().catch(() => ({ error: `error ${res.status}` }));
+    };
+    try {
+      let j = await envia(t.s.conFicheros);
+      if (j.faltanFicheros) j = await envia(true);
+      if (j.conflicto) {
+        pendiente.current = pendiente.current || t;
+        muestra({ estado: 'conflicto', otra: j.conflicto });
+        return;
+      }
+      if (j.error || !j.wip) throw new Error(j.error || 'No se ha podido guardar');
+      t.s.rev = j.wip.rev;
+      t.s.conFicheros = false;
+      t.s.forzar = false;
+      t.s.ultimo = t.estado;
+      muestra({ estado: 'ok' }, j.wip);
+    } catch (e: any) {
+      // Se queda pendiente: se reintenta con el siguiente cambio o con el botón
+      pendiente.current = pendiente.current || t;
+      muestra({ estado: 'error', texto: e?.message });
+      return;
+    } finally {
+      enCurso.current = false;
+    }
+    if (pendiente.current) guarda();
+  }, []);
+
+  // Cada cambio se guarda solo, un segundo después del último
+  useEffect(() => {
+    if (!data || !files.length) return;
+    const s = sesion.current;
+    const tocados = Object.fromEntries(Object.entries(drafts).filter(([, d]) => d.editado || d.sent || d.enviado));
+    const estado = JSON.stringify({ drafts: tocados, journalId, learnFrom, filter } satisfies EstadoGuardado);
+    if (s.sinCambios) {
+      // Recién recuperada: no se vuelve a guardar hasta que se toque algo
+      s.sinCambios = false;
+      s.ultimo = estado;
+    }
+    if (estado === s.ultimo && !s.conFicheros) return;
+    pendiente.current = {
+      s,
+      company: data.company,
+      bankNo: data.bank.number,
+      estado,
+      files,
+      resumen: { desde: data.period.from, hasta: data.period.to, total: data.counts.total, pendientes: data.movements.filter((m) => m.status === 'pendiente' && !drafts[m.id]?.sent).length, tocados: Object.keys(tocados).length },
+    };
+    if (guardado?.estado === 'conflicto') return;
+    if (reloj.current) clearTimeout(reloj.current);
+    reloj.current = setTimeout(guarda, 1000);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, drafts, journalId, learnFrom, filter, files, guarda]);
+
+  // Al cambiar de cuenta, de empresa o de pantalla se guarda lo que estuviera esperando
+  useEffect(
+    () => () => {
+      if (pendiente.current) guarda();
+    },
+    [selectedCompany, bankNo, guarda]
+  );
+  useEffect(() => {
+    const avisa = (e: BeforeUnloadEvent) => {
+      if (pendiente.current || enCurso.current) e.preventDefault();
+    };
+    window.addEventListener('beforeunload', avisa);
+    return () => window.removeEventListener('beforeunload', avisa);
+  }, []);
+
+  // ¿Hay una conciliación guardada para esta cuenta?
+  const wipUrl = (extra = '') => `/api/bank/wip?company=${encodeURIComponent(selectedCompany)}&bankNo=${encodeURIComponent(bankNo)}${extra}`;
+  useEffect(() => {
+    sesion.current = nuevaSesion();
+    setWip(null);
+    setGuardado(null);
+    if (noBc || !bankNo) return;
+    let alive = true;
+    fetch(wipUrl())
+      .then((r) => r.json())
+      .then((j) => alive && setWip((w) => w || j.wip || null))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedCompany, bankNo, noBc]);
+
+  const continua = async () => {
+    setAnalyzing(true);
+    setError('');
+    try {
+      const res = await fetch(wipUrl('&full=1'));
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error || 'No se ha podido leer la conciliación guardada');
+      if (!j.wip) throw new Error('La conciliación guardada ya no existe.');
+      const e = j.estado as EstadoGuardado;
+      const list = (j.files as Array<{ name: string; type: string; data: string }>).map((f) => new File([Uint8Array.from(atob(f.data), (c) => c.charCodeAt(0))], f.name, { type: f.type }));
+      const jid = journals.some((x) => x.id === e.journalId) ? e.journalId! : journalId;
+      pendiente.current = null;
+      setData(null);
+      setGuardado(null);
+      setWip(j.wip);
+      sesion.current = { ...nuevaSesion(), rev: j.wip.rev, conFicheros: false };
+      lastLearnFrom.current = e.learnFrom || '';
+      setLearnFrom(e.learnFrom || '');
+      setJournalId(jid);
+      setFiles(list);
+      await analyze(list, { guardados: e.drafts, journalId: jid, learnFrom: e.learnFrom || '', filter: e.filter, recuperada: true });
+    } catch (e: any) {
+      setError(e.message);
+      setAnalyzing(false);
+    }
+  };
+
+  const borraGuardada = async () => {
+    if (!confirm('Se borrará lo elegido en esta conciliación (los extractos y las cuentas puestas a mano). Lo que ya está en Business Central no cambia. ¿Empezar de nuevo?')) return;
+    if (reloj.current) clearTimeout(reloj.current);
+    pendiente.current = null;
+    try {
+      const res = await fetch(wipUrl(), { method: 'DELETE' });
+      const j = await res.json();
+      if (!res.ok || j.error) throw new Error(j.error);
+      sesion.current = nuevaSesion();
+      setWip(null);
+      setGuardado(null);
+      setData(null);
+      setDrafts({});
+      setFiles([]);
+      setSendMsg('');
+    } catch (e: any) {
+      setError(e?.message || 'No se ha podido borrar la conciliación guardada');
+    }
+  };
+
+  // Dimensiones de la empresa (las que tienen valores)
+  useEffect(() => {
+    setDims([]);
+    if (noBc) return;
+    let alive = true;
+    fetch(`/api/dimensions?company=${encodeURIComponent(selectedCompany)}`)
+      .then((r) => r.json())
+      .then((j) => alive && setDims((j.dimensions || []).filter((d: DimInfo) => d.values?.length)))
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [selectedCompany, noBc]);
+
   // Cuentas bancarias y diarios de la empresa activa
   useEffect(() => {
     setBanks([]);
     setJournals([]);
     setBankNo('');
     setData(null);
+    setDrafts({});
     setFiles([]);
     setSetupError('');
     if (noBc) return;
@@ -250,7 +416,10 @@ export default function ExtractosPage() {
     };
   }, [selectedCompany, noBc]);
 
-  const analyze = async (list: File[], refresh = false) => {
+  const analyze = async (list: File[], o: { refresh?: boolean; guardados?: Record<string, Draft>; journalId?: string; learnFrom?: string; filter?: Filter; recuperada?: boolean } = {}) => {
+    const jid = o.journalId ?? journalId;
+    const jnl = journals.find((j) => j.id === jid);
+    const lf = o.learnFrom ?? learnFrom;
     if (!bankNo || !list.length) return;
     setAnalyzing(true);
     setError('');
@@ -259,22 +428,24 @@ export default function ExtractosPage() {
       const fd = new FormData();
       fd.append('company', selectedCompany);
       fd.append('bankNo', bankNo);
-      fd.append('journalId', journalId);
-      if (selectedJournal?.kind) fd.append('journalKind', selectedJournal.kind);
-      if (selectedJournal?.templateName) fd.append('journalTemplateName', selectedJournal.templateName);
-      if (selectedJournal?.code) fd.append('journalBatchCode', selectedJournal.code);
-      if (learnFrom) fd.append('learnFrom', learnFrom);
-      if (refresh) fd.append('refresh', 'true');
+      fd.append('journalId', jid);
+      if (jnl?.kind) fd.append('journalKind', jnl.kind);
+      if (jnl?.templateName) fd.append('journalTemplateName', jnl.templateName);
+      if (jnl?.code) fd.append('journalBatchCode', jnl.code);
+      if (lf) fd.append('learnFrom', lf);
+      if (o.refresh) fd.append('refresh', 'true');
       for (const f of list) fd.append('files', f);
       const res = await fetch('/api/bank/analyze', { method: 'POST', body: fd });
       const j = await res.json();
       if (!res.ok || j.error) throw new Error(j.error || 'Error analizando el extracto');
       const a = j as Analysis;
+      if (o.recuperada) sesion.current.sinCambios = true;
       setData(a);
       const d: Record<string, Draft> = {};
       for (const m of a.movements) if (m.status === 'pendiente') d[m.id] = draftFrom(m, bankNo, a.options);
-      setDrafts(d);
-      setFilter(a.counts.pendiente ? 'pendiente' : 'todos');
+      // Lo que ya se había elegido se conserva al volver a leer de BC o al recuperar la conciliación
+      setDrafts(recuperaDrafts(a.movements, d, o.guardados || (data ? drafts : {}), a.openDocs || []));
+      setFilter(o.filter || (a.counts.pendiente ? 'pendiente' : 'todos'));
     } catch (e: any) {
       setError(e.message);
       setData(null);
@@ -292,14 +463,52 @@ export default function ExtractosPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [learnFrom]);
 
-  const onFiles = (fl: FileList | File[] | null) => {
+  const abreExcel = (filas: unknown[][], f: File) => {
+    try {
+      if (!data) throw new Error(wip ? 'Este Excel es el que se exporta desde aquí: pulsa antes «Continuar» en la conciliación guardada y vuelve a subirlo.' : 'Este Excel es el que se exporta desde aquí: importa antes el extracto del banco y vuelve a subirlo.');
+      setImportado({ r: leeMovimientos(filas, { empresa: data.company, banco: data.bank.number, movimientos: data.movements, drafts, options: data.options, openDocs: data.openDocs || [], dims }), fichero: f.name });
+      setError('');
+    } catch (e: any) {
+      setError(e.message);
+    }
+  };
+  const onExcel = async (f?: File) => {
+    if (!f) return;
+    const filas = await filasExcelPropio(f).catch(() => null);
+    if (filas) abreExcel(filas, f);
+    else setError(`«${f.name}» no es el Excel que se exporta desde esta pantalla: no tiene la columna «Id (no tocar)».`);
+  };
+
+  const onFiles = async (fl: FileList | File[] | null) => {
+    // Copia: el campo de fichero se vacía al terminar el evento
+    fl = Array.from(fl || []);
+    const pdf = fl.find((f) => /\.pdf$/i.test(f.name));
+    if (pdf) {
+      if (data) setRemesa({ fichero: pdf });
+      else setError('Los PDF de remesas se importan después del extracto: súbelo primero y luego pulsa «Importar remesa (PDF)».');
+      return;
+    }
     const list = Array.from(fl || []).filter((f) => /\.(xlsx?|csv|txt|n43|c43|q43|aeb)$/i.test(f.name));
     if (!list.length) {
       setError('Sube ficheros Excel (.xls, .xlsx), CSV o Norma 43.');
       return;
     }
+    if (list.length === 1) {
+      const filas = await filasExcelPropio(list[0]).catch(() => null);
+      if (filas) return abreExcel(filas, list[0]);
+    }
+    let guardados: Record<string, Draft> | undefined;
+    const tocados = data ? Object.values(drafts).filter((d) => d.editado && !d.sent).length : 0;
+    if (data ? tocados > 0 : wip) {
+      const que = data ? `${tocados} movimiento(s) ya revisados` : `una conciliación guardada el ${hora(wip!.savedAt)} (${wip!.files.join(', ')})`;
+      if (!confirm(`Hay ${que} en esta cuenta. El nuevo extracto la sustituirá: solo se conserva lo elegido en los movimientos que también estén en él. ¿Continuar?`)) return;
+      if (!data) guardados = (await fetch(wipUrl('&full=estado')).then((r) => r.json()).catch(() => null))?.estado?.drafts;
+    }
+    const s = sesion.current;
+    if (!data && wip) s.rev = wip.rev;
+    s.conFicheros = true;
     setFiles(list);
-    analyze(list);
+    analyze(list, { guardados });
   };
 
   const shown = useMemo(() => {
@@ -321,16 +530,16 @@ export default function ExtractosPage() {
     const d = drafts[m.id];
     if (!d) return true;
     if (d.splits && d.splits.length > 0) {
-      return d.splits.some((sp) => !sp.no || !sp.documentNo || Math.abs(parseSplitAmt(sp.amount)) < 0.005);
+      return d.splits.some((sp) => !sp.no || !sp.documentNo || Math.abs(parseSplitAmt(sp.amount)) < 0.005 || dimsMal(sp.dims, dims).length > 0);
     }
-    return !d.no || !d.documentNo;
+    return !d.no || !d.documentNo || dimsMal(d.dims, dims).length > 0;
   });
 
   const unbalanced = toSend.filter((m) => {
     const d = drafts[m.id];
     if (!d?.splits?.length) return false;
     const sum = d.splits.reduce((acc, sp) => acc + parseSplitAmt(sp.amount), 0);
-    return Math.abs(sum - m.amount) >= 0.005;
+    return Math.abs(sum - porEnviar(m, d)) >= 0.005;
   });
 
   // Detectar si varias líneas marcadas para enviar liquidan la misma factura superando su importe pendiente
@@ -339,7 +548,7 @@ export default function ExtractosPage() {
     if (!data) return dups;
     const remByKey = new Map<string, number>();
     for (const d of data.openDocs || []) {
-      remByKey.set(`${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`, Math.abs(d.remaining));
+      remByKey.set(docKey(d.partyType, d.partyNo, d), Math.abs(d.remaining));
     }
     const groups = new Map<string, Array<{ ownerId: string; absAmt: number }>>();
     for (const m of toSend) {
@@ -398,13 +607,55 @@ export default function ExtractosPage() {
   // Al cambiar la cuenta de un movimiento que se anula con otro, el otro va a la misma cuenta
   const patch = (id: string, p: Partial<Draft>) =>
     setDrafts((d) => {
-      const next = { ...d, [id]: { ...d[id], ...p } };
+      const next: Record<string, Draft> = { ...d, [id]: { ...d[id], aviso: undefined, ...p, editado: true } };
       const partner = data?.movements.find((x) => x.id === id)?.offsetWith;
       if (partner && next[partner] && !next[partner].sent && (p.type !== undefined || p.no !== undefined)) {
-        next[partner] = { ...next[partner], type: next[id].type, no: next[id].no, appliesTo: undefined };
+        next[partner] = { ...next[partner], type: next[id].type, no: next[id].no, appliesTo: undefined, editado: true };
       }
       return next;
     });
+
+  // Facturas elegidas en los demás movimientos
+  const usadasSin = useCallback((movId: string) => new Set([...usedDocOwners].filter(([, o]) => [...o].some((x) => x !== movId && !x.startsWith(`${movId}::`))).map(([k]) => k)), [usedDocOwners]);
+
+  const exporta = async (formato: 'xlsx' | 'pdf', todos: boolean) => {
+    if (!data) return;
+    const movimientos = todos ? data.movements : shown;
+    const x = { empresa: data.company, banco: data.bank.number, movimientos, drafts, options: data.options, openDocs: data.openDocs || [], dims };
+    const nombre = `Movimientos_${data.bank.number}_${data.period.from}_${data.period.to}`.replace(/[^\w.-]+/g, '_');
+    if (formato === 'xlsx') return descarga(new Blob([movimientosXlsx(x) as BlobPart], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${nombre}.xlsx`);
+    const suma = (f: (n: number) => boolean) => r2(movimientos.filter((m) => f(m.amount)).reduce((a, m) => a + m.amount, 0));
+    const res = await fetch('/api/bank/pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        empresa: data.company,
+        banco: `${data.bank.number} ${data.bank.name || ''}`.trim(),
+        periodo: `${fdate(data.period.from)} – ${fdate(data.period.to)}`,
+        vista: VISTA[todos ? 'todos' : filter],
+        filas: filasPdf(x),
+        totales: { n: movimientos.length, entradas: suma((n) => n > 0), salidas: suma((n) => n < 0) },
+      }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || 'No se ha podido generar el PDF');
+    descarga(await res.blob(), `${nombre}.pdf`);
+  };
+
+  const aplicaExcel = () => {
+    if (!importado) return;
+    const { cambios, errores } = importado.r;
+    setDrafts((d) => ({ ...d, ...Object.fromEntries(cambios.map((c) => [c.id, c.draft])) }));
+    setImportado(null);
+    setSendMsg(`${cambios.length} movimiento(s) cambiados con el Excel${errores.length ? `; ${errores.length} error(es) sin aplicar` : ''}. Revísalos y envíalos al diario.`);
+  };
+
+  const aplicaDims = (v: Dims) => {
+    const ids = new Set(toSend.map((m) => m.id));
+    setDrafts((d) =>
+      Object.fromEntries(Object.entries(d).map(([id, x]) => [id, ids.has(id) ? { ...x, dims: { ...x.dims, ...v }, splits: x.splits?.map((sp) => ({ ...sp, dims: { ...sp.dims, ...v } })), editado: true } : x]))
+    );
+    setDialogo(null);
+  };
 
   // Feedback por movimiento: ese movimiento (y su pareja si se anula con otro), con lo que propuso la app
   // y cómo está la fila en pantalla, más el resumen del extracto. Se calcula solo al enviar.
@@ -419,7 +670,7 @@ export default function ExtractosPage() {
     });
     const draftOf = (id: string) => {
       const d = drafts[id];
-      return d ? { selected: d.selected, type: d.type, no: d.no, description: d.description, documentNo: d.documentNo, appliesTo: d.appliesTo, sent: d.sent, error: d.error } : undefined;
+      return d ? { selected: d.selected, type: d.type, no: d.no, description: d.description, documentNo: d.documentNo, appliesTo: d.appliesTo, dims: d.dims, splits: d.splits, sent: d.sent, error: d.error } : undefined;
     };
     const result = { sendMsg: sendMsg || undefined, journal: journals.find((j) => j.id === journalId)?.code, error: error || undefined };
     if (!data) return { detected: { error, bankNo, files: files.map((f) => f.name) }, result };
@@ -471,6 +722,7 @@ export default function ExtractosPage() {
             bankAmount: parseSplitAmt(sp.amount),
             counter: { type: sp.type, no: sp.no },
             appliesTo: sp.appliesTo,
+            dims: sp.dims,
           }));
         }
         return [
@@ -483,22 +735,43 @@ export default function ExtractosPage() {
             bankAmount: m.amount,
             counter: { type: d.type, no: d.no },
             appliesTo: d.appliesTo,
+            dims: d.dims,
           },
         ];
       });
-      const res = await fetch('/api/bank/send', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          company: selectedCompany,
-          bankNo,
-          journalId,
-          journalMeta: journal ? { kind: journal.kind, templateName: journal.templateName, batchCode: journal.code } : undefined,
-          lines,
-        }),
-      });
-      const j = await res.json();
-      if (!res.ok || j.error) throw new Error(j.error || 'Error enviando');
+      // Por tandas: una remesa puede tener cientos de líneas y cada una son varias llamadas a BC
+      const TANDA = 20;
+      const j = { ok: 0, failed: 0, results: [] as Array<{ movementId: string; splitId?: string; ok: boolean; error?: string; warning?: string }> };
+      for (let i = 0; i < lines.length; i += TANDA) {
+        const tanda = lines.slice(i, i + TANDA);
+        try {
+          const res = await fetch('/api/bank/send', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              company: selectedCompany,
+              bankNo,
+              journalId,
+              journalMeta: journal ? { kind: journal.kind, templateName: journal.templateName, batchCode: journal.code } : undefined,
+              lines: tanda,
+            }),
+          });
+          const p = await res.json();
+          if (!res.ok || p.error) throw new Error(p.error || 'Error enviando');
+          j.ok += p.ok;
+          j.failed += p.failed;
+          j.results.push(...p.results);
+        } catch (e: any) {
+          if (!i) throw e;
+          // Lo enviado antes ya está en el diario: solo quedan con error esta tanda y las siguientes
+          const error = `${e.message}. Comprueba en el diario si llegó a crearse antes de reenviarla.`;
+          const resto = lines.slice(i).map((l, k) => ({ movementId: l.movementId, splitId: (l as { splitId?: string }).splitId, ok: false, error: k < TANDA ? error : 'No se ha llegado a enviar.' }));
+          j.failed += resto.length;
+          j.results.push(...resto);
+          break;
+        }
+        if (lines.length > TANDA) setSendMsg(`Enviando… ${Math.min(i + TANDA, lines.length)} de ${lines.length} líneas`);
+      }
       setDrafts((prev) => {
         const next = { ...prev };
         type SendRes = {
@@ -569,6 +842,7 @@ export default function ExtractosPage() {
             next[movId] = {
               ...cur,
               splits: remainingSplits,
+              enviado: okSplitIds.size ? r2((cur.enviado || 0) + (cur.splits || []).filter((sp) => okSplitIds.has(sp.id)).reduce((a, sp) => a + parseSplitAmt(sp.amount), 0)) : cur.enviado,
               error: oks.length > 0 ? `${oks.length} línea(s) creada(s) en BC, pero fallaron ${errs.length}: ${errMsg}` : errMsg,
             };
           }
@@ -756,9 +1030,13 @@ export default function ExtractosPage() {
                   key={b.number}
                   type="button"
                   onClick={() => {
+                    if (b.number === bankNo) return;
                     setBankNo(b.number);
                     setData(null);
+                    setDrafts({});
                     setFiles([]);
+                    setSendMsg('');
+                    setError('');
                   }}
                   className={`text-left border rounded-lg p-3 transition-all ${
                     bankNo === b.number ? 'border-indigo-500 bg-indigo-50 ring-2 ring-indigo-500/20' : 'border-gray-200 hover:border-gray-300 hover:bg-gray-50'
@@ -785,6 +1063,21 @@ export default function ExtractosPage() {
               <span className="w-6 h-6 rounded-full bg-indigo-600 text-white text-xs flex items-center justify-center">2</span>
               Importar extracto
             </h2>
+            {wip && !data && !analyzing && (
+              <div className="mb-3 flex flex-wrap items-center gap-3 rounded-xl border border-indigo-200 bg-indigo-50 p-3 text-sm text-indigo-950">
+                <Save size={18} className="shrink-0 text-indigo-600" />
+                <div className="min-w-[240px] flex-1">
+                  <b>Hay una conciliación en curso.</b> Guardada el {hora(wip.savedAt)}
+                  {wip.by ? ` por ${wip.by}` : ''}: {wip.files.join(', ')} · {fdate(wip.resumen.desde)} – {fdate(wip.resumen.hasta)} · {wip.resumen.pendientes} de {wip.resumen.total} por registrar, {wip.resumen.tocados} revisados a mano.
+                </div>
+                <button type="button" onClick={continua} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700">
+                  Continuar
+                </button>
+                <button type="button" onClick={borraGuardada} className="rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">
+                  Empezar de nuevo
+                </button>
+              </div>
+            )}
             <div
               onDragOver={(e) => {
                 e.preventDefault();
@@ -820,7 +1113,7 @@ export default function ExtractosPage() {
                 <button
                   type="button"
                   disabled={analyzing}
-                  onClick={() => analyze(files, true)}
+                  onClick={() => analyze(files, { refresh: true })}
                   className="ml-auto inline-flex items-center gap-1.5 text-xs text-indigo-700 hover:text-indigo-900 font-medium"
                   title="Vuelve a leer de BC el histórico y los movimientos (por ejemplo, después de registrar el diario)"
                 >
@@ -831,7 +1124,7 @@ export default function ExtractosPage() {
                 ref={fileRef}
                 type="file"
                 multiple
-                accept=".xls,.xlsx,.csv,.txt,.n43,.c43,.q43,.aeb"
+                accept=".xls,.xlsx,.csv,.txt,.n43,.c43,.q43,.aeb,.pdf"
                 className="hidden"
                 onChange={(e) => {
                   onFiles(e.target.files);
@@ -905,7 +1198,77 @@ export default function ExtractosPage() {
             </section>
           )}
 
+          <DimsListas dims={dims} />
           <section className="bg-white border border-gray-200 rounded-xl shadow-sm">
+            <div className="flex flex-wrap items-center gap-2 border-b border-gray-100 p-3">
+              <button type="button" className={btnBarra} onClick={() => setDialogo('exportar')}>
+                <FileDown size={14} /> Exportar Excel o PDF
+              </button>
+              <button type="button" className={btnBarra} onClick={() => excelRef.current?.click()} title="El Excel exportado desde aquí, con tus correcciones">
+                <Upload size={14} /> Importar Excel corregido
+              </button>
+              <input
+                ref={excelRef}
+                type="file"
+                accept=".xlsx,.xls,.xlsm"
+                aria-label="Excel corregido"
+                className="hidden"
+                onChange={(e) => {
+                  onExcel(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+              <button type="button" className={btnBarra} disabled={!data.counts.pendiente} onClick={() => setRemesa({})} title="Reparte un movimiento en las operaciones de la remesa">
+                <FileText size={14} /> Importar remesa (PDF)
+              </button>
+              <button
+                type="button"
+                className={btnBarra}
+                disabled={!dims.length || !toSend.length}
+                onClick={() => setDialogo('dimensiones')}
+                title={!dims.length ? 'Esta empresa no tiene dimensiones con valores en Business Central' : 'Pone las mismas dimensiones a todas las líneas marcadas'}
+              >
+                <Tags size={14} /> Dimensiones a las marcadas
+              </button>
+              <div role="status" className="ml-auto flex flex-wrap items-center gap-2 text-xs text-gray-500">
+                {guardado?.estado === 'conflicto' ? (
+                  <span className="flex flex-wrap items-center gap-2 text-amber-800">
+                    {guardado.otra?.by || 'Otra persona'} ha guardado cambios en esta conciliación el {hora(guardado.otra!.savedAt)}.
+                    <button type="button" className="font-semibold underline" onClick={continua}>
+                      Cargar los suyos
+                    </button>
+                    <button
+                      type="button"
+                      className="font-semibold underline"
+                      onClick={() => {
+                        sesion.current.forzar = true;
+                        guarda();
+                      }}
+                    >
+                      Guardar los míos encima
+                    </button>
+                  </span>
+                ) : guardado?.estado === 'error' ? (
+                  <span className="text-red-700">
+                    Sin guardar{guardado.texto ? ` (${guardado.texto})` : ''}.{' '}
+                    <button type="button" className="font-semibold underline" onClick={guarda}>
+                      Reintentar
+                    </button>
+                  </span>
+                ) : guardado?.estado === 'guardando' ? (
+                  'Guardando…'
+                ) : wip ? (
+                  <>
+                    <Save size={13} className="text-emerald-600" /> Guardado el {hora(wip.savedAt)}
+                  </>
+                ) : null}
+                {wip && guardado?.estado !== 'conflicto' && (
+                  <button type="button" className="underline hover:text-gray-800" onClick={borraGuardada}>
+                    Empezar de nuevo
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="flex items-center gap-2 flex-wrap p-3 border-b border-gray-100">
               {(
                 [
@@ -928,7 +1291,7 @@ export default function ExtractosPage() {
                 </button>
               ))}
               <div className="ml-auto flex items-center gap-2 flex-wrap">
-                {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida, importe o nº de documento</span>}
+                {missing.length > 0 && <span className="text-xs text-amber-700">{missing.length} marcada(s) sin contrapartida, importe o nº de documento{dims.length > 0 ? ', o con una dimensión que no existe' : ''}</span>}
                 {unbalanced.length > 0 && (
                   <span className="text-xs text-red-700 font-medium">
                     {unbalanced.length} desglosada(s) no cuadran con el importe del banco
@@ -976,7 +1339,7 @@ export default function ExtractosPage() {
                           onChange={(e) =>
                             setDrafts((d) => {
                               const n = { ...d };
-                              for (const m of shown) if (n[m.id] && !n[m.id].sent) n[m.id] = { ...n[m.id], selected: e.target.checked };
+                              for (const m of shown) if (n[m.id] && !n[m.id].sent) n[m.id] = { ...n[m.id], selected: e.target.checked, editado: true };
                               return n;
                             })
                           }
@@ -1008,6 +1371,8 @@ export default function ExtractosPage() {
                       onReopen={() => closeMovements([m], 'reopen')}
                       closing={closing}
                       feedback={feedbackButton(m)}
+                      dims={dims}
+                      onRemesa={() => setRemesa({ movId: m.id })}
                     />
                   ))}
                   {shown.length === 0 && (
@@ -1039,11 +1404,36 @@ export default function ExtractosPage() {
               </div>
             </section>
           )}
+
+          {dialogo === 'exportar' && <ExportarDialogo vista={VISTA[filter]} nVista={shown.length} nTodos={data.movements.length} cerrar={cierraDialogo} exportar={exporta} />}
+          {dialogo === 'dimensiones' && <DimsDialogo dims={dims} n={totalLinesToSend} cerrar={cierraDialogo} aplicar={aplicaDims} />}
+          {importado && <ImportarDialogo r={importado.r} fichero={importado.fichero} cerrar={cierraImportado} aplicar={aplicaExcel} />}
+          {remesa && (
+            <RemesaDialogo
+              fichero={remesa.fichero}
+              movimientoId={remesa.movId}
+              movimientos={data.movements}
+              drafts={drafts}
+              options={data.options}
+              openDocs={data.openDocs || []}
+              usadasSin={usadasSin}
+              cerrar={cierraRemesa}
+              aplicar={(id, d) => {
+                patch(id, d);
+                setRemesa(null);
+                setFilter('pendiente');
+                setTimeout(() => document.getElementById(`mov-${id}`)?.scrollIntoView({ block: 'center' }), 100);
+              }}
+            />
+          )}
         </>
       )}
     </div>
   );
 }
+
+const btnBarra = 'inline-flex items-center gap-1.5 rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50';
+const VISTA: Record<Filter, string> = { pendiente: 'Por registrar', registrado: 'Ya en BC', en_diario: 'En el diario', cerrado: 'Cerradas', todos: 'Todos' };
 
 function Tile({ label, value, sub, tone }: { label: string; value: number; sub?: string; tone?: 'emerald' | 'sky' | 'amber' }) {
   const c = tone === 'emerald' ? 'text-emerald-700' : tone === 'sky' ? 'text-sky-700' : tone === 'amber' ? 'text-amber-700' : 'text-gray-900';
@@ -1068,6 +1458,8 @@ function Row({
   onReopen,
   closing,
   feedback,
+  dims,
+  onRemesa,
 }: {
   m: AnalyzedMovement;
   draft?: Draft;
@@ -1080,6 +1472,8 @@ function Row({
   onReopen: () => void;
   closing?: boolean;
   feedback?: React.ReactNode;
+  dims: DimInfo[];
+  onRemesa: () => void;
 }) {
   const amount = (
     <td className={`px-2 py-2 text-right font-mono whitespace-nowrap align-top ${m.amount < 0 ? 'text-red-700' : 'text-emerald-700'}`}>{eur(m.amount)}</td>
@@ -1174,8 +1568,9 @@ function Row({
   const s = m.suggestion;
   const isSplit = Boolean(draft.splits && draft.splits.length > 0);
   const splits = draft.splits || [];
-  const splitSum = isSplit ? Math.round(splits.reduce((acc, sp) => acc + parseSplitAmt(sp.amount), 0) * 100) / 100 : m.amount;
-  const splitDiff = isSplit ? Math.round((m.amount - splitSum) * 100) / 100 : 0;
+  const objetivo = porEnviar(m, draft); // sin lo que ya esté en el diario
+  const splitSum = isSplit ? r2(splits.reduce((acc, sp) => acc + parseSplitAmt(sp.amount), 0)) : m.amount;
+  const splitDiff = isSplit ? r2(objetivo - splitSum) : 0;
   const splitBalanced = Math.abs(splitDiff) < 0.005;
 
   const startSplit = () => {
@@ -1187,6 +1582,7 @@ function Row({
       description: draft.description,
       documentNo: draft.documentNo,
       appliesTo: draft.appliesTo,
+      dims: draft.dims,
     };
     const second: SplitLine = {
       id: newSplitId(),
@@ -1195,12 +1591,13 @@ function Row({
       amount: '0,00',
       description: m.description.slice(0, 100),
       documentNo: draft.documentNo,
+      dims: draft.dims,
     };
     onPatch({ splits: [first, second], selected: true });
   };
 
   const addSplitLine = () => {
-    const rem = Math.round((m.amount - splitSum) * 100) / 100;
+    const rem = splitDiff;
     const last = splits[splits.length - 1];
     const nextLine: SplitLine = {
       id: newSplitId(),
@@ -1209,6 +1606,7 @@ function Row({
       amount: Math.abs(rem) >= 0.005 ? fmtInputAmt(rem) : '0,00',
       description: m.description.slice(0, 100),
       documentNo: last?.documentNo || draft.documentNo,
+      dims: last?.dims,
     };
     onPatch({ splits: [...splits, nextLine], selected: true });
   };
@@ -1221,11 +1619,11 @@ function Row({
 
   const removeSplitLine = (spId: string) => {
     const next = splits.filter((sp) => sp.id !== spId);
-    if (next.length <= 1) {
+    if (next.length <= 1 && !draft.enviado) {
       const only = next[0];
       onPatch({
         splits: undefined,
-        ...(only ? { type: only.type, no: only.no, description: only.description, documentNo: only.documentNo, appliesTo: only.appliesTo } : {}),
+        ...(only ? { type: only.type, no: only.no, description: only.description, documentNo: only.documentNo, appliesTo: only.appliesTo, dims: only.dims } : {}),
       });
     } else {
       onPatch({ splits: next });
@@ -1236,7 +1634,7 @@ function Row({
     const first = splits[0];
     onPatch({
       splits: undefined,
-      ...(first ? { type: first.type, no: first.no, description: first.description, documentNo: first.documentNo, appliesTo: first.appliesTo } : {}),
+      ...(first ? { type: first.type, no: first.no, description: first.description, documentNo: first.documentNo, appliesTo: first.appliesTo, dims: first.dims } : {}),
     });
   };
 
@@ -1249,7 +1647,7 @@ function Row({
   };
 
   return (
-    <tr className={draft.sent ? 'bg-emerald-50/50' : draft.error ? 'bg-red-50/60' : isSplit ? 'bg-indigo-50/20' : ''}>
+    <tr id={`mov-${m.id}`} className={draft.sent ? 'bg-emerald-50/50' : draft.error ? 'bg-red-50/60' : isSplit ? 'bg-indigo-50/20' : ''}>
       <td className="px-3 py-2 align-top">
         {draft.sent ? (
           <CheckCircle2 size={15} className="text-emerald-600" />
@@ -1302,14 +1700,26 @@ function Row({
               </div>
             )}
           </td>
-          <td className="px-2 py-2 align-top">{feedback}</td>
+          <td className="px-2 py-2 align-top">
+            {draft.aviso && (
+              <div className="mb-1.5 text-[11px] text-amber-800">
+                {draft.aviso}{' '}
+                <button type="button" className="font-semibold underline" onClick={() => onPatch({ sent: undefined, selected: false })}>
+                  Volver a pendientes
+                </button>
+              </div>
+            )}
+            {feedback}
+          </td>
         </>
       ) : isSplit ? (
         <td className="px-2 py-2 align-top" colSpan={2}>
           <div className="rounded-xl border border-indigo-200 bg-white p-2.5 space-y-2 shadow-2xs">
             <div className="flex items-center justify-between gap-2 flex-wrap border-b border-gray-100 pb-2">
               <div className="flex items-center gap-2 flex-wrap text-xs">
-                <span className="font-semibold text-indigo-900">Desglose ({splits.length} líneas)</span>
+                <span className="font-semibold text-indigo-900">
+                  Desglose ({splits.length} líneas{draft.enviado ? `, ${eur(draft.enviado)} € ya en el diario` : ''})
+                </span>
                 {splitBalanced ? (
                   <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                     ✓ Cuadra ({eur(splitSum)} €)
@@ -1330,6 +1740,7 @@ function Row({
                 </button>
                 <button
                   type="button"
+                  disabled={Boolean(draft.enviado)}
                   onClick={collapseSplit}
                   title="Volver a una única línea por el importe total"
                   className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border border-gray-200 bg-gray-50 hover:bg-gray-100 text-gray-600"
@@ -1338,6 +1749,8 @@ function Row({
                 </button>
               </div>
             </div>
+
+            {draft.aviso && <div className="text-[11px] font-medium text-amber-800">{draft.aviso}</div>}
 
             <div className="space-y-2">
               {splits.map((sp, idx) => {
@@ -1431,6 +1844,8 @@ function Row({
                         }
                       />
                     )}
+                    <DimsCampos dims={dims} valor={sp.dims} onChange={(d) => patchSplit(sp.id, { dims: d })} />
+                    {sp.nota && <div className="text-[11px] text-gray-500">{sp.nota}</div>}
                   </div>
                 );
               })}
@@ -1518,7 +1933,9 @@ function Row({
                   ))}
                 </div>
               )}
+              <DimsCampos dims={dims} valor={draft.dims} onChange={(d) => onPatch({ dims: d })} />
               {m.note && <div className="text-[11px] text-amber-700">{m.note}</div>}
+              {draft.aviso && <div className="text-[11px] font-medium text-amber-800">{draft.aviso}</div>}
               {draft.error && (
                 <div className="text-[11px] text-red-700 flex gap-1">
                   <XCircle size={12} className="shrink-0 mt-0.5" /> {draft.error}
@@ -1553,6 +1970,14 @@ function Row({
               </button>
               <button
                 type="button"
+                onClick={onRemesa}
+                title="Si es una remesa, sube su PDF y se reparte en las operaciones que la componen"
+                className="inline-flex items-center gap-1 text-[11px] font-medium px-2 py-1 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700"
+              >
+                <FileText size={12} /> Remesa
+              </button>
+              <button
+                type="button"
                 disabled={closing}
                 onClick={onClose}
                 title="Marcar esta línea como cuadrada/cerrada y sacarla de pendientes (no se envía a BC)"
@@ -1568,13 +1993,6 @@ function Row({
     </tr>
   );
 }
-
-// «Liquida»: facturas o abonos pendientes en BC del proveedor/cliente elegido, del mismo signo que el
-// movimiento. Solo aparece si hay alguno; nunca se preselecciona una liquidación parcial.
-const LIQUIDABLE = /invoice|credit|payment|refund|factura|abono|pago|reembolso/i;
-
-const DOC_LABEL = (t: string) =>
-  /invoice|factura/i.test(t) ? 'Factura' : /credit|abono/i.test(t) ? 'Abono' : /refund|reembolso/i.test(t) ? 'Devolución' : /payment|pago/i.test(t) ? 'Pago' : t || 'Movimiento';
 
 // Contra qué liquidó en BC un movimiento ya registrado
 function AppliedLine({ applied }: { applied: NonNullable<NonNullable<AnalyzedMovement['match']>['applied']> }) {
@@ -1617,6 +2035,8 @@ function AppliedLine({ applied }: { applied: NonNullable<NonNullable<AnalyzedMov
   );
 }
 
+// «Liquida»: facturas o abonos pendientes en BC del proveedor/cliente elegido, del mismo signo que el
+// movimiento. Solo aparece si hay alguno; nunca se preselecciona una liquidación parcial.
 function ApplyDoc({
   ownerId,
   amount,
@@ -1639,7 +2059,7 @@ function ApplyDoc({
   onSelectDoc: (doc?: OpenDocLite) => void;
 }) {
   const same = (d: OpenDocLite) => Math.round(d.remaining * 100) === Math.round(amount * 100);
-  const fullKey = (d: OpenDocLite) => `${d.partyType}|${d.partyNo}|${d.documentType}|${d.documentNo}`;
+  const fullKey = (d: OpenDocLite) => docKey(d.partyType, d.partyNo, d);
   const takenElsewhere = (d: OpenDocLite) => {
     const owners = usedDocOwners.get(fullKey(d));
     return Boolean(owners && [...owners].some((oid) => oid !== ownerId));

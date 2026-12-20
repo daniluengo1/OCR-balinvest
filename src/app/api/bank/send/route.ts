@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBcContext } from '@/lib/bcClient';
 import { readSetting, writeSetting } from '@/lib/cache';
 import { logAction } from '@/lib/logger';
+import { getBcDimensions } from '@/lib/bcDimensions';
 import { createJournalLine, type JournalLineToCreate, type JournalMeta } from '@/lib/bank/bc';
 import { learnRules, type LearnedRule } from '@/lib/bank/engine';
 
@@ -9,7 +10,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
 
-type Line = JournalLineToCreate & { movementId: string; splitId?: string; isSplit?: boolean; bankText: string };
+type Line = Omit<JournalLineToCreate, 'dimensions'> & { dims?: Record<string, string>; movementId: string; splitId?: string; isSplit?: boolean; bankText: string };
 
 // Crea en el diario (General Journal o Diario de pagos) las líneas elegidas (sin registrarlas) y aprende de lo elegido
 export async function POST(req: NextRequest) {
@@ -32,6 +33,15 @@ export async function POST(req: NextRequest) {
     }
 
     const ctx = await getBcContext(company);
+    // Qué dimensiones son las globales 1 y 2 (solo si alguna línea lleva dimensiones)
+    const dimInfo = lines.some((l) => Object.values(l.dims || {}).some(Boolean)) ? (await getBcDimensions(ctx)).dimensions : [];
+    const dimensionsOf = (l: Line): JournalLineToCreate['dimensions'] =>
+      Object.entries(l.dims || {})
+        .filter(([, value]) => value)
+        .map(([code, value]) => {
+          const d = dimInfo.find((x) => x.code === code);
+          return { code, value, ...(d?.isGlobal1 ? { global: 1 as const } : d?.isGlobal2 ? { global: 2 as const } : {}) };
+        });
     const results: Array<{
       movementId: string;
       splitId?: string;
@@ -45,7 +55,7 @@ export async function POST(req: NextRequest) {
     }> = [];
     for (const l of lines) {
       try {
-        const r = await createJournalLine(ctx, journalId, bankNo, l, journalMeta);
+        const r = await createJournalLine(ctx, journalId, bankNo, { ...l, dimensions: dimensionsOf(l) }, journalMeta);
         results.push({
           movementId: l.movementId,
           splitId: l.splitId,

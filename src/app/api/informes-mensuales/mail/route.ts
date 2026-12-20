@@ -13,7 +13,7 @@ const ADJUNTS = new Map<unknown, Format[]>([
 
 /**
  * POST → envía el informe mensual por correo, con la configuración de correo de Comptes Anuals
- * (GET /api/export/mail dice si está configurada). op: opciones del informe; adjunt: pdf, xlsx o tots (los dos).
+ * (GET /api/export/mail dice si está configurada). op: opciones del informe; adjunt: pdf, xlsx o tots (los dos); tipus: senzill o complet.
  */
 export async function POST(req: Request) {
   const error = (text: string) => Response.json({ ok: false, error: text }, { status: 400 });
@@ -31,7 +31,7 @@ export async function POST(req: Request) {
   if (!subject || subject.length > 200 || text.length > 10000) return error("Assumpte o missatge no vàlids");
   try {
     const op = b.op as Record<string, unknown>;
-    const fitxers = await generaFitxers(llegirOpcions((k) => (op[k] === undefined ? null : String(op[k]))), await getLang(), formats, b.sid);
+    const fitxers = await generaFitxers(llegirOpcions((k) => (op[k] === undefined ? null : String(op[k]))), await getLang(), formats, b.tipus !== "senzill", b.sid);
     await sendMail({ to, cc, subject, text, attachments: fitxers.map((f) => ({ filename: f.nom, content: f.buf, contentType: f.tipus })) }, mail);
     return Response.json({ ok: true, to, files: fitxers.map((f) => f.nom) });
   } catch (err) {
