@@ -877,7 +877,13 @@ export default function ExtractosPage() {
           company: selectedCompany,
           bankNo,
           action,
-          movements: list.map((m) => ({ id: m.id, date: m.date, amount: m.amount, description: m.description })),
+          movements: list.map((m) => ({
+            id: m.id,
+            date: m.date,
+            amount: m.amount,
+            description: m.description,
+            ...(action === 'reject' ? { entryNos: m.match?.entryNos || (m.match?.entryNo ? [m.match.entryNo] : []) } : {}),
+          })),
         }),
       });
       const j = await res.json();
@@ -922,7 +928,7 @@ export default function ExtractosPage() {
         action === 'close'
           ? `${list.length} línea(s) marcada(s) como cuadradas y retiradas de pendientes. Puedes verlas o reabrirlas en «Cerradas».`
           : action === 'reject'
-          ? `${list.length} línea(s) pasada(s) a «Por registrar»: la app no las volverá a dar por registradas.`
+          ? `${list.length} línea(s) pasada(s) a «Por registrar»: la app no las volverá a casar con ese apunte de BC. Pulsa «Volver a leer de BC» para ver la cuenta sugerida.`
           : `${list.length} línea(s) devuelta(s) a pendientes.`
       );
     } catch (e: any) {

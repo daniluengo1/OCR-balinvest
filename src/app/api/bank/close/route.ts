@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBcContext } from '@/lib/bcClient';
 import { readSetting, writeSetting } from '@/lib/cache';
 import { logAction } from '@/lib/logger';
-import type { ClosedMovement } from '@/lib/bank/engine';
+import type { ClosedMovement, RejectedMatch } from '@/lib/bank/engine';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -12,13 +12,14 @@ type InputMovement = {
   date: string;
   amount: number;
   description: string;
+  entryNos?: number[]; // «reject»: los apuntes de BC con los que se había casado
 };
 
 const MAX_CLOSED = 5000;
 
 // Marca movimientos pendientes como cerrados/cuadrados (para sacarlos de «Por registrar» sin enviarlos a BC)
 // o los devuelve a pendientes. Con «reject», lo que la app había dado por registrado en BC por error pasa a
-// pendiente y no se vuelve a casar solo.
+// pendiente y no se vuelve a casar con esos mismos apuntes (sí con otros: p. ej. cuando ya se ha registrado).
 export async function POST(req: NextRequest) {
   try {
     const { company, bankNo, action, movements, note } = (await req.json()) as {
@@ -39,8 +40,15 @@ export async function POST(req: NextRequest) {
     const ctx = await getBcContext(company);
     if (action === 'reject') {
       const rejectedKey = `bank_rejected:${ctx.tenantId}:${ctx.companyName}:${bankNo}`;
-      const before = await readSetting<string[]>(rejectedKey, []);
-      await writeSetting(rejectedKey, [...new Set([...movements.map((m) => m?.id).filter(Boolean), ...before])].slice(0, MAX_CLOSED));
+      const before = (await readSetting<RejectedMatch[]>(rejectedKey, [])).filter((r) => r?.id && Array.isArray(r.entryNos));
+      const byMovement = new Map(before.map((r) => [r.id, r]));
+      for (const m of movements) {
+        if (!m?.id || !m.entryNos?.length) continue;
+        const entryNos = [...new Set([...(byMovement.get(m.id)?.entryNos || []), ...m.entryNos])];
+        byMovement.delete(m.id); // al final: los más recientes son los que se conservan
+        byMovement.set(m.id, { id: m.id, entryNos });
+      }
+      await writeSetting(rejectedKey, [...byMovement.values()].slice(-MAX_CLOSED));
       await logAction('Extractos bancarios', `${movements.length} movimiento(s) del banco ${bankNo} marcados como no registrados en BC`, ctx.companyName);
       return NextResponse.json({ ok: true, count: movements.length });
     }

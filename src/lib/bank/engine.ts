@@ -330,15 +330,18 @@ function credibleSum(values: number[], target: number, maxK: number): number[] |
   return null;
 }
 
-/** `rejected`: movimientos que el usuario ha dicho que no están en BC («No es este»); no se vuelven a casar. */
+/** Movimiento del banco que el usuario ha dicho que no es ese apunte de BC («No es este»). */
+export type RejectedMatch = { id: string; entryNos: number[] };
+
+/** `rejected`: no se vuelven a casar con esos apuntes, pero sí con otros (p. ej. cuando ya se ha registrado). */
 export function matchRegistered(
-  allMovements: StatementMovement[],
+  movements: StatementMovement[],
   bankEntries: HistoryEntry[],
   journal: JournalLineInfo[],
   opts: MatchOptions = { daysBefore: 7, daysAfter: 20 },
-  rejected: Set<string> = new Set()
+  rejected: RejectedMatch[] = []
 ): Map<string, AnalyzedMovement['match'] & { kind: 'registrado' | 'en_diario' }> {
-  const movements = rejected.size ? allMovements.filter((m) => !rejected.has(m.id)) : allMovements;
+  const bans = new Map<string, Set<number>>(rejected.map((r) => [r.id, new Set(r.entryNos)]));
   const result = new Map<string, AnalyzedMovement['match'] & { kind: 'registrado' | 'en_diario' }>();
   const tf = new Tfidf();
   for (const e of bankEntries) tf.add(tokens(e.description));
@@ -376,6 +379,7 @@ export function matchRegistered(
   for (const m of movements) {
     const k = cents(m.amount);
     for (const i of byAmount.get(k) || []) {
+      if (bans.get(m.id)?.has(bankEntries[i].entryNo)) continue;
       const s = score(m, bankEntries[i].date, bankEntries[i].description);
       if (s >= 0) pairs.push({ m, i, score: s, src: 'bc' });
     }
@@ -387,22 +391,39 @@ export function matchRegistered(
   pairs.sort((a, b) => b.score - a.score);
   const usedBc = new Set<number>();
   const usedJ = new Set<number>();
-  for (const p of pairs) {
-    if (result.has(p.m.id)) continue;
-    if (p.src === 'bc') {
-      if (usedBc.has(p.i)) continue;
-      usedBc.add(p.i);
-      const e = bankEntries[p.i];
-      result.set(p.m.id, { kind: 'registrado', entryNo: e.entryNo, date: e.date, documentNo: e.documentNo, description: e.description, counter: e.counter });
-    } else {
-      if (usedJ.has(p.i)) continue;
-      usedJ.add(p.i);
-      const j = journal[p.i];
-      result.set(p.m.id, { kind: 'en_diario', journalLineId: j.id, date: j.date, documentNo: j.documentNo, description: j.description, counter: j.counter });
+  // Los apuntes rechazados quedan sueltos: se reservan hasta el final para que no descasen a los demás
+  const loose = new Set(rejected.flatMap((r) => r.entryNos));
+  const held = new Set(bankEntries.flatMap((e, i) => (loose.has(e.entryNo) ? [i] : [])));
+  const oneToOne = (hold: Set<number>) => {
+    for (const p of pairs) {
+      if (result.has(p.m.id)) continue;
+      if (p.src === 'bc') {
+        if (usedBc.has(p.i) || hold.has(p.i)) continue;
+        usedBc.add(p.i);
+        const e = bankEntries[p.i];
+        result.set(p.m.id, { kind: 'registrado', entryNo: e.entryNo, date: e.date, documentNo: e.documentNo, description: e.description, counter: e.counter });
+      } else {
+        if (usedJ.has(p.i)) continue;
+        usedJ.add(p.i);
+        const j = journal[p.i];
+        result.set(p.m.id, { kind: 'en_diario', journalLineId: j.id, date: j.date, documentNo: j.documentNo, description: j.description, counter: j.counter });
+      }
     }
-  }
+  };
+  oneToOne(held);
   // Fase 2: no siempre es 1 a 1. Con lo que queda se buscan combinaciones del mismo día
-  groupMatch(movements, bankEntries, usedBc, result);
+  if (held.size) {
+    const banned = movements.filter((m) => bans.has(m.id));
+    const others = movements.filter((m) => !bans.has(m.id));
+    for (const i of held) usedBc.add(i);
+    groupMatch(others, bankEntries, usedBc, result);
+    groupMatch(banned, bankEntries, usedBc, result);
+    for (const i of held) usedBc.delete(i);
+    oneToOne(new Set());
+    groupMatch(others, bankEntries, usedBc, result);
+  } else {
+    groupMatch(movements, bankEntries, usedBc, result);
+  }
   return result;
 }
 
