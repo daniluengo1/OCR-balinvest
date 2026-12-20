@@ -2842,7 +2842,37 @@ function zeroTaxTotal(t: string): number | null {
 /** Solo para la revisión: la factura no nombra ningún impuesto. */
 export const mentionsNoTax = (t: string) => !/(?<![a-zà-ú])(?:i\.?v\.?a|i\.?g\.?i|igic|impost\w*|impuesto\w*|tax|vat|tva|mwst)(?![a-zà-ú])/i.test(t);
 
+/**
+ * Resumen de impuestos con una fila por tipo («R0 0,00 -0,96 EUR 0,00 EUR -0,96 EUR»: %, base, cuota y total), también
+ * con el 0 % y con bases negativas (envases devueltos). Solo si hay varios tipos y sus totales suman el de la factura.
+ */
+function taxSummaryRows(t: string, total: number): TaxBreakdownItem[] | null {
+  const n = '(-?\\d{1,3}(?:\\.\\d{3})+,\\d{2}|-?\\d+[.,]\\d{2})';
+  const cur = '\\s*(?:EUR|€)?';
+  // Con anticipación: el texto puede venir sin saltos de línea y una fila falsa no debe comerse la buena
+  const row = new RegExp('(?<![\\d.,-])(?=(\\d{1,2}[.,]\\d{1,2})\\s*%?\\s+' + n + cur + '\\s+' + n + cur + '\\s+' + n + '(?![\\d.,]*\\d))', 'gi');
+  const rows: TaxBreakdownItem[] = [];
+  let sum = 0;
+  for (const m of t.matchAll(row)) {
+    const [rate, base, vat, gross] = [m[1], m[2], m[3], m[4]].map(x => parseAmount(x) ?? NaN);
+    if (!(rate === 0 || SAFE_RATES.includes(rate)) || !base || rows.some(x => x.rate === rate)) continue;
+    if (!near2(r2((base * rate) / 100), vat, 0.02) || !near2(r2(base + vat), gross, 0.011)) continue;
+    rows.push({ rate, base, vat });
+    sum = r2(sum + gross);
+  }
+  return rows.length > 1 && near2(sum, total, 0.011) ? rows.sort((a, b) => Math.abs(b.base) - Math.abs(a.base)) : null;
+}
+
 export function totals(t: string) {
+  const res = readTotals(t);
+  if (res.isReverseCharge || res.total == null || (res.taxBreakdown?.length ?? 0) > 1) return res;
+  const rows = taxSummaryRows(t, res.total) ?? taxSummaryRows(layoutOf(t), res.total);
+  if (!rows) return res;
+  const net = r2(rows.reduce((a, x) => a + x.base, 0));
+  return { ...res, net, vat: r2(rows.reduce((a, x) => a + x.vat, 0)), taxable: net, free: 0, taxBreakdown: rows };
+}
+
+function readTotals(t: string) {
   const res = totalsBase(t);
   const { net, vat, total } = res;
   if (res.isReverseCharge) return res;
@@ -3264,7 +3294,11 @@ export function propose(
       const code = matchedHistLine?.taxCode || taxCodeForRate(tb.rate, isIgiDoc);
       const rateDesc = findDescriptionForRate(text, tb.rate, tb.base);
       const baseHistDesc = matchedHistLine?.description || model?.lines?.[idx]?.description || defaultAccDesc;
-      const specificDesc = tb.rate === 0
+      // La cuenta anterior ya dice el tipo en su nombre («Compres Nacional (IGI 1%)»)
+      const namesRate = matchedHistLine?.description?.replace(/(\d),(\d)/g, '$1.$2').includes(` ${tb.rate}%`);
+      const specificDesc = namesRate && !(tb.rate === 0 && rateDesc)
+        ? matchedHistLine!.description
+        : tb.rate === 0
         ? (rateDesc || `${baseHistDesc} (Suplidos Exento 0%)`)
         : ((matchedHistLine?.description || model?.lines?.[idx]?.description)
           ? `${matchedHistLine?.description || model?.lines?.[idx]?.description} (${isIgiDoc ? 'IGI' : 'IVA'} ${tb.rate}%)`
@@ -3441,6 +3475,11 @@ export function propose(
     || (!hasExplicitInvoiceWord && ((total != null && total < 0) || (net != null && net < 0)));
   const documentType = isCreditNote ? 'credit_note' : 'invoice';
 
+  // Importes en positivo, salvo los tipos que restan en el desglose (envases devueltos): esos siguen en negativo
+  const splitByRate = !isAmazonAds && !isAndorraTelecom && (taxBreakdown?.length ?? 0) > 1;
+  const sign = (net ?? 0) < 0 ? -1 : 1;
+  const signed = (v: number) => (splitByRate ? v * sign : Math.abs(v)) || 0;
+
   return {
     documentType,
     invoiceNo,
@@ -3454,7 +3493,7 @@ export function propose(
     net: effectiveNet,
     vat: reverseChargeEffective ? 0 : absVat,
     total: reverseChargeEffective ? effectiveNet : (absTotal ?? (effectiveNet != null && absVat != null ? r2(effectiveNet + absVat) : null)),
-    lines: lines.map(l => ({ ...l, quantity: Math.abs(l.quantity), unitCost: Math.abs(l.unitCost), vatAmount: l.vatAmount != null ? Math.abs(l.vatAmount) : undefined })),
+    lines: lines.map(l => ({ ...l, quantity: Math.abs(l.quantity), unitCost: signed(l.unitCost), vatAmount: l.vatAmount != null ? signed(l.vatAmount) : undefined })),
     comment,
     isReverseCharge: reverseChargeEffective,
     isIgi: isIgiDoc,
@@ -4619,6 +4658,11 @@ export async function createOcrCreditMemo(ctx: BcContext, input: OcrCreateInput,
 
   try {
     // Añadir líneas revisadas a purchaseDocumentLines
+    const taxCodeInBc = await taxCodeAsInBc(ctx);
+    // Un abono va en positivo; si alguna línea resta (envases), conserva el signo contrario al del total
+    const amountsOf = input.lines.filter(l => l.lineType !== 'Comment').map(l => l.quantity * l.unitCost);
+    const mixedSigns = amountsOf.some(a => a < 0) && amountsOf.some(a => a > 0);
+    const creditSign = amountsOf.reduce((a, b) => a + b, 0) < 0 ? -1 : 1;
     for (const l of input.lines) {
       const isComment = l.lineType === 'Comment';
       const linePayload: any = {
@@ -4632,8 +4676,8 @@ export async function createOcrCreditMemo(ctx: BcContext, input: OcrCreateInput,
               description: l.description,
               ...(l.description2 ? { description2: l.description2 } : {}),
               quantity: Math.abs(l.quantity),
-              directUnitCost: Math.abs(l.unitCost),
-              ...(l.taxCode ? { vatProdPostingGroup: l.taxCode } : {}),
+              directUnitCost: mixedSigns ? l.unitCost * Math.sign(l.quantity) * creditSign : Math.abs(l.unitCost),
+              ...(l.taxCode ? { vatProdPostingGroup: taxCodeInBc(l.taxCode) } : {}),
               ...(l.shortcutDimension1Code ? { shortcutDimension1Code: l.shortcutDimension1Code } : {}),
               ...(l.shortcutDimension2Code ? { shortcutDimension2Code: l.shortcutDimension2Code } : {}),
             }),
@@ -5201,7 +5245,8 @@ async function enrichLinesWithBcItems(
   if (extractedLines.length > 0) {
     const candidateLines: OcrLine[] = [];
     for (const el of extractedLines) {
-      let matchedNumber = el.code;
+      // El código del proveedor solo vale si existe en BC; si no, la cuenta de sus facturas anteriores o vacío para elegirla
+      let matchedNumber = '';
       let matchedDesc = el.description;
       let lineType = suggestion.lines[0]?.lineType || 'Item';
 
@@ -5245,8 +5290,8 @@ async function enrichLinesWithBcItems(
 
       candidateLines.push({
         lineType,
-        number: matchedNumber || (suggestion.lines[0]?.number || el.code),
-        description: matchedDesc || el.description || (lineType === 'Item' ? `Artículo ${el.code}` : `Cuenta ${matchedNumber}`),
+        number: matchedNumber,
+        description: matchedDesc || el.description || `Artículo ${el.code}`,
         description2: '',
         quantity: el.quantity,
         unitCost: suggestion.net != null && extractedLines.length === 1 ? (suggestion.net / (el.quantity || 1)) : el.unitCost,

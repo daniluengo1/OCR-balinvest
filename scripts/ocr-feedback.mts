@@ -46,7 +46,7 @@ const CASES = [
   { f: "33.pdf", name: "2026-11-04_Unio_Hotelera_Andorra_2026545.pdf", vendor: "UHA - UNIO HOTELERA D'ANDORRA", who: "UHA - UNIO HOTEL", no: "2026545", date: "2026-11-04", net: 79.52, vat: 0, total: 79.52 },
   { f: "34.pdf", name: "2026-11-13_ASG_900003276.pdf", vendor: "Alexandre Seleccions Gastronomiques SLU (ASG)", who: "Alexandre Selecc", no: "900003276", date: "2026-11-13", net: 97.58, vat: 0.98, total: 98.56 },
   { f: "35.pdf", name: "2026-11-15_Andorcarn_2027-925.pdf", vendor: "ANDORCARN, S.A.", who: "ANDORCARN, S.A.", no: "2.027/925", date: "2026-11-15", net: 25.21, vat: 0.25, total: 25.46 },
-  { f: "36.pdf", name: "2026-11-30_IDPA_267011784.pdf", vendor: "IDPA", who: "IDPA", no: "267011784", date: "2026-11-30", net: 22.29, vat: 0.23, total: 22.52 },
+  { f: "36.pdf", name: "2026-11-30_IDPA_267011784.pdf", vendor: "IDPA", who: "IDPA", no: "267011784", date: "2026-11-30", net: 22.29, vat: 0.23, total: 22.52, lines: 2 },
   { f: "37.pdf", name: "01262080_factura_p1_01262080.pdf", vendor: "HOYA LENS IBERICA", who: "HOYA LENS IBERIC", no: "01262080", date: "2026-11-04", net: 192.18, vat: 0, total: 192.18 },
   { f: "38.pdf", name: "BAUSCH_FRA_IN2600121532.pdf", vendor: "BAUSCH & LOMB, SA", who: "BAUSCH & LOMB, S", no: "IN2600121532", date: "2026-11-30", net: 76.31, vat: 0, total: 76.31 },
   { f: "39.pdf", name: "FCT 2026-502A.pdf", vendor: "PROJECTES NOU SÒL, SLU", who: "PROJECTES NOU SÒ", no: "2026-502", date: "2026-11-30", net: 1712.5, vat: 77.06, total: 1789.56 },
