@@ -865,7 +865,7 @@ export default function ExtractosPage() {
   };
 
   // Marca una o varias líneas como cuadradas/cerradas (salen de «Por registrar» sin enviarse a BC) o las reabre
-  const closeMovements = async (list: AnalyzedMovement[], action: 'close' | 'reopen') => {
+  const closeMovements = async (list: AnalyzedMovement[], action: 'close' | 'reopen' | 'reject') => {
     if (!data || !list.length || closing) return;
     setClosing(true);
     setSendMsg('');
@@ -891,7 +891,7 @@ export default function ExtractosPage() {
           if (action === 'close') {
             return { ...m, status: 'cerrado' as const, closed: { closedAt, note: 'Cuadrada manualmente' } };
           }
-          const { closed: _c, ...rest } = m;
+          const { closed: _c, match: _m, ...rest } = m;
           return { ...rest, status: 'pendiente' as const };
         });
         const count = (s: string) => movements.filter((m) => m.status === s).length;
@@ -921,6 +921,8 @@ export default function ExtractosPage() {
       setSendMsg(
         action === 'close'
           ? `${list.length} línea(s) marcada(s) como cuadradas y retiradas de pendientes. Puedes verlas o reabrirlas en «Cerradas».`
+          : action === 'reject'
+          ? `${list.length} línea(s) pasada(s) a «Por registrar»: la app no las volverá a dar por registradas.`
           : `${list.length} línea(s) devuelta(s) a pendientes.`
       );
     } catch (e: any) {
@@ -1369,6 +1371,11 @@ export default function ExtractosPage() {
                       onPatch={(p) => patch(m.id, p)}
                       onClose={() => closeMovements([m], 'close')}
                       onReopen={() => closeMovements([m], 'reopen')}
+                      onReject={() => {
+                        // En un grupo, los demás movimientos se casaron con los mismos asientos: van todos juntos
+                        const nos = m.match?.entryNos?.join();
+                        closeMovements(m.match?.group && nos ? data.movements.filter((x) => x.match?.group && x.match.entryNos?.join() === nos) : [m], 'reject');
+                      }}
                       closing={closing}
                       feedback={feedbackButton(m)}
                       dims={dims}
@@ -1456,6 +1463,7 @@ function Row({
   onPatch,
   onClose,
   onReopen,
+  onReject,
   closing,
   feedback,
   dims,
@@ -1470,6 +1478,7 @@ function Row({
   onPatch: (p: Partial<Draft>) => void;
   onClose: () => void;
   onReopen: () => void;
+  onReject: () => void;
   closing?: boolean;
   feedback?: React.ReactNode;
   dims: DimInfo[];
@@ -1556,6 +1565,17 @@ function Row({
               → {TYPE_LABEL[m.match.counter.type as CounterType] || m.match.counter.type} {m.match.counter.no}
               {m.match.counter.name ? ` ${m.match.counter.name}` : ''}
             </span>
+          )}
+          {inBc && (
+            <button
+              type="button"
+              disabled={closing}
+              onClick={onReject}
+              title={m.match?.group ? 'Pasa a «Por registrar» todos los movimientos de este grupo' : 'Pasa este movimiento a «Por registrar»'}
+              className="ml-2 inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded border border-gray-300 bg-white hover:bg-amber-50 hover:border-amber-300 text-gray-700 disabled:opacity-50"
+            >
+              <RotateCcw size={11} /> No es este: no está en BC
+            </button>
           )}
           {m.match?.applied && <AppliedLine applied={m.match.applied} />}
           {feedback && <div className="mt-1.5">{feedback}</div>}

@@ -97,10 +97,20 @@ const resolveCompanyTaxCode = (rawCode: string, lineVat: number | undefined, tax
   if (!taxGroups || taxGroups.length === 0) return rawCode;
   if (taxGroups.some(tg => tg.code === rawCode)) return rawCode;
   const c = (rawCode || '').toUpperCase().replace(/\s/g, '');
-  const isZero = c === '*' || c.includes('EXENTO') || c.includes('NOSUJETO') || c.includes('SINIVA') || c.includes('SUPLIDO') || c === '0' || (lineVat === 0 && c === 'EXENTO');
+  // El mismo código escrito de otra forma en esta empresa: «IGI9.5» ↔ «IGI9,5», «IVA21» ↔ «IVA 21»
+  const same = taxGroups.find(tg => tg.code.toUpperCase().replace(/\s/g, '').replace(',', '.') === c.replace(',', '.'));
+  if (same) return same.code;
+  const isZero = c === '*' || c.includes('EXENTO') || c.includes('NOSUJETO') || c.includes('SINIVA') || c.includes('SUPLIDO') || c === '0' || c === 'IGI0' || c === 'IVA0';
   if (isZero) {
-    const zeroGroup = taxGroups.find(tg => tg.rate === 0);
+    // Antes el código de exento que los de importación (DUA) o autorepercutidos, que también son 0 €
+    const zeros = taxGroups.filter(tg => tg.rate === 0);
+    const zeroGroup = zeros.find(tg => /exen|exem/i.test(tg.code)) || zeros.find(tg => !/dua|^igi-?ar|ar$/i.test(tg.code)) || zeros[0];
     if (zeroGroup) return zeroGroup.code;
+  }
+  const byRate = (c.match(/^(?:IGI|IVA)(\d{1,2}(?:[.,]\d)?)$/) || [])[1];
+  if (byRate) {
+    const g = taxGroups.find(tg => tg.rate === Number(byRate.replace(',', '.')));
+    if (g) return g.code;
   }
   if (c.includes('21')) {
     const g21 = taxGroups.find(tg => tg.rate === 21);

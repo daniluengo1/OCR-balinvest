@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
     const lfCtx = learnFrom && learnFrom !== company ? await getBcContext(learnFrom).catch(() => null) : null;
     // getBcContext cae en otra empresa si no encuentra el nombre: solo se usa si es exactamente la pedida
     const learnFromCtx = lfCtx && lfCtx.companyName.toLowerCase() === learnFrom!.toLowerCase() ? lfCtx : null;
-    const [learn, fresh, journal, openDocs, banks, rules, other, appliedByTxn, closedList] = await Promise.all([
+    const [learn, fresh, journal, openDocs, banks, rules, other, appliedByTxn, closedList, rejected] = await Promise.all([
       learnData(ctx),
       fetchBankEntries(ctx, { from: shift(minDate, -31), to: shift(maxDate, 45), bankNo }),
       journalId ? getJournalBankLines(ctx, journalId, bankNo, journalMeta) : Promise.resolve([]),
@@ -89,6 +89,7 @@ export async function POST(req: NextRequest) {
       learnFromCtx && learnFromCtx.companyId !== ctx.companyId ? learnData(learnFromCtx) : Promise.resolve(null),
       getAppliedByTxn(ctx, shift(minDate, -31), shift(maxDate, 45)).catch(() => new Map<number, AppliedInfo[]>()),
       readSetting<ClosedMovement[]>(`bank_closed:${ctx.tenantId}:${ctx.companyName}:${bankNo}`, []),
+      readSetting<string[]>(`bank_rejected:${ctx.tenantId}:${ctx.companyName}:${bankNo}`, []),
     ]);
     const closedById = new Map<string, ClosedMovement>(closedList.map((c) => [c.id, c]));
 
@@ -115,7 +116,7 @@ export async function POST(req: NextRequest) {
     }
 
     // 3. ¿Qué está ya en BC o en el diario?
-    const matches = matchRegistered(parsed.movements, fresh.entries, journal);
+    const matches = matchRegistered(parsed.movements, fresh.entries, journal, undefined, new Set(rejected));
     const entryById = new Map(fresh.entries.map((e) => [e.entryNo, e]));
     const pairs = parsed.movements
       .filter((m) => matches.get(m.id)?.kind === 'registrado' && !matches.get(m.id)?.group)

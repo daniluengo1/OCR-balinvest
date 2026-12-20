@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getBcContext, bcFetchAll } from '@/lib/bcClient';
 import { cached, HOUR } from '@/lib/cache';
 import { getCompanyFiscalSetup } from '@/lib/companySetup';
+import { isSelfAssessedTax } from '@/lib/ocr';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,7 +14,7 @@ export async function GET(req: NextRequest) {
     const fiscalSetup = await getCompanyFiscalSetup(ctx);
 
     const force = url.searchParams.get('refresh') === 'true';
-    const taxGroups = await cached(`tax-groups:v2:${ctx.companyName}`, 6 * HOUR, async () => {
+    const taxGroups = await cached(`tax-groups:v3:${ctx.companyName}`, 6 * HOUR, async () => {
       let raw: any[] = [];
       try {
         raw = await bcFetchAll(`${ctx.apiBase}/taxGroups`, ctx.token);
@@ -24,6 +25,8 @@ export async function GET(req: NextRequest) {
       const parseRate = (code: string, name: string): number => {
         const cleanCode = (code || '').trim().toUpperCase();
         const c = (code + ' ' + name).toUpperCase();
+        // Autorepercutido: BC lo repercute y lo soporta a la vez, en la factura son 0 €
+        if (isSelfAssessedTax(code) || /autorepercut/i.test(name)) return 0;
         if (cleanCode === '*' || cleanCode === '0' || /exento|no\s*sujeto|sin\s*iva|suplido|dua|exempt|superredu|(?:^|\D)0\s*%?$/i.test(c)) return 0;
         if (c.includes('21')) return 21;
         if (c.includes('10')) return 10;

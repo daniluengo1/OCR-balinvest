@@ -17,13 +17,14 @@ type InputMovement = {
 const MAX_CLOSED = 5000;
 
 // Marca movimientos pendientes como cerrados/cuadrados (para sacarlos de «Por registrar» sin enviarlos a BC)
-// o los devuelve a pendientes.
+// o los devuelve a pendientes. Con «reject», lo que la app había dado por registrado en BC por error pasa a
+// pendiente y no se vuelve a casar solo.
 export async function POST(req: NextRequest) {
   try {
     const { company, bankNo, action, movements, note } = (await req.json()) as {
       company?: string;
       bankNo: string;
-      action: 'close' | 'reopen';
+      action: 'close' | 'reopen' | 'reject';
       movements: InputMovement[];
       note?: string;
     };
@@ -31,11 +32,18 @@ export async function POST(req: NextRequest) {
     if (!Array.isArray(movements) || !movements.length) {
       return NextResponse.json({ error: 'No se ha indicado ningún movimiento.' }, { status: 400 });
     }
-    if (action !== 'close' && action !== 'reopen') {
+    if (action !== 'close' && action !== 'reopen' && action !== 'reject') {
       return NextResponse.json({ error: 'Acción no válida.' }, { status: 400 });
     }
 
     const ctx = await getBcContext(company);
+    if (action === 'reject') {
+      const rejectedKey = `bank_rejected:${ctx.tenantId}:${ctx.companyName}:${bankNo}`;
+      const before = await readSetting<string[]>(rejectedKey, []);
+      await writeSetting(rejectedKey, [...new Set([...movements.map((m) => m?.id).filter(Boolean), ...before])].slice(0, MAX_CLOSED));
+      await logAction('Extractos bancarios', `${movements.length} movimiento(s) del banco ${bankNo} marcados como no registrados en BC`, ctx.companyName);
+      return NextResponse.json({ ok: true, count: movements.length });
+    }
     const key = `bank_closed:${ctx.tenantId}:${ctx.companyName}:${bankNo}`;
     const existing = await readSetting<ClosedMovement[]>(key, []);
     const byId = new Map<string, ClosedMovement>(existing.map((c) => [c.id, c]));

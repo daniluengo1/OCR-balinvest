@@ -304,12 +304,41 @@ export interface MatchOptions {
 // Empareja cada movimiento del extracto con un movimiento de banco de BC del mismo importe
 // y fecha cercana (operación o valor). Se asignan primero las parejas más claras, y cada
 // movimiento de BC solo se usa una vez.
+/**
+ * Veces que una suma saldría por casualidad: combinaciones de hasta k movimientos repartidas entre los importes
+ * (en céntimos) que pueden sumar. Con 22 movimientos y grupos de 9 siempre sale alguna.
+ */
+function chanceOfSum(values: number[], k: number): number {
+  let combos = 0;
+  let c = 1;
+  for (let i = 1; i <= Math.min(k, values.length); i++) {
+    c = (c * (values.length - i + 1)) / i;
+    combos += c;
+  }
+  const top = values.map(Math.abs).sort((a, b) => b - a).slice(0, k);
+  return combos / Math.max(1, top.reduce((s, v) => s + v, 0));
+}
+
+/** Subconjunto más pequeño que suma el total y que no puede ser casualidad (o null). */
+function credibleSum(values: number[], target: number, maxK: number): number[] | null {
+  for (let k = 1; k <= Math.min(maxK, values.length); k++) {
+    // Todos los candidatos juntos no es elegir entre combinaciones: siempre es creíble
+    if (k < values.length && chanceOfSum(values, k) > 0.02) continue;
+    const sub = subsetSum(values, target, k, k);
+    if (sub) return sub;
+  }
+  return null;
+}
+
+/** `rejected`: movimientos que el usuario ha dicho que no están en BC («No es este»); no se vuelven a casar. */
 export function matchRegistered(
-  movements: StatementMovement[],
+  allMovements: StatementMovement[],
   bankEntries: HistoryEntry[],
   journal: JournalLineInfo[],
-  opts: MatchOptions = { daysBefore: 7, daysAfter: 20 }
+  opts: MatchOptions = { daysBefore: 7, daysAfter: 20 },
+  rejected: Set<string> = new Set()
 ): Map<string, AnalyzedMovement['match'] & { kind: 'registrado' | 'en_diario' }> {
+  const movements = rejected.size ? allMovements.filter((m) => !rejected.has(m.id)) : allMovements;
   const result = new Map<string, AnalyzedMovement['match'] & { kind: 'registrado' | 'en_diario' }>();
   const tf = new Tfidf();
   for (const e of bankEntries) tf.add(tokens(e.description));
@@ -462,7 +491,7 @@ function groupMatch(movements: StatementMovement[], entries: HistoryEntry[], use
     const total = live.reduce((s, x) => s + cents(x.e.amount), 0);
     if (!total) continue;
     const cands = movements.filter((m) => !result.has(m.id) && daysOf(m).some((md) => Math.abs(dayDiff(md, d)) <= 4));
-    const sub = subsetSum(cands.map((m) => cents(m.amount)), total, 1, 10);
+    const sub = credibleSum(cands.map((m) => cents(m.amount)), total, 10);
     if (sub) set(sub.map((k) => cands[k]), live, `${sub.length} del banco (días cercanos) = ${live.length} en BC del ${d.split('-').reverse().join('/')}`);
   }
 
@@ -476,7 +505,7 @@ function groupMatch(movements: StatementMovement[], entries: HistoryEntry[], use
       const total = live.reduce((s, x) => s + cents(x.e.amount), 0);
       if (!live.length || !total) continue;
       const cands = movements.filter((m) => !result.has(m.id) && daysOf(m).some((md) => dayDiff(md, win[0]) >= -2 && dayDiff(md, win[win.length - 1]) <= 4));
-      const sub = subsetSum(cands.map((m) => cents(m.amount)), total, 1, 10);
+      const sub = credibleSum(cands.map((m) => cents(m.amount)), total, 10);
       if (sub) {
         set(sub.map((k) => cands[k]), live, `${sub.length} del banco = ${live.length} en BC (mismo total del ${win[0].split('-').reverse().join('/')} al ${win[win.length - 1].split('-').reverse().join('/')})`);
         break;
