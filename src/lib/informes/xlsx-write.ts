@@ -6,6 +6,17 @@ import { strToU8, zipSync, type Zippable } from "fflate";
 
 export type Estil = { bold?: boolean; italic?: boolean; size?: number; color?: string; fill?: string; top?: string; num?: string; align?: "left" | "right" | "center"; indent?: number; wrap?: boolean };
 export type Cella = { v?: string | number | null; f?: string; s?: Estil };
+/** Gráfico nativo. `ref` y `cats`: rangos con hoja («'Gráficos'!$B$5:$B$10»); los valores se guardan para quien no recalcula. */
+export type GraficXlsx = {
+  tipus: "bar" | "line";
+  titol: string;
+  col: number;
+  fila: number;
+  w: number;
+  h: number;
+  cats: { ref: string; v: string[] };
+  series: { nom: string; ref: string; v: (number | null)[]; color: string }[];
+};
 export type Full = {
   nom: string;
   amples: number[];
@@ -13,6 +24,7 @@ export type Full = {
   files: { alt?: number; c: (Cella | undefined)[] }[];
   unions?: string[];
   imatges?: { id: number; col: number; fila: number; w: number; h: number }[];
+  grafics?: GraficXlsx[];
   /** Celda superior izquierda de la zona que se desplaza, p. ej. "B5". */
   fixa?: string;
   /** Filas que se repiten al imprimir, p. ej. "$1:$4". */
@@ -27,6 +39,25 @@ const esc = (x: string) =>
 /** Letra de una columna (0 = A). */
 export const lletra = (i: number): string => (i >= 26 ? lletra(Math.floor(i / 26) - 1) : "") + String.fromCharCode(65 + (i % 26));
 export const refFull = (nom: string) => `'${nom.replace(/'/g, "''")}'!`;
+
+function graficXml(g: GraficXlsx): string {
+  const solid = (c: string) => `<a:solidFill><a:srgbClr val="${c}"/></a:solidFill>`;
+  const text = (size: number, bold = 0) => `<a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${size}" b="${bold}">${solid("52525B")}</a:defRPr></a:pPr>`;
+  const eix = text(800) + `<a:endParaRPr lang="es-ES"/></a:p>`;
+  const serie = (s: GraficXlsx["series"][number], i: number) =>
+    `<c:ser><c:idx val="${i}"/><c:order val="${i}"/><c:tx><c:v>${esc(s.nom)}</c:v></c:tx>${
+      g.tipus === "bar"
+        ? `<c:spPr>${solid(s.color)}</c:spPr><c:invertIfNegative val="0"/>`
+        : `<c:spPr><a:ln w="25400" cap="rnd">${solid(s.color)}<a:round/></a:ln></c:spPr><c:marker><c:symbol val="circle"/><c:size val="5"/><c:spPr>${solid(s.color)}<a:ln><a:noFill/></a:ln></c:spPr></c:marker>`
+    }<c:cat><c:strRef><c:f>${esc(g.cats.ref)}</c:f><c:strCache><c:ptCount val="${g.cats.v.length}"/>${g.cats.v.map((v, k) => `<c:pt idx="${k}"><c:v>${esc(v)}</c:v></c:pt>`).join("")}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:f>${esc(s.ref)}</c:f><c:numCache><c:formatCode>#,##0</c:formatCode><c:ptCount val="${s.v.length}"/>${s.v.map((v, k) => (v === null ? "" : `<c:pt idx="${k}"><c:v>${v}</c:v></c:pt>`)).join("")}</c:numCache></c:numRef></c:val>${g.tipus === "line" ? `<c:smooth val="0"/>` : ""}</c:ser>`;
+  const eixos = `<c:axId val="111"/><c:axId val="222"/>`;
+  const cos = g.series.map(serie).join("");
+  return `${HEAD}<c:chartSpace xmlns:c="${NS}/drawingml/2006/chart" xmlns:a="${NS}/drawingml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships"><c:roundedCorners val="0"/><c:chart><c:title><c:tx><c:rich>${text(1100, 1)}<a:r><a:rPr lang="es-ES" sz="1100" b="1">${solid("2F406C")}</a:rPr><a:t>${esc(g.titol)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/><c:plotArea><c:layout/>${
+    g.tipus === "bar"
+      ? `<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>${cos}<c:gapWidth val="60"/><c:overlap val="-5"/>${eixos}</c:barChart>`
+      : `<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>${cos}<c:marker val="1"/>${eixos}</c:lineChart>`
+  }<c:catAx><c:axId val="111"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:spPr><a:ln w="9525">${solid("A1A1AA")}</a:ln></c:spPr><c:txPr>${eix}</c:txPr><c:crossAx val="222"/><c:crosses val="autoZero"/></c:catAx><c:valAx><c:axId val="222"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines><c:spPr><a:ln w="6350">${solid("E4E4E7")}</a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="#,##0" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/><c:spPr><a:ln><a:noFill/></a:ln></c:spPr><c:txPr>${eix}</c:txPr><c:crossAx val="111"/><c:crosses val="autoZero"/></c:valAx></c:plotArea><c:legend><c:legendPos val="b"/><c:overlay val="0"/></c:legend><c:plotVisOnly val="1"/><c:dispBlanksAs val="gap"/></c:chart><c:spPr>${solid("FFFFFF")}<a:ln><a:noFill/></a:ln></c:spPr></c:chartSpace>`;
+}
 
 /** Registro de estilos: cada combinación distinta es un xf de styles.xml. */
 function registre() {
@@ -73,6 +104,8 @@ export function escriureXlsx(fulls: Full[], jpegs: Uint8Array[]): Uint8Array {
     return c.v ? `<c r="${ref}" s="${s}" t="inlineStr"><is><t xml:space="preserve">${esc(c.v)}</t></is></c>` : `<c r="${ref}" s="${s}"/>`;
   };
 
+  const dibuix = (f: Full) => Boolean(f.imatges?.length || f.grafics?.length);
+  let nGrafics = 0;
   fulls.forEach((full, i) => {
     const n = i + 1;
     const files = full.files
@@ -88,17 +121,25 @@ export function escriureXlsx(fulls: Full[], jpegs: Uint8Array[]): Uint8Array {
     }
     put(
       `xl/worksheets/sheet${n}.xml`,
-      `${HEAD}<worksheet xmlns="${NS}/spreadsheetml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0"${i ? "" : ` tabSelected="1"`} workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="14"/><cols>${full.amples.map((w, k) => `<col min="${k + 1}" max="${k + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${files}</sheetData>${full.unions?.length ? `<mergeCells count="${full.unions.length}">${full.unions.map((u) => `<mergeCell ref="${u}"/>`).join("")}</mergeCells>` : ""}<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="1"/>${full.imatges?.length ? `<drawing r:id="rId1"/>` : ""}</worksheet>`,
+      `${HEAD}<worksheet xmlns="${NS}/spreadsheetml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships"><sheetPr><pageSetUpPr fitToPage="1"/></sheetPr><sheetViews><sheetView showGridLines="0"${i ? "" : ` tabSelected="1"`} workbookViewId="0">${pane}</sheetView></sheetViews><sheetFormatPr defaultRowHeight="14"/><cols>${full.amples.map((w, k) => `<col min="${k + 1}" max="${k + 1}" width="${w}" customWidth="1"/>`).join("")}</cols><sheetData>${files}</sheetData>${full.unions?.length ? `<mergeCells count="${full.unions.length}">${full.unions.map((u) => `<mergeCell ref="${u}"/>`).join("")}</mergeCells>` : ""}<printOptions horizontalCentered="1"/><pageMargins left="0.4" right="0.4" top="0.4" bottom="0.4" header="0.2" footer="0.2"/><pageSetup paperSize="9" orientation="landscape" fitToWidth="1" fitToHeight="1"/>${dibuix(full) ? `<drawing r:id="rId1"/>` : ""}</worksheet>`,
     );
-    if (full.imatges?.length) {
+    const imatges = full.imatges ?? [];
+    const grafics = (full.grafics ?? []).map((g) => ({ g, id: ++nGrafics }));
+    for (const { g, id } of grafics) put(`xl/charts/chart${id}.xml`, graficXml(g));
+    if (dibuix(full)) {
       put(`xl/worksheets/_rels/sheet${n}.xml.rels`, rels([["drawing", `../drawings/drawing${n}.xml`]]));
-      put(`xl/drawings/_rels/drawing${n}.xml.rels`, rels(full.imatges.map((im) => ["image", `../media/image${im.id + 1}.jpeg`])));
+      put(`xl/drawings/_rels/drawing${n}.xml.rels`, rels([...imatges.map((im): [string, string] => ["image", `../media/image${im.id + 1}.jpeg`]), ...grafics.map(({ id }): [string, string] => ["chart", `../charts/chart${id}.xml`])]));
       put(
         `xl/drawings/drawing${n}.xml`,
-        `${HEAD}<xdr:wsDr xmlns:xdr="${NS}/drawingml/2006/spreadsheetDrawing" xmlns:a="${NS}/drawingml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships">${full.imatges
+        `${HEAD}<xdr:wsDr xmlns:xdr="${NS}/drawingml/2006/spreadsheetDrawing" xmlns:a="${NS}/drawingml/2006/main" xmlns:r="${NS}/officeDocument/2006/relationships">${imatges
           .map(
             (im, k) =>
               `<xdr:oneCellAnchor><xdr:from><xdr:col>${im.col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${im.fila}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="${Math.round(im.w * 9525)}" cy="${Math.round(im.h * 9525)}"/><xdr:pic><xdr:nvPicPr><xdr:cNvPr id="${k + 2}" name="Imatge ${k + 1}"/><xdr:cNvPicPr><a:picLocks noChangeAspect="1"/></xdr:cNvPicPr></xdr:nvPicPr><xdr:blipFill><a:blip r:embed="rId${k + 1}"/><a:stretch><a:fillRect/></a:stretch></xdr:blipFill><xdr:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${Math.round(im.w * 9525)}" cy="${Math.round(im.h * 9525)}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></xdr:spPr></xdr:pic><xdr:clientData/></xdr:oneCellAnchor>`,
+          )
+          .join("")}${grafics
+          .map(
+            ({ g, id }, k) =>
+              `<xdr:oneCellAnchor><xdr:from><xdr:col>${g.col}</xdr:col><xdr:colOff>0</xdr:colOff><xdr:row>${g.fila}</xdr:row><xdr:rowOff>0</xdr:rowOff></xdr:from><xdr:ext cx="${Math.round(g.w * 9525)}" cy="${Math.round(g.h * 9525)}"/><xdr:graphicFrame macro=""><xdr:nvGraphicFramePr><xdr:cNvPr id="${100 + id}" name="${esc(g.titol)}"/><xdr:cNvGraphicFramePr/></xdr:nvGraphicFramePr><xdr:xfrm><a:off x="0" y="0"/><a:ext cx="0" cy="0"/></xdr:xfrm><a:graphic><a:graphicData uri="${NS}/drawingml/2006/chart"><c:chart xmlns:c="${NS}/drawingml/2006/chart" r:id="rId${imatges.length + k + 1}"/></a:graphicData></a:graphic></xdr:graphicFrame><xdr:clientData/></xdr:oneCellAnchor>`,
           )
           .join("")}</xdr:wsDr>`,
       );
@@ -117,7 +158,7 @@ export function escriureXlsx(fulls: Full[], jpegs: Uint8Array[]): Uint8Array {
   const tipus = "application/vnd.openxmlformats-officedocument";
   put(
     "[Content_Types].xml",
-    `${HEAD}<Types xmlns="${NS}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/xl/workbook.xml" ContentType="${tipus}.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${tipus}.spreadsheetml.styles+xml"/>${fulls.map((f, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${tipus}.spreadsheetml.worksheet+xml"/>${f.imatges?.length ? `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="${tipus}.drawing+xml"/>` : ""}`).join("")}</Types>`,
+    `${HEAD}<Types xmlns="${NS}/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="jpeg" ContentType="image/jpeg"/><Override PartName="/xl/workbook.xml" ContentType="${tipus}.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="${tipus}.spreadsheetml.styles+xml"/>${fulls.map((f, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="${tipus}.spreadsheetml.worksheet+xml"/>${dibuix(f) ? `<Override PartName="/xl/drawings/drawing${i + 1}.xml" ContentType="${tipus}.drawing+xml"/>` : ""}`).join("")}${Array.from({ length: nGrafics }, (_, k) => `<Override PartName="/xl/charts/chart${k + 1}.xml" ContentType="${tipus}.drawingml.chart+xml"/>`).join("")}</Types>`,
   );
   return zipSync(zip);
 }

@@ -107,6 +107,8 @@ export function Editor({ base, canvis: desats, sid, anyActual, fetchedAt }: { ba
       )}
       <Vistes
         inf={inf}
+        sid={sid}
+        esBc={esBc}
         edita={edita}
         onCanvi={(camp, v) => desa([[camp, v]])}
         barra={

@@ -234,6 +234,10 @@ export class Saldos implements Comptabilitat {
   de(any: number): SaldosAny | undefined {
     return this.anys.find((x) => x.any === any);
   }
+  nomDe(acc: string): string {
+    for (const s of this.anys) for (const [a, nom] of s.comptes) if (a === acc && nom) return nom;
+    return "";
+  }
   private columna(any: number, i: number): Map<string, number> {
     return new Map((this.de(any)?.comptes ?? []).map(([acc, , v]) => [acc, v[i]]));
   }

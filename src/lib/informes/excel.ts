@@ -1,5 +1,7 @@
 /* Excel del informe mensual: mismas hojas que la plantilla. Los totales y las variaciones son fórmulas; el resto, importes de BC. Un total cambiado a mano va como importe, sin fórmula. */
 import { LOGO_JPG, PORTADA_JPG } from "./imatges";
+import { COLOR } from "./grafic";
+import { canvi, DEUTES, textosResum } from "./resum";
 import { textos, variacio, type Fila, type Informe, type Taula, type Valors } from "./informe";
 import { escriureXlsx, lletra, refFull, type Cella, type Estil, type Full } from "./xlsx-write";
 
@@ -111,16 +113,17 @@ export function informeXlsx(inf: Informe): Uint8Array {
     return full(T.comparativa, T.comparativa, [52, 14, 14, 14, 9, 2, 14, 14, 14, 9], g, [T.notaCash], `B${CAP + 1}`);
   };
 
+  const costats = [
+    { t: inf.actiu, titol: T.actiu, col: 0 },
+    { t: inf.passiu, titol: T.passiu, col: 6 },
+  ].map((x) => ({ ...x, ...posicions(x.t.files, CAP + 1) }));
+  const ultima = Math.max(...costats.map((x) => x.fi));
+  for (const x of costats) x.pos.total = ultima;
+
   const balanc = (): Full => {
     const g: Graella = [];
     // Pasivo con sus bloques alineados con la plantilla: cada lado a continuación y los dos totales en la misma fila.
-    const costats = [
-      { t: inf.actiu, titol: T.actiu, col: 0 },
-      { t: inf.passiu, titol: T.passiu, col: 6 },
-    ].map((x) => ({ ...x, ...posicions(x.t.files, CAP + 1) }));
-    const ultima = Math.max(...costats.map((x) => x.fi));
     for (const { t, titol, col, pos: p } of costats) {
-      p.total = ultima;
       capcalera(g, col, titol, "left");
       [t.cols[0], t.cols[1], T.varE, T.varP].forEach((c, i) => capcalera(g, col + 1 + i, c));
       for (const f of t.files) {
@@ -130,6 +133,147 @@ export function informeXlsx(inf: Informe): Uint8Array {
       }
     }
     return full(T.balanc, T.balancLlarg, [44, 15, 15, 15, 9, 2, 48, 15, 15, 15, 9], g, [T.notaPendent], `A${CAP + 1}`);
+  };
+
+  const R = textosResum(inf);
+  const r = inf.resum;
+  const tot = lletra(inf.pig.cols.length);
+  const neg = { bold: true };
+  /** Importe acumulado de una fila de la PyG, o de una del balance, en el año del informe (0) o el anterior (1). */
+  const deP = (k: string, i: number) => `${refFull(nomPig(any - i))}${tot}${pos[k]}`;
+  const deB = (k: string, i: number) => {
+    const j = inf.actiu.v[k] && k !== "total" ? 0 : 1;
+    return `${refFull(T.balanc)}${lletra(costats[j].col + 1 + i)}${costats[j].pos[k]}`;
+  };
+  const deActiu = (i: number) => `${refFull(T.balanc)}${lletra(1 + i)}${costats[0].pos.total}`;
+  const formules: Record<string, (i: number) => string> = {
+    negocis: (i) => deP("negocis", i),
+    despeses: (i) => `-${deP("totdesp", i)}`,
+    rex: (i) => deP("rex", i),
+    treso: (i) => deB("treso", i),
+    deutes: (i) => `${DEUTES.map((k) => deB(k, i)).join("+")}${inf.admin[i] < 0 ? "+" : "-"}${Math.abs(inf.admin[i])}`,
+    mbrut: (i) => `(${deP("toting", i)}+${deP("consum", i)})/${deP("toting", i)}`,
+    ebitda: (i) => `${deP("rexpl", i)}-${deP("amort", i)}`,
+    mebitda: (i) => `(${deP("rexpl", i)}-${deP("amort", i)})/${deP("toting", i)}`,
+    mnet: (i) => `${deP("rex", i)}/${deP("toting", i)}`,
+    personal: (i) => `-${deP("personal", i)}/${deP("toting", i)}`,
+    liquidesa: (i) => `${deB("ac", i)}/${deB("pc", i)}`,
+    endeutament: (i) => `(${deB("pnc", i)}+${deB("pc", i)})/${deActiu(i)}`,
+  };
+
+  const resum = (): Full => {
+    const g: Graella = [];
+    const fila = (n: number, cols: string[]) => {
+      cols.forEach((v, i) => posa(g, n, i, { v, s: { bold: true, color: "FFFFFF", fill: BLAU, align: i && i < 5 ? "right" : "left", wrap: true } }));
+    };
+    let n = CAP;
+    const par = (x: { key: string; act: number | null; ant: number | null }, num: string) =>
+      [x.act, x.ant].forEach((v, i) => posa(g, n, 1 + i, v === null ? { v: "—", s: { align: "right" } } : { v, f: formules[x.key](i), s: { num, ...(i ? {} : neg) } }));
+    const dif = (x: { act: number | null; ant: number | null }, pct = true) => {
+      if (x.act === null || x.ant === null) return;
+      posa(g, n, 3, { v: x.act - x.ant, f: `B${n}-C${n}`, s: { num: IMPORT } });
+      if (pct) posa(g, n, 4, { v: x.ant > 0.005 ? (x.act - x.ant) / x.ant : "", f: `IF(C${n}>0.005,D${n}/C${n},"")`, s: { num: PCT, align: "right" } });
+    };
+    fila(n, [R.acumulat, String(any), R.anterior, T.varE, T.varP, ""]);
+    for (const x of r.xifres) {
+      n++;
+      posa(g, n, 0, { v: x.nom, s: neg });
+      par(x, IMPORT);
+      dif(x);
+      posa(g, n, 5, { v: `${R.anterior}: ${x.refAnt}`, s: { color: "71717A", indent: 1 } });
+    }
+    n += 2;
+    fila(n, [R.indicadors, String(any), R.anterior, "", "", ""]);
+    for (const x of r.indicadors) {
+      n++;
+      posa(g, n, 0, { v: x.nom, s: neg });
+      par(x, x.format === "pct" ? PCT : x.format === "eur" ? IMPORT : "0.00");
+      posa(g, n, 5, { v: x.explica, s: { color: "52525B", indent: 1, wrap: true } });
+    }
+    n += 2;
+    fila(n, [R.canvis, String(any), String(any - 1), T.varE, T.varP, R.efecte]);
+    for (const c of r.comptes) {
+      n++;
+      posa(g, n, 0, { v: `${c.acc} ${c.nom}`.trim(), s: { wrap: true } });
+      posa(g, n, 1, { v: c.act, s: { num: IMPORT } });
+      posa(g, n, 2, { v: c.ant, s: { num: IMPORT } });
+      dif(c);
+      posa(g, n, 5, { v: `${c.ingres ? R.ingres : R.despesa}: ${canvi({ ...c, bo: c.ingres ? 1 : -1 })!.to > 0 ? R.millora : R.empitjora}`, s: { indent: 1 } });
+    }
+    if (!r.comptes.length) posa(g, ++n, 0, { v: r.xifres[0].ant === null ? R.senseAnt : R.senseCanvis, s: { color: "71717A" } });
+    return full(R.resum, R.resum, [52, 15, 15, 15, 10, 74], g, [R.notaDeutes, R.notaEbitda, r.notaComptes].filter(Boolean), `B${CAP + 1}`);
+  };
+
+  const grafics = (): Full => {
+    const g: Graella = [];
+    const bloc = (col: number, titol: string, et: string[], serie: typeof r.vendes, f?: (i: number, p: number) => string) => {
+      capcalera(g, col, titol, "left");
+      const nAnys = serie.ant.some((v) => v !== null) ? 2 : 1;
+      for (let i = 0; i < nAnys; i++) capcalera(g, col + 1 + i, String(any - i));
+      const n = serie.act.length;
+      for (let p = 0; p < n; p++) {
+        const fila = CAP + 1 + p;
+        posa(g, fila, col, { v: et[p] });
+        for (let i = 0; i < nAnys; i++) {
+          const v = (i ? serie.ant : serie.act)[p] ?? null;
+          if (v !== null) posa(g, fila, col + 1 + i, { v, f: f?.(i, p), s: { num: IMPORT } });
+        }
+      }
+      const rang = (c: number) => `${refFull(R.grafics)}$${lletra(c)}$${CAP + 1}:$${lletra(c)}$${CAP + n}`;
+      return {
+        titol,
+        cats: { ref: rang(col), v: et.slice(0, n) },
+        // El año anterior primero, como en el PDF
+        series: [1, 0].filter((i) => i < nAnys).map((i) => ({ nom: String(any - i), ref: rang(col + 1 + i), v: i ? serie.ant : serie.act, color: (i ? COLOR.ant : COLOR.act).slice(1) })),
+      };
+    };
+    const deMes = (k: string) => (i: number, p: number) => `${refFull(nomPig(any - i))}${lletra(p + 1)}${pos[k]}`;
+    const blocs = [
+      { ...bloc(0, R.vendes, r.etiquetes.pig, r.vendes, deMes("negocis")), tipus: "bar" as const },
+      { ...bloc(4, R.resultat, r.etiquetes.pig, r.resultat, deMes("rex")), tipus: "bar" as const },
+      { ...bloc(8, R.tresoreria, r.etiquetes.mesos, r.tresoreria), tipus: "line" as const },
+    ];
+    const f = full(R.grafics, R.grafics, [22, 14, 14, 3, 22, 14, 14, 3, 22, 14, 14], g, [], `A${CAP + 1}`);
+    const sota = g.length + 1;
+    return { ...f, grafics: blocs.map((b, i) => ({ ...b, col: i * 4, fila: sota, w: 360, h: 260 })) };
+  };
+
+  const tercers = (): Full => {
+    const g: Graella = [];
+    (["clients", "proveidors"] as const).forEach((qui, j) => {
+      const c = inf.tercers![qui];
+      if (!c) return;
+      const col = inf.tercers!.clients ? j * 5 : 0;
+      const L = [0, 1, 2, 3].map((i) => lletra(col + i));
+      const s = { num: IMPORT };
+      const total = { bold: true, fill: "E4E8F0", top: BLAU };
+      let n = CAP;
+      [R[qui], R.pendent].forEach((v, i) => capcalera(g, col + i, v, i ? "right" : "left"));
+      [...R.trams, R.aFavor].forEach((nom, i) => {
+        posa(g, ++n, col, { v: nom });
+        posa(g, n, col + 1, { v: c.trams[i], s });
+      });
+      posa(g, ++n, col, { v: R.totalPendent, s: total });
+      posa(g, n, col + 1, { v: c.total, f: `SUM(${L[1]}${CAP + 1}:${L[1]}${n - 1})`, s: { ...total, ...s } });
+      n += 2;
+      [qui === "clients" ? R.client : R.proveidor, R.pendent, R.vencut, R.retard].forEach((v, i) => posa(g, n, col + i, { v, s: { bold: true, color: "FFFFFF", fill: BLAU, align: i ? "right" : "left", wrap: true } }));
+      const primera = n + 1;
+      for (const x of [...c.llista, ...(c.altres.n ? [{ nom: R.altres(c.altres.n), pendent: c.altres.pendent, vencut: c.altres.vencut, dies: 0 }] : [])]) {
+        posa(g, ++n, col, { v: x.nom, s: { wrap: x.nom.length > 46 } });
+        posa(g, n, col + 1, { v: x.pendent, s });
+        posa(g, n, col + 2, { v: x.vencut, s });
+        if (x.dies) posa(g, n, col + 3, { v: x.dies, s: { align: "right" } });
+      }
+      if (n < primera) posa(g, ++n, col, { v: R.cap, s: { color: "71717A" } });
+      else {
+        posa(g, ++n, col, { v: "Total", s: total });
+        posa(g, n, col + 1, { v: c.total, f: `SUM(${L[1]}${primera}:${L[1]}${n - 1})`, s: { ...total, ...s } });
+        posa(g, n, col + 2, { v: c.vencut, f: `SUM(${L[2]}${primera}:${L[2]}${n - 1})`, s: { ...total, ...s } });
+        posa(g, n, col + 3, { s: total });
+      }
+    });
+    const dos = inf.tercers!.clients && inf.tercers!.proveidors;
+    return full(R.tercers, R.tercers, [46, 15, 15, 12, ...(dos ? [3, 46, 15, 15, 12] : [])], g, [R.notaTercers], `A${CAP + 1}`);
   };
 
   const portada: Full = {
@@ -152,7 +296,7 @@ export function informeXlsx(inf: Informe): Uint8Array {
   };
 
   return escriureXlsx(
-    [portada, pig(inf.pig, any), pig(inf.pigAnt, any - 1), comparativa(), balanc()],
+    [portada, resum(), grafics(), ...(inf.tercers?.clients || inf.tercers?.proveidors ? [tercers()] : []), pig(inf.pig, any), pig(inf.pigAnt, any - 1), comparativa(), balanc()],
     [PORTADA_JPG, LOGO_JPG].map((i) => new Uint8Array(Buffer.from(i.b64, "base64"))),
   );
 }

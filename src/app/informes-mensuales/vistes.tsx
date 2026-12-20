@@ -4,6 +4,9 @@ import { useState, type ReactNode } from "react";
 import { Card } from "@/app/ui";
 import { camp, fmt, fmtPct, llegirImport, textos, tr, variacio, type Fila, type Informe, type Taula } from "@/lib/informes/informe";
 import type { Lang } from "@/lib/i18n";
+import { textosResum } from "@/lib/informes/resum";
+import { ResumVista } from "./resum";
+import { TercersVista } from "./tercers";
 
 /** `font`: celda de la tabla que se puede modificar; las demás columnas son cálculos. */
 type Col = { titol: string; valor: (f: Fila) => string; sep?: boolean; fort?: boolean; font?: [Taula, number] };
@@ -123,24 +126,29 @@ function TaulaHtml({ titol, files, cols, ed }: { titol: string; files: Fila[]; c
   );
 }
 
-export function Vistes({ inf, edita, onCanvi, barra }: { inf: Informe; edita: boolean; onCanvi: Edicio["onCanvi"]; barra: ReactNode }) {
+export function Vistes({ inf, sid, esBc, edita, onCanvi, barra }: { inf: Informe; sid: string; esBc: boolean; edita: boolean; onCanvi: Edicio["onCanvi"]; barra: ReactNode }) {
   const T = textos(inf.lang);
+  const R = textosResum(inf);
   const t = tr(inf.lang);
   const { any, mes, vista } = inf.op;
-  const tabs = [`${T.pigCurt} ${any}`, `${T.pigCurt} ${any - 1}`, T.comparativa, T.balanc];
+  const tabs = [R.resum, `${T.pigCurt} ${any}`, `${T.pigCurt} ${any - 1}`, T.comparativa, T.balanc, R.tercers];
   const [tab, setTab] = useState(0);
   const ed: Edicio = { lang: inf.lang, edita, onCanvi };
   // Las celdas a medio escribir son de un informe concreto
   const k = `${inf.empresa}|${any}|${mes}|${vista}|${inf.op.bal}`;
   const ajuda = [
-    tab === 2
+    tab === 0
+      ? t("El resum es calcula amb la PiG i el balanç: modifica les dades allà.", "El resumen se calcula con la PyG y el balance: modifica los datos allí.")
+      : tab === 5
+      ? t("Aquesta part no es modifica a mà.", "Esta parte no se modifica a mano.")
+      : tab === 3
       ? t("La comparativa es calcula amb les dues PiG: modifica les dades allà.", "La comparativa se calcula con las dos PyG: modifica los datos allí.")
       : t(
           "Escriu l’import i prem Intro. Els totals es recalculen; si modifiques un total, es queda amb l’import escrit. Deixa la cel·la buida per tornar al valor calculat.",
           "Escribe el importe y pulsa Intro. Los totales se recalculan; si modificas un total, se queda con el importe escrito. Deja la celda vacía para volver al valor calculado.",
         ),
     t(`Els canvis només afecten l’informe de ${inf.titol.replace(/^.*? a /, "")}.`, `Los cambios solo afectan al informe de ${inf.titol.replace(/^.*? a /, "")}.`),
-    vista === "trimestral" && tab < 2
+    vista === "trimestral" && (tab === 1 || tab === 2)
       ? t("Els canvis fets per trimestres no passen a la vista mensual; els fets per mesos sí que sumen aquí.", "Los cambios hechos por trimestres no pasan a la vista mensual; los hechos por meses sí suman aquí.")
       : "",
   ].filter(Boolean);
@@ -164,16 +172,18 @@ export function Vistes({ inf, edita, onCanvi, barra }: { inf: Informe; edita: bo
         <div className="pb-2">{barra}</div>
       </div>
       {edita && <p className="mb-3 rounded-md bg-zinc-50 px-3 py-2 text-xs text-zinc-600">{ajuda.join(" ")}</p>}
-      {tab === 0 && <TaulaHtml key={k + 0} titol={`${T.pig} ${any}`} files={inf.pig.files} cols={simples(inf.pig)} ed={ed} />}
-      {tab === 1 && <TaulaHtml key={k + 1} titol={`${T.pig} ${any - 1}`} files={inf.pigAnt.files} cols={simples(inf.pigAnt)} ed={ed} />}
-      {tab === 2 && <TaulaHtml key={k + 2} titol={T.pig} files={inf.comp.files} cols={[...parell(inf.comp, 0, T), ...parell(inf.comp, 2, T, true)]} ed={ed} />}
-      {tab === 3 && (
+      {tab === 0 && <ResumVista key={k + 4} inf={inf} />}
+      {tab === 5 && <TercersVista key={k + 5} inf={inf} sid={sid} esBc={esBc} />}
+      {tab === 1 && <TaulaHtml key={k + 0} titol={`${T.pig} ${any}`} files={inf.pig.files} cols={simples(inf.pig)} ed={ed} />}
+      {tab === 2 && <TaulaHtml key={k + 1} titol={`${T.pig} ${any - 1}`} files={inf.pigAnt.files} cols={simples(inf.pigAnt)} ed={ed} />}
+      {tab === 3 && <TaulaHtml key={k + 2} titol={T.pig} files={inf.comp.files} cols={[...parell(inf.comp, 0, T), ...parell(inf.comp, 2, T, true)]} ed={ed} />}
+      {tab === 4 && (
         <div key={k + 3} className="grid gap-6 2xl:grid-cols-2">
           <TaulaHtml titol={T.actiu} files={inf.actiu.files} cols={parell(inf.actiu, 0, T)} ed={ed} />
           <TaulaHtml titol={T.passiu} files={inf.passiu.files} cols={parell(inf.passiu, 0, T)} ed={ed} />
         </div>
       )}
-      <p className="mt-3 text-[11px] text-zinc-500">{`${T.euros}. ${tab === 3 ? T.notaPendent : T.notaCash}`}</p>
+      {tab !== 5 && <p className="mt-3 text-[11px] text-zinc-500">{`${T.euros}. ${tab === 0 ? R.notaDeutes : tab === 4 ? T.notaPendent : T.notaCash}`}</p>}
     </Card>
   );
 }

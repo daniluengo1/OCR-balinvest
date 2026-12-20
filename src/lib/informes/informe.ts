@@ -6,6 +6,8 @@
 import type { Lang } from "@/lib/i18n";
 import { ACTIU, PASSIU, PIG, type Line } from "@/lib/memoria/estats";
 import { matches, type Ledger } from "@/lib/memoria/ledger";
+import { ferResum, type CompteVar, type Resum, type Serie } from "./resum";
+import type { Tercers } from "./tercers";
 
 export type Vista = "mensual" | "trimestral";
 /** Con qué se compara el balance: el mismo mes del año anterior o su cierre a 31/12. */
@@ -53,13 +55,19 @@ export type Informe = {
   /** Columnas: fecha de cierre y fecha comparada. */
   actiu: Taula;
   passiu: Taula;
+  /** Fecha de cierre y fecha comparada (AAAA-MM-DD). */
+  dates: string[];
+  /** Hacienda y CASS dentro de las deudas a corto plazo, en las dos fechas. */
+  admin: number[];
+  resum: Resum;
+  tercers?: Tercers;
   avisos: string[];
   /** Sumas que no cuadran, balance descuadrado o resultado distinto entre PiG y balance. */
   quadres: string[];
 };
 
 /** Lo que se lee de la contabilidad: los movimientos de BC (Ledger) o los saldos importados de un Excel (Saldos). */
-export type Comptabilitat = Pick<Ledger, "chgByMonth" | "balAt" | "dividendsByMonth">;
+export type Comptabilitat = Pick<Ledger, "chgByMonth" | "balAt" | "dividendsByMonth" | "nomDe">;
 
 /** Datos de la contabilidad sin totales ni cambios manuales; `calcula` los convierte en el informe (también en el navegador). */
 export type Base = Pick<Informe, "empresa" | "nrt" | "lang" | "op" | "titol" | "dataInforme" | "periode" | "periodeNom" | "avisos"> & {
@@ -71,6 +79,14 @@ export type Base = Pick<Informe, "empresa" | "nrt" | "lang" | "op" | "titol" | "
   passiu: { files: Fila[]; v: Valors };
   /** Fecha de cierre y fecha comparada (AAAA-MM-DD). */
   dates: string[];
+  /** Saldo de la 57 a fin de cada mes de los dos años (null = sin datos o posterior al cierre). */
+  tresoreria: Serie;
+  /** Lo que se debe a Hacienda y a la CASS dentro de las deudas a corto plazo, en las dos fechas. */
+  admin: number[];
+  /** Cuentas de ingresos y gastos con más variación en el acumulado. */
+  comptes: CompteVar[];
+  /** Saldos pendientes de clientes y proveedores; sin él, no hay datos. */
+  tercers?: Tercers;
   /** Excel del que salen los datos (empresa sin BC). */
   fitxer?: string;
 };
@@ -301,6 +317,25 @@ export function buildBase(L: Comptabilitat, info: { name: string; nrt: string },
   if (fora.size)
     avisos.push(`${t("Comptes amb saldo que no estan classificats en cap línia", "Cuentas con saldo que no están clasificadas en ninguna línea")}: ${[...fora].sort().join(", ")}`);
 
+  // Resumen: tesorería por meses y cuentas que más cambian
+  const perPrefix = (s: Iterable<[string, number]>, pre: string[]) => r2([...s].reduce((a, [acc, v]) => (matches(acc, pre) ? a + v : a), 0));
+  const treso = (y: number) =>
+    Array.from({ length: 12 }, (_, m) => {
+      const s = m < mes ? L.balAt(fiMes(y, m + 1)) : null;
+      return s?.size ? perPrefix(s, ["57"]) : null;
+    });
+  const acumulats = (y: number) => new Map([...L.chgByMonth(y)].map(([acc, ms]) => [acc, r2(ms.slice(0, mes).reduce((a, x) => a + x, 0))]));
+  const [ca, cb] = [acumulats(any), acumulats(ant)];
+  const comptes = [...new Set([...ca.keys(), ...cb.keys()])]
+    .map((acc) => ({ acc, a: ca.get(acc) ?? 0, b: cb.get(acc) ?? 0 }))
+    .filter((x) => Math.abs(x.a - x.b) >= 1)
+    .sort((x, y) => Math.abs(y.a - y.b) - Math.abs(x.a - x.b))
+    .slice(0, 5)
+    .map(({ acc, a, b }): CompteVar => {
+      const ingres = acc.startsWith("7");
+      return { acc, nom: L.nomDe(acc), ingres, act: r2(ingres ? -a : a), ant: r2(ingres ? -b : b) };
+    });
+
   return {
     empresa: info.name,
     nrt: info.nrt,
@@ -316,6 +351,9 @@ export function buildBase(L: Comptabilitat, info: { name: string; nrt: string },
     dates: [tancament, comparat],
     actiu,
     passiu,
+    tresoreria: { act: treso(any), ant: treso(ant) },
+    admin: dates.map(({ saldos }) => r2(-perPrefix(saldos, ["475", "476", "477"]))),
+    comptes,
     avisos,
   };
 }
@@ -409,6 +447,10 @@ export function calcula(b: Base, canvis: Canvis = {}): Informe {
     comp: { files: b.filesPig, cols: compCols, v: compV, id: "", camps: [], mod: {} },
     actiu,
     passiu,
+    dates: b.dates,
+    admin: b.admin,
+    resum: ferResum(b, { pig, pigAnt, actiu, passiu }),
+    tercers: b.tercers,
     avisos: b.avisos,
     quadres,
   };

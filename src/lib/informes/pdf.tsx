@@ -2,6 +2,8 @@
 import { Document, Font, Image, Page, StyleSheet, Text, View } from "@react-pdf/renderer";
 import type { ReactNode } from "react";
 import { LOGO_JPG, PORTADA_JPG, type Imatge } from "./imatges";
+import { ResumPdf, TercersPdf } from "./pdf-resum";
+import { textosResum } from "./resum";
 import { fmt, fmtPct, textos, variacio, type Fila, type Informe, type Taula } from "./informe";
 
 Font.registerHyphenationCallback((word) => [word]);
@@ -124,6 +126,14 @@ export function InformePdf({ inf }: { inf: Informe }) {
           </View>
         </View>
       </Page>
+      <Pagina inf={inf} titol={textosResum(inf).resum} notes={[textosResum(inf).notaDeutes]}>
+        <ResumPdf inf={inf} />
+      </Pagina>
+      {inf.tercers?.clients || inf.tercers?.proveidors ? (
+        <Pagina inf={inf} titol={textosResum(inf).tercers} notes={[textosResum(inf).notaTercers]}>
+          <TercersPdf inf={inf} />
+        </Pagina>
+      ) : null}
       {pig(inf.pig, inf.op.any)}
       {pig(inf.pigAnt, inf.op.any - 1)}
       <Pagina inf={inf} titol={T.comparativa} notes={[T.notaCash]}>

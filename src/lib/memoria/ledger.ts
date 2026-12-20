@@ -119,6 +119,10 @@ export class Ledger {
     return out;
   }
 
+  nomDe(acc: string): string {
+    return this.accounts.find((a) => a.no === acc)?.name ?? "";
+  }
+
   /** Dividendos a cuenta (557) por mes del año `y`; no cuenta su cancelación al aplicar el resultado (documentos con la 129 o la 12x). */
   dividendsByMonth(y: number): number[] {
     const p = `${y}-`;
