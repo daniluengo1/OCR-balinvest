@@ -712,9 +712,14 @@ export async function createJournalLine(
       if (!meta.templateName || !meta.batchCode) {
         throw new Error('No se pudo determinar la plantilla/sección del diario de pagos en BC.');
       }
+      // Este servicio no numera las líneas: sin número, BC las guarda con el 0 y rechaza la segunda
+      const q = (s: string) => `'${s.replace(/'/g, "''")}'`;
+      const filter = encodeURIComponent(`journalTemplateName eq ${q(meta.templateName)} and journalBatchName eq ${q(meta.batchCode)}`);
+      const last = await bcRequest('GET', `${ctx.odataCompanyBase}/workflowGenJournalLines?$filter=${filter}&$orderby=lineNumber desc&$top=1`, ctx.token);
       created = await bcRequest('POST', `${ctx.odataCompanyBase}/workflowGenJournalLines`, ctx.token, {
         journalTemplateName: meta.templateName,
         journalBatchName: meta.batchCode,
+        lineNumber: (Number(last?.value?.[0]?.lineNumber) || 0) + 10000,
         accountType: line.counter.type,
         accountNumber: line.counter.no,
         postingDate: line.date,
@@ -722,8 +727,6 @@ export async function createJournalLine(
         documentNumber: docNo,
         description: desc,
         amount: expectedAmount,
-        balAccountType: 'Bank Account',
-        balAccountNumber: bankNo,
         ...(appliesDocNo && appliesDocType ? { appliesToDocType: appliesDocType, appliesToDocNumber: appliesDocNo } : {}),
       });
       createdViaWorkflow = true;
@@ -742,6 +745,7 @@ export async function createJournalLine(
   }
 
   let appliedWarning: string | undefined;
+  let bankWarning: string | undefined;
   let savedDocType: string | undefined = createdViaVendorPayment ? 'Payment' : enumName(created?.documentType || '') || undefined;
   let savedAppliesType: string | undefined = created?.appliesToDocType
     ? enumName(created.appliesToDocType)
@@ -753,15 +757,21 @@ export async function createJournalLine(
   if (created?.id) {
     const wfUrl = `${ctx.odataCompanyBase}/workflowGenJournalLines(${created.id})`;
 
-    // 1. Si se creó por vendorPayments, asegurar que el banco de contrapartida es el del extracto
-    if (createdViaVendorPayment) {
+    // 1. En el Diario de pagos, poner el banco del extracto como contrapartida
+    if (createdViaVendorPayment || createdViaWorkflow) {
+      // En dos pasos: si van juntos, BC busca el nº de banco entre las cuentas contables y lo rechaza
+      let error = '';
+      let saved: any;
       try {
-        await bcRequest('PATCH', wfUrl, ctx.token, {
-          balAccountType: 'Bank Account',
-          balAccountNumber: bankNo,
-        });
+        await bcRequest('PATCH', wfUrl, ctx.token, { balAccountType: 'Bank Account' });
+        saved = await bcRequest('PATCH', wfUrl, ctx.token, { balAccountNumber: bankNo });
+        if (!saved) saved = await bcRequest('GET', wfUrl, ctx.token);
       } catch (e: any) {
-        console.warn('[bank] aviso ajustando banco en vendorPayment:', e?.message?.slice(0, 160));
+        error = e?.message || String(e);
+        console.warn('[bank] banco en el diario de pagos:', error.slice(0, 160));
+      }
+      if (error || enumName(saved?.balAccountType) !== 'Bank Account' || String(saved?.balAccountNumber ?? '').trim() !== bankNo) {
+        bankWarning = `Línea creada, pero BC no guardó el banco ${bankNo} como contrapartida. Ponlo en BC antes de registrar.`;
       }
     }
 
@@ -841,6 +851,6 @@ export async function createJournalLine(
     documentType: savedDocType,
     appliedDocType: savedAppliesType,
     appliedDocNo: savedAppliesNo,
-    appliedWarning,
+    appliedWarning: [bankWarning, appliedWarning].filter(Boolean).join(' · ') || undefined,
   };
 }
