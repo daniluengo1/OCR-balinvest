@@ -83,10 +83,13 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
   const [comment, setComment] = useState('');
   const [areas, setAreas] = useState<string[]>([]);
   const [shots, setShots] = useState<Shot[]>([]);
-  const docs = (files ?? (file ? [file] : [])).filter(f => f.size > 0);
+  // Documentos añadidos a mano en esta ventana (p. ej. el PDF del extracto o de la remesa que da problemas)
+  const [extra, setExtra] = useState<File[]>([]);
+  const docs = [...(files ?? (file ? [file] : [])), ...extra].filter(f => f.size > 0);
   const docsSize = docs.reduce((n, f) => n + f.size, 0);
   const isExtract = kind === 'EXTRACTO';
-  const [includePdf, setIncludePdf] = useState(docs.length > 0);
+  const [includePdf, setIncludePdf] = useState(true);
+  const docRef = useRef<HTMLInputElement>(null);
   const [loggedIn, setLoggedIn] = useState<boolean | null>(null);
   const [reporter, setReporter] = useState({ name: '', email: '' });
   const [busy, setBusy] = useState(false);
@@ -157,7 +160,7 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy]);
 
-  const pdfSize = includePdf ? docsSize : 0;
+  const pdfSize = includePdf || isExtract ? docsSize : 0;
   const total = pdfSize + shots.reduce((n, s) => n + s.file.size, 0);
   const tooBig = total > MAX_TOTAL_BYTES;
   // empresa_activa guarda el nombre de la empresa de BC (no el id)
@@ -204,7 +207,8 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
       };
       const fd = new FormData();
       fd.append('meta', JSON.stringify(meta));
-      if (includePdf) for (const d of docs) fd.append('invoice', d, d.name || fileName);
+      // En extractos los ficheros van siempre: sin ellos no se puede reproducir el problema
+      if (includePdf || isExtract) for (const d of docs) fd.append('invoice', d, d.name || fileName);
       for (const s of shots) fd.append('screenshot', s.file, s.file.name);
       const res = await fetch('/api/feedback', { method: 'POST', body: fd });
       let json: { ok?: boolean; error?: string } = {};
@@ -308,13 +312,26 @@ function FeedbackModal({ kind, file, files, fileName, invoiceNo, partyNo, partyN
                 </div>
               </div>
 
-              {docs.length > 0 ? (
+              {docs.length > 0 && isExtract ? (
+                <p className="flex items-start gap-2 text-sm text-gray-700">
+                  <FileText size={14} className="text-gray-400 mt-0.5 shrink-0" />
+                  <span>Se incluye{docs.length > 1 ? 'n' : ''}: {docs.map(d => d.name).join(', ')} <span className="text-xs text-gray-400">({kb(docsSize)})</span></span>
+                </p>
+              ) : docs.length > 0 ? (
                 <label className="flex items-center gap-2 text-sm text-gray-700">
                   <input type="checkbox" checked={includePdf} onChange={e => setIncludePdf(e.target.checked)} />
-                  <FileText size={14} className="text-gray-400" /> {isExtract ? (docs.length > 1 ? `Incluir los ${docs.length} ficheros del extracto` : 'Incluir el fichero del extracto') : 'Incluir el PDF de la factura'} <span className="text-xs text-gray-400">({kb(docsSize)})</span>
+                  <FileText size={14} className="text-gray-400" /> Incluir el PDF de la factura <span className="text-xs text-gray-400">({kb(docsSize)})</span>
                 </label>
               ) : (
                 <p className="text-xs text-gray-400 flex items-center gap-1.5"><FileText size={13} /> {isExtract ? 'Los ficheros del extracto no están disponibles en el navegador' : 'El PDF de esta factura no está disponible en el navegador'}; se enviarán los datos leídos.</p>
+              )}
+              {(isExtract || docs.length === 0) && (
+                <div>
+                  <button type="button" onClick={() => docRef.current?.click()} className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-700 hover:text-indigo-900">
+                    <FileText size={13} /> {isExtract ? 'Adjuntar el PDF o el fichero que da problemas' : 'Adjuntar el PDF de la factura'}
+                  </button>
+                  <input ref={docRef} type="file" multiple hidden accept=".pdf,.xls,.xlsx,.csv,.txt,.n43,.c43,.q43,.aeb,image/*" onChange={e => { const add = Array.from(e.target.files || []); setExtra(x => [...x, ...add.filter(a => !docs.some(d => d.name === a.name && d.size === a.size))]); e.target.value = ''; }} />
+                </div>
               )}
 
               {loggedIn === false && (

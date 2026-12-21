@@ -9,6 +9,7 @@ import { DOC_LABEL, eur, fdate, porEnviar, r2, type DimInfo, type Dims, type Dra
 import type { ResultadoImport } from '@/lib/bank/excel-movimientos';
 import { casaRemesa, desgloseRemesa, movimientosDeRemesa } from '@/lib/bank/remesa-casa';
 import { CAMPOS, type Remesa } from '@/lib/bank/remesa';
+import OcrFeedbackButton from '@/components/OcrFeedbackButton';
 
 const primario = 'inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:bg-gray-300';
 const secundario = 'inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50';
@@ -209,9 +210,11 @@ type RemesaProps = {
   cerrar: () => void;
   /** `pdf`: la remesa leída, para adjuntarla si luego se envía feedback de ese movimiento */
   aplicar: (movId: string, d: Draft, pdf?: File) => void;
+  /** Cada PDF de remesa que se lee, para adjuntarlo al feedback del extracto */
+  leido?: (pdf: File) => void;
 };
 
-export function RemesaDialogo({ fichero: inicial, movimientoId, movimientos, drafts, options, openDocs, usadasSin, cerrar, aplicar }: RemesaProps) {
+export function RemesaDialogo({ fichero: inicial, movimientoId, movimientos, drafts, options, openDocs, usadasSin, cerrar, aplicar, leido }: RemesaProps) {
   const [fichero, setFichero] = useState<File | undefined>(inicial);
   const [leyendo, setLeyendo] = useState(false);
   const [error, setError] = useState('');
@@ -223,6 +226,7 @@ export function RemesaDialogo({ fichero: inicial, movimientoId, movimientos, dra
   const lee = useCallback(
     async (f: File) => {
       setFichero(f);
+      leido?.(f);
       setLeyendo(true);
       setError('');
       setLeida(null);
@@ -311,6 +315,19 @@ export function RemesaDialogo({ fichero: inicial, movimientoId, movimientos, dra
           {leyendo ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />} {leyendo ? 'Leyendo…' : fichero ? 'Elegir otro PDF' : 'Elegir PDF'}
         </button>
         <span className="text-xs text-gray-500">{fichero?.name || 'Vale el PDF de cualquier banco: recibos, transferencias, nóminas o pagos a proveedores.'}</span>
+        {fichero && !leyendo && (
+          <span className="ml-auto">
+            <OcrFeedbackButton
+              kind="EXTRACTO"
+              compact
+              files={[fichero]}
+              fileName={fichero.name}
+              invoiceNo={mov ? `${fdate(mov.date)} · ${eur(mov.amount)}` : undefined}
+              partyName={mov ? mov.description : 'Remesa (PDF)'}
+              collect={() => ({ detected: { remesa: r, avisos: leida?.avisos, error: error || undefined, movimiento: mov }, form: { casadas }, result: undefined })}
+            />
+          </span>
+        )}
       </div>
       {error && <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-red-800">{error}</div>}
       {!r && !leyendo && !error && (

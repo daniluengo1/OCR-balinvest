@@ -160,6 +160,8 @@ export default function ExtractosPage() {
   const [remesa, setRemesa] = useState<{ fichero?: File; movId?: string } | null>(null);
   // PDF de remesa aplicado a cada movimiento: va con el feedback de ese movimiento
   const [remesaPdf, setRemesaPdf] = useState<Record<string, File>>({});
+  // Último PDF de remesa leído (aunque no se haya aplicado): también va con el feedback
+  const [ultimaRemesa, setUltimaRemesa] = useState<File | null>(null);
   const [importado, setImportado] = useState<{ r: ResultadoImport; fichero: string } | null>(null);
   const excelRef = useRef<HTMLInputElement>(null);
   const cierraDialogo = useCallback(() => setDialogo(null), []);
@@ -693,7 +695,7 @@ export default function ExtractosPage() {
     <OcrFeedbackButton
       kind="EXTRACTO"
       compact
-      files={remesaPdf[m.id] ? [...files, remesaPdf[m.id]] : files}
+      files={[...files, ...[remesaPdf[m.id] ?? ultimaRemesa].filter((f): f is File => Boolean(f))]}
       fileName={feedbackName}
       invoiceNo={`${fdate(m.date)} · ${eur(m.amount)}`}
       partyNo={data?.bank?.number}
@@ -1145,7 +1147,7 @@ export default function ExtractosPage() {
             {error && (
               <div className="mt-3 text-sm text-red-700 bg-red-50 border border-red-200 rounded-lg p-3 flex flex-wrap items-center justify-between gap-3">
                 <span>{error}</span>
-                {files.length > 0 && <OcrFeedbackButton kind="EXTRACTO" compact files={files} fileName={feedbackName} partyNo={bankNo || undefined} collect={feedbackFor()} />}
+                {files.length > 0 && <OcrFeedbackButton kind="EXTRACTO" compact files={ultimaRemesa ? [...files, ultimaRemesa] : files} fileName={feedbackName} partyNo={bankNo || undefined} collect={feedbackFor()} />}
               </div>
             )}
           </div>
@@ -1433,6 +1435,7 @@ export default function ExtractosPage() {
               openDocs={data.openDocs || []}
               usadasSin={usadasSin}
               cerrar={cierraRemesa}
+              leido={setUltimaRemesa}
               aplicar={(id, d, pdf) => {
                 patch(id, d);
                 if (pdf) setRemesaPdf((p) => ({ ...p, [id]: pdf }));
