@@ -706,18 +706,18 @@ export function detectCurrency(text: string): string {
 
   const scores: [string, number][] = [
     ['PLN', count(/\bPLN\b|\bz[łl]\b/gi) * 3],
-    ['SEK', count(/\bSEK\b/gi) * 3],
-    ['NOK', count(/\bNOK\b/gi) * 3],
-    ['DKK', count(/\bDKK\b/gi) * 3],
-    ['CHF', count(/\bCHF\b/gi) * 3],
+    ['SEK', count(/\bSEK\b/g) * 3],
+    ['NOK', count(/\bNOK\b/g) * 3],
+    ['DKK', count(/\bDKK\b/g) * 3],
+    ['CHF', count(/\bCHF\b/g) * 3],
     ['GBP', count(/\bGBP\b|£/gi) * 3],
-    ['USD', count(/\bUSD\b|US\$/gi) * 3],
+    ['USD', count(/\bUSD\b|US\$/g) * 3],
     ['EUR', count(/\bEUR\b|€/gi) * 2],
-    ['CZK', count(/\bCZK\b/gi) * 3],
-    ['HUF', count(/\bHUF\b/gi) * 3],
-    ['RON', count(/\bRON\b/gi) * 3],
-    ['TRY', count(/\bTRY\b/gi) * 3],
-    ['CAD', count(/\bCAD\b/gi) * 3],
+    ['CZK', count(/\bCZK\b/g) * 3],
+    ['HUF', count(/\bHUF\b/g) * 3],
+    ['RON', count(/\bRON\b/g) * 3],
+    ['TRY', count(/\bTRY\b/g) * 3],
+    ['CAD', count(/\bCAD\b/g) * 3],
   ];
   scores.sort((a, b) => b[1] - a[1]);
   return scores[0] && scores[0][1] > 0 ? scores[0][0] : 'EUR';
@@ -1486,8 +1486,10 @@ export async function vendorHistory(ctx: BcContext, vendor: string) {
 
 export async function existingFor(ctx: BcContext, vendor: string, invoiceNo: string, documentType?: 'invoice' | 'credit_note') {
   if (!vendor || !invoiceNo) return [];
-  const variants = [invoiceNo, `${invoiceNo}.`].map(v => `vendorInvoiceNumber eq '${q(v)}'`).join(' or ');
-  const crVariants = [invoiceNo, `${invoiceNo}.`].map(v => `vendorCreditMemoNumber eq '${q(v)}'`).join(' or ');
+  // «99/100659», «99 / 100659» y «26- 595» son el mismo número
+  const forms = [...new Set([invoiceNo, invoiceNo.replace(/\s*([\/-])\s*/g, '$1'), invoiceNo.replace(/\s*\/\s*/g, ' / '), invoiceNo.replace(/\s*-\s*/g, '- '), invoiceNo.replace(/\s*-\s*/g, ' - ')])];
+  const variants = forms.flatMap(v => [v, `${v}.`]).map(v => `vendorInvoiceNumber eq '${q(v)}'`).join(' or ');
+  const crVariants = forms.flatMap(v => [v, `${v}.`]).map(v => `vendorCreditMemoNumber eq '${q(v)}'`).join(' or ');
   const results: { no: string; status: string }[] = [];
 
   if (documentType !== 'credit_note') {
@@ -1499,7 +1501,7 @@ export async function existingFor(ctx: BcContext, vendor: string, invoiceNo: str
   }
 
   if (documentType === 'credit_note' || results.length === 0) {
-    const odataCrVariants = [invoiceNo, `${invoiceNo}.`].map(v => `vendorCrMemoNumber eq '${q(v)}'`).join(' or ');
+    const odataCrVariants = forms.flatMap(v => [v, `${v}.`]).map(v => `vendorCrMemoNumber eq '${q(v)}'`).join(' or ');
     const crRows = await bcFetchAll(odataUrl(`${ctx.odataCompanyBase}/purchaseDocuments`, {
       $filter: `documentType eq 'Credit Memo' and buyFromVendorNumber eq '${q(vendor)}' and (${odataCrVariants})`,
       $select: 'number,status',
@@ -1546,7 +1548,7 @@ const MONTHS: Record<string, string> = {
   dec: '12', dez: '12', des: '12', dic: '12', déc: '12', gru: '12', pro: '12',
 };
 
-const DATE_RE = /(?<![\d])(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{1,2}\.?[ -]+(?:de[ -]+)?[A-Za-zÀ-ž]{3,9}\.?[ -]+(?:de[ -]+)?\d{2,4}|[A-Za-zÀ-ž]{3,9}\.? \d{1,2},? \d{4})(?![\d])/gu;
+const DATE_RE = /(?<![\d])(?:\d{4}[-./]\d{2}[-./]\d{2}|\d{1,2}[-./]\d{1,2}[-./]\d{2,4}|\d{1,2}\.?[ -]+(?:de[ -]+)?[A-Za-zÀ-ž]{3,9}\.?[ -]+(?:del?[ -]+)?\d{2,4}|[A-Za-zÀ-ž]{3,9}\.? \d{1,2},? \d{4})(?![\d])/gu;
 
 export function parseDate(s: string): string {
   let m = s.match(/^(\d{4})[-./](\d{2})[-./](\d{2})$/);
@@ -1579,7 +1581,7 @@ export function parseDate(s: string): string {
     }
     return '';
   }
-  m = s.match(/^(\d{1,2})\.?[ -]+(?:de[ -]+)?([A-Za-zÀ-ž]{3})[A-Za-zÀ-ž]*\.?[ -]+(?:de[ -]+)?(\d{2,4})$/u);
+  m = s.match(/^(\d{1,2})\.?[ -]+(?:de[ -]+)?([A-Za-zÀ-ž]{3})[A-Za-zÀ-ž]*\.?[ -]+(?:del?[ -]+)?(\d{2,4})$/u);
   if (m && MONTHS[m[2].toLowerCase()]) {
     const year = m[3].length === 2 ? '20' + m[3] : m[3];
     const y = parseInt(year, 10);
@@ -2863,8 +2865,36 @@ function taxSummaryRows(t: string, total: number): TaxBreakdownItem[] | null {
   return rows.length > 1 && near2(sum, total, 0.011) ? rows.sort((a, b) => Math.abs(b.base) - Math.abs(a.base)) : null;
 }
 
+/** La página acaba en «Subtotal 174,89» sin total de la factura: sigue en otra página que no se ha subido. */
+export function endsWithSubtotal(t: string): boolean {
+  return /\bsub\s?-?total\s*[:.]?\s*(?:€|EUR)?\s*\d[\d.,]*\s*(?:€|EUR)?\s*$/i.test(t.trim()) && labelledTotal(t) == null;
+}
+
+/**
+ * «25,50 € 0,26 25,76 €» (base, cuota y total en una fila, con el tipo en otra) y «TOTAL: 25,76 €»: si lo leído no
+ * da ese total, la fila que lo da al céntimo con un tipo de impuesto que cuadra.
+ */
+function rowMatchingTotal(t: string): { net: number; vat: number; total: number; rate: number } | null {
+  const total = labelledTotal(t);
+  if (total == null || total <= 0) return null;
+  for (const line of t.split(/\r?\n/)) {
+    const n = moneyTokens(line);
+    for (let i = 0; i + 2 < n.length; i++) {
+      const [net, vat, tot] = [n[i], n[i + 1], n[i + 2]];
+      if (!near2(tot, total, 0.001) || !near2(r2(net + vat), tot, 0.001) || vat <= 0) continue;
+      const rate = SAFE_RATES.find(r => r > 0 && near2(r2((net * r) / 100), vat, 0.011));
+      if (rate != null) return { net, vat, total: tot, rate };
+    }
+  }
+  return null;
+}
+
 export function totals(t: string) {
-  const res = readTotals(t);
+  const read = readTotals(t);
+  if (endsWithSubtotal(t) || endsWithSubtotal(layoutOf(t))) return { ...read, net: null, vat: null, total: null, taxable: null, free: null, taxBreakdown: undefined };
+  const lt = labelledTotal(layoutOf(t)) ?? labelledTotal(t);
+  const row = !read.isReverseCharge && lt != null && (read.total == null || !near2(Math.abs(read.total), lt, 0.001)) ? rowMatchingTotal(layoutOf(t)) ?? rowMatchingTotal(t) : null;
+  const res = row ? { ...read, net: row.net, vat: row.vat, total: row.total, taxable: row.net, free: 0, taxBreakdown: [{ rate: row.rate, base: row.net, vat: row.vat }] } : read;
   if (res.isReverseCharge || res.total == null || (res.taxBreakdown?.length ?? 0) > 1) return res;
   const rows = taxSummaryRows(t, res.total) ?? taxSummaryRows(layoutOf(t), res.total);
   if (!rows) return res;
@@ -3084,8 +3114,44 @@ function fileNameHeader(t: string, filename?: string): { invoiceNo: string; invo
   return null;
 }
 
+/**
+ * Fichero con nombre «fecha_proveedor_número» («2026-11-04_Premium_Food_Service_PFS-2026-600190.pdf»): el número tal
+ * como está escrito en la factura («PFS-2026-600190», «99/100659», «V/26-000436»; sin espacios junto a «/» y «-») y la fecha, si también está en ella.
+ * No vale un número que en la factura es de un albarán.
+ */
+function datedFileHeader(t: string, filename?: string): { invoiceNo: string; invoiceDate: string } | null {
+  const m = filename?.match(/^((?:19|20)\d{2})-?(\d{2})-?(\d{2})[_ ]+(.+?)(?:\.pdf)?$/i);
+  if (!m) return null;
+  const iso = parseDate(`${m[1]}-${m[2]}-${m[3]}`);
+  const toks = m[4].split(/[_\s]+/).filter(k => (k.match(/\d/g) || []).length >= 3 && k.replace(/[^A-Za-z0-9]/g, '').length >= 4);
+  for (const tok of toks) {
+    const chars = tok.replace(/[^A-Za-z0-9]/g, '').split('');
+    const re = new RegExp('(?<![A-Za-z0-9])((?:[A-Z0-9]{1,4}\\s*\\/\\s*)?' + chars.join('[\\s\\/.-]{0,3}') + ')(?![A-Za-z0-9])', 'gi');
+    for (const x of t.matchAll(re)) {
+      if (/albar[àáa]n?\.?\s*(?:n[º°o]\.?\s*)?:?\s*$/i.test(t.slice(Math.max(0, x.index - 24), x.index))) continue;
+      // «99 / 100659»: la serie solo si es parte del número (no «1 / 2» de página)
+      let no = x[1].replace(/\s*([\/-])\s*/g, '$1').replace(/\s+/g, ' ').trim();
+      if (!new RegExp('^' + chars[0], 'i').test(no) && /^\d{1,2}\s*\/\s*\d{1,2}\b/.test(no)) no = no.replace(/^[A-Z0-9]{1,4}\s*\/\s*/i, '');
+      const inText = iso && dates(t).some(d => d.iso === iso);
+      return { invoiceNo: no, invoiceDate: inText ? iso : '' };
+    }
+  }
+  return null;
+}
+
+/** Cabecera en columnas «Factura · Fecha · Cliente · NIF» con sus valores a continuación («FC005689 30-11-26 739 …»). */
+function invoiceColumns(t: string): { invoiceNo: string; invoiceDate: string } | null {
+  const m = t.match(/(?<![A-Za-zÀ-ž])(?:N[º°o.]?\s*)?Factura\s+(?:Fecha|Data)(?:\s+(?:Cliente?|NIF(?:\s*\/\s*CIF)?|CIF|NRT|P[áa]g\.?(?:\s*n[º°o]\.?)?))*\s+([A-Z]{0,4}[-\/]?\d[A-Z0-9\-\/]{2,})\s+(\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4})(?!\d)/i);
+  const no = m ? cleanInvoiceCandidate(m[1]) : '';
+  return no ? { invoiceNo: no, invoiceDate: parseDate(m![2]) } : null;
+}
+
 export function guessHeader(t: string, filename?: string) {
-  const res = guessHeaderCore(t, filename);
+  const base = guessHeaderCore(t, filename);
+  const named = datedFileHeader(layoutOf(t), filename) ?? datedFileHeader(t, filename);
+  if (named) return { ...base, invoiceNo: named.invoiceNo, invoiceDate: named.invoiceDate || base.invoiceDate };
+  const cols = suspiciousInvoiceNo(base.invoiceNo, t) ? invoiceColumns(layoutOf(t)) ?? invoiceColumns(t) : null;
+  const res = cols ? { ...base, invoiceNo: cols.invoiceNo, invoiceDate: cols.invoiceDate || base.invoiceDate } : base;
   const f = fileNameHeader(layoutOf(t), filename) ?? fileNameHeader(t, filename);
   if (!f) return res;
   if (suspiciousInvoiceNo(res.invoiceNo, t)) return { ...res, invoiceNo: f.invoiceNo, invoiceDate: f.invoiceDate || res.invoiceDate };
@@ -3127,8 +3193,13 @@ export function propose(
   const generic = guessHeader(t, filename);
   // «322.266»: si las facturas anteriores de este proveedor están en BC sin el punto, igual que ellas
   const pastNos = history.map(h => h.vendorInvoiceNumber).filter(Boolean);
+  const spaced = /\s[\/-]|[\/-]\s/;
   const invoiceNo = /^\d{1,3}(?:\.\d{3})+$/.test(generic.invoiceNo) && pastNos.filter(n => /^\d+$/.test(n)).length > pastNos.length / 2
     ? generic.invoiceNo.replace(/\./g, '')
+    : spaced.test(generic.invoiceNo) && pastNos.length && pastNos.filter(n => spaced.test(n)).length < pastNos.length / 2
+    ? generic.invoiceNo.replace(/\s*([\/-])\s*/g, '$1')
+    : /^\S+\/\S+$/.test(generic.invoiceNo) && pastNos.filter(n => /\s\/\s/.test(n)).length > pastNos.length / 2
+    ? generic.invoiceNo.replace('/', ' / ') // «F00 / 00124886», como las anteriores
     : generic.invoiceNo;
   const invoiceDate = generic.invoiceDate;
   const dueDate = generic.dueDate || '';
@@ -4375,6 +4446,7 @@ export async function processPdf(
       warnings.push('El documento ha sido detectado como abono / factura rectificativa.');
     }
     if (suggestion.comment.startsWith('Impuesto no deducible')) warnings.push(suggestion.comment.split('. ')[0] + '.');
+    if (endsWithSubtotal(text) || endsWithSubtotal(layoutOf(text))) warnings.push('El documento acaba en «Subtotal» sin el total de la factura: parece que falta alguna página. Sube la factura completa o introduce los importes.');
     if (suggestion.total && !suggestion.vat && mentionsNoTax(text)) warnings.push('La factura no indica IGI ni IVA: revisa el tipo de impuesto de las líneas.');
     if (!/\bfactura\b|\binvoice\b/i.test(text) && /^\s*(?:quote|pressupost|presupuesto|proforma)\b|\bestimate\s*#|\bquote\s*$/im.test(text)) warnings.push('El documento parece un presupuesto, no una factura.');
     // Determinar la fecha de registro según política y periodos contables/IVA de Business Central
@@ -4776,7 +4848,7 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
     const isBlank = rawText.trim().length === 0;
     const h = guessHeader(flatText);
     const ind = parsePageIndicator(rawText);
-    const standalonePagMatch = !ind ? rawText.match(/\bP[áaà]g(?:ina)?\.?\s*(\d{1,3})\b/i) : null;
+    const standalonePagMatch = !ind ? rawText.match(/\bP[áaà]g(?:ina)?\.?\s*(?:n[º°o]\.?\s*:?\s*)?(\d{1,3})\b/i) : null;
     const standalonePage = standalonePagMatch ? parseInt(standalonePagMatch[1], 10) : null;
     const isCreditNote = /\b(nota\s+de\s+cr[eé]dito|abono|factura\s+rectificativa|credit\s+note|credit\s+memo|gutschrift|avoir)\b/i.test(flatText.slice(0, 1000));
     const cifs = [...rawText.matchAll(/\b([ABCDEFGHJNPQRSUVW]\d{7}[0-9A-J]|[0-9]{8}[A-Z]|ES[0-9A-Z]{8,9}|[A-Z]\d{6}[A-Z]|AD[A-Z0-9]{8})\b/gi)].map(m => m[1].toUpperCase());
@@ -4795,7 +4867,8 @@ export function segmentPages(pages: string[]): { docIndex: number; pages: number
       pageIndex: idx,
       text: flatText,
       isBlank,
-      invoiceNo: h.invoiceNo,
+      // Un nº de albarán («Ntro. albarán AC030223») no identifica la factura: cada página trae los suyos
+      invoiceNo: suspiciousInvoiceNo(h.invoiceNo, flatText) ? '' : h.invoiceNo,
       invoiceDate: h.invoiceDate,
       isCreditNote,
       pageIndicator: ind,

@@ -158,6 +158,8 @@ export default function ExtractosPage() {
   const [dims, setDims] = useState<DimInfo[]>([]);
   const [dialogo, setDialogo] = useState<'exportar' | 'dimensiones' | null>(null);
   const [remesa, setRemesa] = useState<{ fichero?: File; movId?: string } | null>(null);
+  // PDF de remesa aplicado a cada movimiento: va con el feedback de ese movimiento
+  const [remesaPdf, setRemesaPdf] = useState<Record<string, File>>({});
   const [importado, setImportado] = useState<{ r: ResultadoImport; fichero: string } | null>(null);
   const excelRef = useRef<HTMLInputElement>(null);
   const cierraDialogo = useCallback(() => setDialogo(null), []);
@@ -691,7 +693,7 @@ export default function ExtractosPage() {
     <OcrFeedbackButton
       kind="EXTRACTO"
       compact
-      files={files}
+      files={remesaPdf[m.id] ? [...files, remesaPdf[m.id]] : files}
       fileName={feedbackName}
       invoiceNo={`${fdate(m.date)} · ${eur(m.amount)}`}
       partyNo={data?.bank?.number}
@@ -1431,8 +1433,9 @@ export default function ExtractosPage() {
               openDocs={data.openDocs || []}
               usadasSin={usadasSin}
               cerrar={cierraRemesa}
-              aplicar={(id, d) => {
+              aplicar={(id, d, pdf) => {
                 patch(id, d);
+                if (pdf) setRemesaPdf((p) => ({ ...p, [id]: pdf }));
                 setRemesa(null);
                 setFilter('pendiente');
                 setTimeout(() => document.getElementById(`mov-${id}`)?.scrollIntoView({ block: 'center' }), 100);

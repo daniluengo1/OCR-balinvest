@@ -52,6 +52,15 @@ const CASES = [
   { f: "39.pdf", name: "FCT 2026-502A.pdf", vendor: "PROJECTES NOU SÒL, SLU", who: "PROJECTES NOU SÒ", no: "2026-502", date: "2026-11-30", net: 1712.5, vat: 77.06, total: 1789.56 },
   { f: "40.pdf", name: "FACTURA-04516-Amalia_Vinyes_Dabad___Manteniments ECONET.pdf", vendor: "ECO-NETEGES ESPECIALS, S.A. (ECONET)", who: "ECO-NETEGES ESPE", no: "EF04516", date: "2026-12-15", net: 420, vat: 18.9, total: 438.9 },
   { f: "41.pdf", name: "2026 12 01 MONDAY.pdf", vendor: "MONDAY ANDORRA, SLU", who: "MONDAY ANDORRA, ", no: "CAR20265557", date: "2026-12-01", net: 349, vat: 15.71, total: 364.71 },
+  // Feedback del 21 de diciembre de 2026 (Criterium): el número y la fecha salen del nombre del fichero «fecha_proveedor_número»
+  { f: "42.pdf", name: "2026-11-04_Premium_Food_Service_PFS-2026-600190.pdf", vendor: "Premium Food Service SLU", who: "PREMIUM FOOD", no: "PFS-2026-600190", date: "2026-11-04", net: 378.24, vat: 3.78, total: 382.02 },
+  // Base, cuota y total en una fila y el tipo (1 %) en otra. `bcNo`: con BC, escrito como las anteriores del proveedor
+  { f: "43.pdf", name: "2026-11-15_DAPA_100659.pdf", vendor: "Dapa", who: "DAPA", no: "99/100659", date: "2026-11-15", net: 25.5, vat: 0.26, total: 25.76 },
+  { f: "44.pdf", name: "2026-11-19_ADA_V-26-000436.pdf", vendor: "ADA, SL", who: "ADA", no: "V/26-000436", date: "2026-11-19", net: 582.29, vat: 26.2, total: 608.49 },
+  { f: "45.pdf", name: "2026-11-30_Antoni_Amat_Verge_26-595.pdf", vendor: "ANTONI AMAT VERGE, S.L.U.", who: "ANTONI AMAT", no: "26-595", date: "2026-11-30", net: 274.38, vat: 2.74, total: 277.12 },
+  { f: "46.pdf", name: "2026-11-30_Auxiliar_Hotelera_Arly_30994.pdf", vendor: "AUXILIAR HOTELERA, SA (ELIS)", who: "ELIS", no: "30994", date: "2026-11-30", net: 45.32, vat: 2.04, total: 47.36 },
+  { f: "47.pdf", name: "2026-11-30_Bitalic_Prevencio_4_N-0978-2026.pdf", vendor: "Prevenció 4 SLU (BITALIC PREVENCONTROL)", who: "BITALIC", no: "N-0978-2026", date: "2026-11-30", net: 100, vat: 4.5, total: 104.5 },
+  { f: "48.pdf", name: "2026-11-30_Pescafred_F00-00124886.pdf", vendor: "PESCAFRED S.A.", who: "PESCAFRED", no: "F00/00124886", bcNo: "F00 / 00124886", date: "2026-11-30", net: 137.73, vat: 1.38, total: 139.11 },
 ];
 let fails = 0;
 for (const c of CASES) {
@@ -73,13 +82,14 @@ console.log(fails ? `\n${fails} caso(s) fallan.` : "\nTodos bien.");
 if (process.argv.includes("--bc")) {
   const { getBcContext } = await import("../src/lib/bcClient");
   const { processPdf } = await import("../src/lib/ocr");
-  const COMPANIES: Record<string, string> = { "1.pdf": "MORFA, SL", "2.pdf": "ST GEORGES, SA", "3.pdf": "HEREUS VILA AMIGO", "4.pdf": "HEREUS VILA AMIGO", "5.pdf": "MARIA CARME REBES D'ARENY PLANDOLIT", "6.pdf": "STRATEGOS, SL", "7.pdf": "SANTUARI DE MERITXELL", "8.pdf": "EL LLORER, SL", "9.pdf": "EFECTE BOOMERANG, SL", "10.pdf": "TONIVILA", "11.pdf": "BOSCALT PARTNERS, SA", "12.pdf": "TONIVILA", "13.pdf": "TONIVILA", "14.pdf": "TONIVILA", "15.pdf": "SANFONS IMMOBLES, SL", "16.pdf": "TONIVILA", "17.pdf": "TOSKAN HOUSE, SL", "18.pdf": "TOSKAN HOUSE, SL", "19.pdf": "TOSKAN HOUSE, SL", "20.pdf": "ST GEORGES, SA", "21.pdf": "ST GEORGES, SA", "22.pdf": "ST GEORGES, SA", "29.pdf": "PETIT COMITE GROUP, SL", "31.pdf": "HEREUS VILA AMIGO", "32.pdf": "PETIT COMITE GROUP, SL", "33.pdf": "PETIT COMITE GROUP, SL", "34.pdf": "PETIT COMITE GROUP, SL", "35.pdf": "PETIT COMITE GROUP, SL", "36.pdf": "PETIT COMITE GROUP, SL", "37.pdf": "OPTICA I AUDIOFONIA 2013, SL", "38.pdf": "OPTICA I AUDIOFONIA 2013, SL", "39.pdf": "RESIDENCIAL MOUNTAIN RIVER, SL", "40.pdf": "AMALIA VINYES DABAD", "41.pdf": "ROYSANFELIU, SL" };
+  const COMPANIES: Record<string, string> = { "1.pdf": "MORFA, SL", "2.pdf": "ST GEORGES, SA", "3.pdf": "HEREUS VILA AMIGO", "4.pdf": "HEREUS VILA AMIGO", "5.pdf": "MARIA CARME REBES D'ARENY PLANDOLIT", "6.pdf": "STRATEGOS, SL", "7.pdf": "SANTUARI DE MERITXELL", "8.pdf": "EL LLORER, SL", "9.pdf": "EFECTE BOOMERANG, SL", "10.pdf": "TONIVILA", "11.pdf": "BOSCALT PARTNERS, SA", "12.pdf": "TONIVILA", "13.pdf": "TONIVILA", "14.pdf": "TONIVILA", "15.pdf": "SANFONS IMMOBLES, SL", "16.pdf": "TONIVILA", "17.pdf": "TOSKAN HOUSE, SL", "18.pdf": "TOSKAN HOUSE, SL", "19.pdf": "TOSKAN HOUSE, SL", "20.pdf": "ST GEORGES, SA", "21.pdf": "ST GEORGES, SA", "22.pdf": "ST GEORGES, SA", "29.pdf": "PETIT COMITE GROUP, SL", "31.pdf": "HEREUS VILA AMIGO", "32.pdf": "PETIT COMITE GROUP, SL", "33.pdf": "PETIT COMITE GROUP, SL", "34.pdf": "PETIT COMITE GROUP, SL", "35.pdf": "PETIT COMITE GROUP, SL", "36.pdf": "PETIT COMITE GROUP, SL", "37.pdf": "OPTICA I AUDIOFONIA 2013, SL", "38.pdf": "OPTICA I AUDIOFONIA 2013, SL", "39.pdf": "RESIDENCIAL MOUNTAIN RIVER, SL", "40.pdf": "AMALIA VINYES DABAD", "41.pdf": "ROYSANFELIU, SL", ...Object.fromEntries(["42", "43", "44", "45", "46", "47", "48"].map(n => [`${n}.pdf`, "CRITERIUM SL"])) };
   for (const c of CASES) {
     if (!COMPANIES[c.f]) continue;
     const ctx = await getBcContext(COMPANIES[c.f]);
     const r = (await processPdf(ctx, "name" in c ? c.name! : c.f, new Uint8Array(fs.readFileSync(`${process.argv[2]}/${c.f}`)))) as { vendor?: { number: string; name: string }; suggestion?: { invoiceNo?: string; invoiceDate?: string; net?: number; vat?: number; total?: number; lines?: { number?: string; unitCost?: number; taxCode?: string; vatAmount?: number }[] } };
     const s = r.suggestion ?? {};
-    const ok = r.vendor?.name === c.vendor && (s.invoiceNo === c.no || s.invoiceNo === c.no.replace(/\./g, "")) && s.invoiceDate === c.date && Math.abs((s.total ?? 0) - c.total) < 0.005;
+    const no = "bcNo" in c ? c.bcNo! : c.no;
+    const ok = r.vendor?.name === c.vendor && (s.invoiceNo === no || s.invoiceNo === no.replace(/\./g, "")) && s.invoiceDate === c.date && Math.abs((s.total ?? 0) - c.total) < 0.005;
     // El IGI de las líneas tiene que sumar el de la factura (Serralleria Puy: 2,12 y no 2,11)
     const lineVat = (s.lines ?? []).reduce((a, l) => a + (l.vatAmount ?? 0), 0);
     const vatOk = !(s.lines ?? []).length || s.vat == null || Math.abs(lineVat - s.vat) < 0.005;

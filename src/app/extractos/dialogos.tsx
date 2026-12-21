@@ -207,7 +207,8 @@ type RemesaProps = {
   openDocs: OpenDocLite[];
   usadasSin: (movId: string) => Set<string>;
   cerrar: () => void;
-  aplicar: (movId: string, d: Draft) => void;
+  /** `pdf`: la remesa leída, para adjuntarla si luego se envía feedback de ese movimiento */
+  aplicar: (movId: string, d: Draft, pdf?: File) => void;
 };
 
 export function RemesaDialogo({ fichero: inicial, movimientoId, movimientos, drafts, options, openDocs, usadasSin, cerrar, aplicar }: RemesaProps) {
@@ -281,7 +282,7 @@ export function RemesaDialogo({ fichero: inicial, movimientoId, movimientos, dra
             type="button"
             className={primario}
             disabled={!mov || !casadas.length}
-            onClick={() => aplicar(mov!.id, desgloseRemesa(mov!, drafts[mov!.id], casadas, fichero?.name || 'PDF'))}
+            onClick={() => aplicar(mov!.id, desgloseRemesa(mov!, drafts[mov!.id], casadas, fichero?.name || 'PDF'), fichero)}
           >
             {casadas.length ? `Desglosar en ${casadas.length} operaciones` : 'Desglosar'}
           </button>
