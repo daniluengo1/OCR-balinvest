@@ -81,7 +81,8 @@ export type Block =
   | { t: "numbered"; items: string[] }
   | { t: "yesno"; id: string; num?: string; label: string; detail?: { id: string; label: string; def?: string; /** El detalle solo se muestra y se envía con la respuesta en Sí. */ onlyYes?: boolean }; amount?: { id: string; label: string } }
   | { t: "fields"; num?: string; title?: string; items: FieldItem[] }
-  | { t: "textarea"; id: string; num?: string; label?: string; def?: string }
+  /** tplDef: texto por defecto según la plantilla elegida en la nota 4 («n4.plantilla»); si no está, def. */
+  | { t: "textarea"; id: string; num?: string; label?: string; def?: string; tplDef?: Record<string, string> }
   | { t: "static"; head: string[]; rows: string[][] }
   | SectionsBlock
   | TableBlock;

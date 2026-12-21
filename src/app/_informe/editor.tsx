@@ -8,7 +8,7 @@ import { Fragment, createContext, useCallback, useContext, useEffect, useMemo, u
 import { countryCode, countryOptions } from "@/lib/countries";
 import { t as tr, type Lang, type TKey } from "@/lib/i18n";
 import { EXCEL_INFO, applyChanges, excelCompanyInfo, excelEntries, excelSlot, planExcelImport, removeChanges, type ExcelCell, type ExcelCompany } from "@/lib/memoria/excel-import";
-import { cellKey, fillText, findDefault, hiddenRows, isComputed, makeResolver, noteKey, noteOf, rowsOf } from "@/lib/memoria/resolve";
+import { cellKey, fillText, findDefault, hiddenRows, textareaDef, isComputed, makeResolver, noteKey, noteOf, rowsOf } from "@/lib/memoria/resolve";
 import { activeTemplate, parseBody, secKey, sectionStates, templateChanges, type SectionState } from "@/lib/memoria/sections";
 import type { Block, Col, FieldItem, MemoriaDoc, Row, SavedValues, SectionsBlock, TableBlock } from "@/lib/memoria/types";
 import { readXlsx, type XSheets } from "@/lib/memoria/xlsx-read";
@@ -194,7 +194,7 @@ export function MemoriaEditor({ doc, initialSaved, view, fetchedAt, source = { k
     (id: string, def?: string) => {
       const s = saved[id];
       if (typeof s === "string") return s;
-      const d = def ?? findDefault(doc, id);
+      const d = def ?? findDefault(doc, id, saved);
       return d ? fillText(d, doc, () => "") : "";
     },
     [saved, doc],
@@ -679,9 +679,9 @@ function BlockView({ block: b }: { block: Block }) {
       return <Fields title={b.title} items={b.items} />;
     case "textarea":
       return (
-        <div className="flex flex-col gap-1" data-origin={ed.info ? fieldOrigin(ed, [b.num, b.label].filter(Boolean).join(" "), b.id, b.def, undefined) : undefined}>
+        <div className="flex flex-col gap-1" data-origin={ed.info ? fieldOrigin(ed, [b.num, b.label].filter(Boolean).join(" "), b.id, textareaDef(b, ed.saved), undefined) : undefined}>
           {b.label && <p className="font-semibold">{b.num && <span className="mr-1">{b.num}</span>}{b.label}</p>}
-          <TextInput id={b.id} def={b.def} multiline />
+          <TextInput id={b.id} def={textareaDef(b, ed.saved)} multiline />
         </div>
       );
     case "table":

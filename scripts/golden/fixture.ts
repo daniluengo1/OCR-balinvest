@@ -143,7 +143,8 @@ export function fixtureSaved(doc: MemoriaDoc): SavedValues {
   for (const part of [...doc.forms, ...doc.notes])
     for (const b of part.blocks) {
       i++;
-      if (b.t === "sections") i += expandSections(b, {}).length - 1; // como si fueran los bloques sueltos de antes
+      // Nota 4: cuenta fija (los bloques del texto de 2025) para que cambiar su texto no desplace los valores del resto.
+      if (b.t === "sections") i += 121 - 1;
       else if (b.t === "fields") b.items.forEach((f, n) => n % 2 === 0 && (s[f.id] = `Valor ${f.id}`));
       else if (b.t === "textarea") i % 2 === 0 && (s[b.id] = `Text manual ${b.id}`);
       else if (b.t === "yesno") {

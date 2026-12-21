@@ -1,4 +1,4 @@
-import type { MemoriaDoc, Row, SavedValues, TableBlock } from "./types";
+import type { Block, MemoriaDoc, Row, SavedValues, TableBlock } from "./types";
 
 /*
  * Resuelve el valor efectivo de cada celda de la memoria:
@@ -120,15 +120,21 @@ export function fillText(text: string, doc: MemoriaDoc, field: (id: string) => s
     .replace(/\{([a-z0-9_.]+)\}/gi, (_, id: string) => field(id) || empty);
 }
 
+/** Texto por defecto de un textarea: el de la plantilla elegida en la nota 4 o, si no tiene, def. */
+export function textareaDef(b: Extract<Block, { t: "textarea" }>, saved: SavedValues): string | undefined {
+  const tpl = saved["n4.plantilla"];
+  return (typeof tpl === "string" ? b.tplDef?.[tpl] : undefined) ?? b.def;
+}
+
 /** Valor por defecto (plantilla) de un campo de texto, buscando en todos los bloques. */
-export function findDefault(doc: MemoriaDoc, id: string): string | undefined {
+export function findDefault(doc: MemoriaDoc, id: string, saved: SavedValues = {}): string | undefined {
   for (const n of [...doc.forms, ...doc.notes])
     for (const b of n.blocks) {
       if (b.t === "fields") {
         const f = b.items.find((x) => x.id === id);
         if (f) return f.def;
       }
-      if (b.t === "textarea" && b.id === id) return b.def;
+      if (b.t === "textarea" && b.id === id) return textareaDef(b, saved);
       if (b.t === "yesno" && b.detail?.id === id) return b.detail.def;
     }
   return undefined;
@@ -138,6 +144,6 @@ export function findDefault(doc: MemoriaDoc, id: string): string | undefined {
 export function fieldText(doc: MemoriaDoc, saved: SavedValues, id: string): string {
   const s = saved[id];
   if (typeof s === "string") return s;
-  const d = findDefault(doc, id);
+  const d = findDefault(doc, id, saved);
   return d ? fillText(d, doc, () => "") : "";
 }
